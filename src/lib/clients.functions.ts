@@ -5,6 +5,7 @@ import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
 import { actorFromClaims, writeAudit } from "./audit.server";
 import { decryptSecret, encryptSecret, maskSecret } from "./crypto.server";
 import {
+  createLexwareVendorContact,
   fetchLexwareContacts,
   testLexwareConnection,
   type LexwareContact,
@@ -191,8 +192,8 @@ export const previewContactsImport = createServerFn({ method: "POST" })
       // Default: keep only the first entry of each duplicate group.
       const filtered = contacts.filter((c) => {
         if (!dupeIds.has(c.id)) return true;
-        const group = byName.get(c.name.trim().toLowerCase())!;
-        return group[0].id === c.id;
+        const group = byName.get(c.name.trim().toLowerCase());
+        return group?.[0]?.id === c.id;
       });
       return { contacts: filtered, duplicates };
     },
