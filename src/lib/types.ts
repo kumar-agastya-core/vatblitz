@@ -25,18 +25,47 @@ export type ClientListRow = Client & {
 
 export type ClientDetail = {
   client: Client;
-  credential: Pick<
-    ClientCredential,
-    "id" | "last_verified_at" | "last_verify_status" | "last_verify_error"
-  > | null;
+  credential:
+    | (Pick<
+        ClientCredential,
+        "id" | "last_verified_at" | "last_verify_status" | "last_verify_error"
+      > & { maskedKey: string | null })
+    | null;
   profile: ClientProfile | null;
 };
 
 export type RunWithClient = PipelineRun & { clientName: string };
 
+export type RunItemWithClient = RunItem & { clientName: string };
+
 export type ExceptionWithClient = ExceptionRow & { clientName: string };
 
+export type ExceptionWithRefs = ExceptionWithClient & {
+  pendingContact: PendingContact | null;
+  runItem: RunItem | null;
+};
+
 export type RuleWithClient = VendorRule & { clientName: string | null };
+
+export type AnalyticsData = {
+  daily: Array<{
+    date: string;
+    cache: number;
+    filtered: number;
+    wide: number;
+    cost: number;
+  }>;
+  byClient: Array<{
+    clientId: string;
+    clientName: string;
+    vouchers: number;
+    cacheRate: number | null;
+    avgCost: number;
+    totalCost: number;
+  }>;
+  totalVouchers: number;
+  totalCost: number;
+};
 
 export type CredentialRow = {
   clientId: string;
