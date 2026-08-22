@@ -18,7 +18,7 @@ function ColoredBadge({
 }: {
   label: string;
   tone: "green" | "amber" | "red" | "blue" | "gray";
-  className?: string;
+  className?: string | undefined;
 }) {
   const tones: Record<string, string> = {
     green:

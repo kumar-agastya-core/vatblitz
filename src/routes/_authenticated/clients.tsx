@@ -73,7 +73,6 @@ function ClientsPage() {
         <Skeleton className="h-64 rounded-xl" />
       ) : filtered.length === 0 ? (
         <EmptyState
-          icon
           title={search ? "Keine Treffer" : "Noch keine Mandanten"}
           description={
             search
