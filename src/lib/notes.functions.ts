@@ -3,17 +3,14 @@ import { z } from "zod";
 
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
 import { actorFromClaims, writeAudit } from "./audit.server";
+import { insertClientNote, listClientNotes as listClientNotesRows } from "./data/notes";
 import type { ClientNote } from "./types";
 
 export const listClientNotes = createServerFn({ method: "GET" })
   .middleware([requireSupabaseAuth])
   .inputValidator((input: unknown) => z.object({ clientId: z.string().uuid() }).parse(input))
   .handler(async ({ data, context }): Promise<ClientNote[]> => {
-    const { data: rows, error } = await context.supabase
-      .from("client_notes")
-      .select("*")
-      .eq("client_id", data.clientId)
-      .order("created_at", { ascending: false });
+    const { data: rows, error } = await listClientNotesRows(context.supabase, data.clientId);
     if (error) throw new Error(error.message);
     return rows ?? [];
   });
@@ -26,7 +23,7 @@ export const addClientNote = createServerFn({ method: "POST" })
   .handler(async ({ data, context }) => {
     const { supabase } = context;
     const actor = actorFromClaims(context.claims);
-    const { error } = await supabase.from("client_notes").insert({
+    const { error } = await insertClientNote(supabase, {
       client_id: data.clientId,
       author: actor,
       body: data.body,

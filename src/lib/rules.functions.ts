@@ -3,6 +3,14 @@ import { z } from "zod";
 
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
 import { actorFromClaims, writeAudit } from "./audit.server";
+import { listClientsIdName } from "./data/clients";
+import {
+  deleteVendorRule,
+  getVendorRuleSummary,
+  insertVendorRule,
+  listVendorRules,
+  updateVendorRule,
+} from "./data/rules";
 import type { RuleWithClient } from "./types";
 
 export const listRules = createServerFn({ method: "GET" })
@@ -12,13 +20,9 @@ export const listRules = createServerFn({ method: "GET" })
   )
   .handler(async ({ data, context }): Promise<RuleWithClient[]> => {
     const { supabase } = context;
-    let query = supabase.from("vendor_rules").select("*").order("updated_at", {
-      ascending: false,
-    });
-    if (data.clientId) query = query.eq("client_id", data.clientId);
     const [rulesRes, clientsRes] = await Promise.all([
-      query,
-      supabase.from("clients").select("id, name"),
+      listVendorRules(supabase, data.clientId),
+      listClientsIdName(supabase),
     ]);
     if (rulesRes.error) throw new Error(rulesRes.error.message);
     const names = new Map((clientsRes.data ?? []).map((c) => [c.id, c.name]));
@@ -40,15 +44,11 @@ export const createRule = createServerFn({ method: "POST" })
       .parse(input),
   )
   .handler(async ({ data, context }) => {
-    const { data: rule, error } = await context.supabase
-      .from("vendor_rules")
-      .insert({
-        client_id: data.clientId,
-        vendor_match: data.vendorMatch,
-        rule_text: data.ruleText,
-      })
-      .select()
-      .single();
+    const { data: rule, error } = await insertVendorRule(context.supabase, {
+      client_id: data.clientId,
+      vendor_match: data.vendorMatch,
+      rule_text: data.ruleText,
+    });
     if (error) throw new Error(error.message);
     await writeAudit(context.supabase, {
       actor: actorFromClaims(context.claims),
@@ -71,10 +71,10 @@ export const updateRule = createServerFn({ method: "POST" })
       .parse(input),
   )
   .handler(async ({ data, context }) => {
-    const { error } = await context.supabase
-      .from("vendor_rules")
-      .update({ vendor_match: data.vendorMatch, rule_text: data.ruleText })
-      .eq("id", data.id);
+    const { error } = await updateVendorRule(context.supabase, data.id, {
+      vendor_match: data.vendorMatch,
+      rule_text: data.ruleText,
+    });
     if (error) throw new Error(error.message);
     await writeAudit(context.supabase, {
       actor: actorFromClaims(context.claims),
@@ -88,12 +88,8 @@ export const deleteRule = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .inputValidator((input: unknown) => z.object({ id: z.string().uuid() }).parse(input))
   .handler(async ({ data, context }) => {
-    const { data: rule } = await context.supabase
-      .from("vendor_rules")
-      .select("client_id, vendor_match")
-      .eq("id", data.id)
-      .maybeSingle();
-    const { error } = await context.supabase.from("vendor_rules").delete().eq("id", data.id);
+    const { data: rule } = await getVendorRuleSummary(context.supabase, data.id);
+    const { error } = await deleteVendorRule(context.supabase, data.id);
     if (error) throw new Error(error.message);
     await writeAudit(context.supabase, {
       actor: actorFromClaims(context.claims),

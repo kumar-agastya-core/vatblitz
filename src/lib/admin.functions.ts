@@ -3,6 +3,7 @@ import { z } from "zod";
 
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
 import { actorFromClaims, writeAudit } from "./audit.server";
+import { getAdminPreferencesRow, upsertAdminPreferences } from "./data/admin";
 
 export const getSetupStatus = createServerFn({ method: "GET" }).handler(async () => {
   const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
@@ -40,11 +41,7 @@ export const createAdminAccount = createServerFn({ method: "POST" })
 export const getAdminPreferences = createServerFn({ method: "GET" })
   .middleware([requireSupabaseAuth])
   .handler(async ({ context }) => {
-    const { data } = await context.supabase
-      .from("admin_preferences")
-      .select("*")
-      .eq("singleton", true)
-      .maybeSingle();
+    const { data } = await getAdminPreferencesRow(context.supabase);
     return {
       notifyOnExceptions: data?.notify_on_exceptions ?? true,
       exceptionAgeThresholdDays: data?.exception_age_threshold_days ?? 3,
@@ -62,15 +59,10 @@ export const updateAdminPreferences = createServerFn({ method: "POST" })
       .parse(input),
   )
   .handler(async ({ data, context }) => {
-    const { error } = await context.supabase.from("admin_preferences").upsert(
-      {
-        singleton: true,
-        notify_on_exceptions: data.notifyOnExceptions,
-        exception_age_threshold_days: data.exceptionAgeThresholdDays,
-        updated_at: new Date().toISOString(),
-      },
-      { onConflict: "singleton" },
-    );
+    const { error } = await upsertAdminPreferences(context.supabase, {
+      notifyOnExceptions: data.notifyOnExceptions,
+      exceptionAgeThresholdDays: data.exceptionAgeThresholdDays,
+    });
     if (error) throw new Error(error.message);
     await writeAudit(context.supabase, {
       actor: actorFromClaims(context.claims),

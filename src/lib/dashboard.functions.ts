@@ -1,6 +1,9 @@
 import { createServerFn } from "@tanstack/react-start";
 
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
+import { listClientsIdNameStatus, listCredentialStatuses } from "./data/clients";
+import { countOpenExceptionsWithClientIds } from "./data/exceptions";
+import { countBookedRunItemsToday, listFailedRunsSince, listRunsTokensToday } from "./data/runs";
 import type { DashboardData } from "./types";
 
 export const getDashboardData = createServerFn({ method: "GET" })
@@ -14,28 +17,12 @@ export const getDashboardData = createServerFn({ method: "GET" })
 
     const [clientsRes, bookedRes, openExcRes, runsTodayRes, failedRunsRes, credsRes] =
       await Promise.all([
-        supabase.from("clients").select("id, name, status"),
-        supabase
-          .from("run_items")
-          .select("id", { count: "exact", head: true })
-          .eq("outcome", "booked")
-          .gte("created_at", todayIso),
-        supabase
-          .from("exceptions")
-          .select("id, client_id", { count: "exact" })
-          .is("resolved_at", null),
-        supabase
-          .from("pipeline_runs")
-          .select("tokens_used_total")
-          .gte("started_at", todayIso),
-        supabase
-          .from("pipeline_runs")
-          .select("client_id, started_at")
-          .eq("status", "failed")
-          .gte("started_at", last24h),
-        supabase
-          .from("client_lexware_credentials")
-          .select("client_id, last_verify_status"),
+        listClientsIdNameStatus(supabase),
+        countBookedRunItemsToday(supabase, todayIso),
+        countOpenExceptionsWithClientIds(supabase),
+        listRunsTokensToday(supabase, todayIso),
+        listFailedRunsSince(supabase, last24h),
+        listCredentialStatuses(supabase),
       ]);
 
     const clients = clientsRes.data ?? [];

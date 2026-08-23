@@ -3,6 +3,7 @@ import { z } from "zod";
 
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
 import { tierCost } from "./constants";
+import { getClientsForAnalytics, getRunItemsInRange } from "./data/analytics";
 import type { AnalyticsData } from "./types";
 
 export const getAnalytics = createServerFn({ method: "GET" })
@@ -13,13 +14,8 @@ export const getAnalytics = createServerFn({ method: "GET" })
   .handler(async ({ data, context }): Promise<AnalyticsData> => {
     const { supabase } = context;
     const [itemsRes, clientsRes] = await Promise.all([
-      supabase
-        .from("run_items")
-        .select("client_id, classification_tier, outcome, created_at")
-        .gte("created_at", data.from)
-        .lte("created_at", data.to)
-        .limit(5000),
-      supabase.from("clients").select("id, name, monthly_fee"),
+      getRunItemsInRange(supabase, data.from, data.to),
+      getClientsForAnalytics(supabase),
     ]);
     if (itemsRes.error) throw new Error(itemsRes.error.message);
     const names = new Map((clientsRes.data ?? []).map((c) => [c.id, c.name]));

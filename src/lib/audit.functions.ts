@@ -2,6 +2,8 @@ import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
 
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
+import { listAuditLogRows } from "./data/audit";
+import { listClientsIdName } from "./data/clients";
 
 export const listAuditLog = createServerFn({ method: "GET" })
   .middleware([requireSupabaseAuth])
@@ -17,18 +19,9 @@ export const listAuditLog = createServerFn({ method: "GET" })
   )
   .handler(async ({ data, context }) => {
     const { supabase } = context;
-    let query = supabase
-      .from("audit_log")
-      .select("*")
-      .order("created_at", { ascending: false })
-      .limit(500);
-    if (data.from) query = query.gte("created_at", data.from);
-    if (data.to) query = query.lte("created_at", data.to);
-    if (data.action) query = query.eq("action", data.action);
-    if (data.clientId) query = query.eq("client_id", data.clientId);
     const [logRes, clientsRes] = await Promise.all([
-      query,
-      supabase.from("clients").select("id, name"),
+      listAuditLogRows(supabase, data),
+      listClientsIdName(supabase),
     ]);
     if (logRes.error) throw new Error(logRes.error.message);
     const names = new Map((clientsRes.data ?? []).map((c) => [c.id, c.name]));
