@@ -152,44 +152,89 @@ export type Database = {
       clients: {
         Row: {
           automation_schedule: string;
+          billing_email: string | null;
           business_type: string | null;
+          city: string | null;
+          contact_email: string | null;
+          contact_name: string | null;
+          contact_phone: string | null;
           created_at: string;
+          dauerfristverlaengerung: boolean;
+          engagement_started_at: string | null;
+          filing_frequency: Database["public"]["Enums"]["filing_frequency"] | null;
           id: string;
+          last_filing_at: string | null;
           legal_form: string | null;
           monthly_fee: number | null;
           name: string;
+          next_vat_deadline: string | null;
           own_ibans: string[];
           own_vat_id: string | null;
           status: Database["public"]["Enums"]["client_status"];
+          steuerberater_email: string | null;
+          steuerberater_name: string | null;
+          steuernummer: string | null;
+          street: string | null;
           updated_at: string;
+          zip: string | null;
           zu_pruefen_category_id: string | null;
         };
         Insert: {
           automation_schedule?: string;
+          billing_email?: string | null;
           business_type?: string | null;
+          city?: string | null;
+          contact_email?: string | null;
+          contact_name?: string | null;
+          contact_phone?: string | null;
           created_at?: string;
+          dauerfristverlaengerung?: boolean;
+          engagement_started_at?: string | null;
+          filing_frequency?: Database["public"]["Enums"]["filing_frequency"] | null;
           id?: string;
+          last_filing_at?: string | null;
           legal_form?: string | null;
           monthly_fee?: number | null;
           name: string;
+          next_vat_deadline?: string | null;
           own_ibans?: string[];
           own_vat_id?: string | null;
           status?: Database["public"]["Enums"]["client_status"];
+          steuerberater_email?: string | null;
+          steuerberater_name?: string | null;
+          steuernummer?: string | null;
+          street?: string | null;
           updated_at?: string;
+          zip?: string | null;
           zu_pruefen_category_id?: string | null;
         };
         Update: {
           automation_schedule?: string;
+          billing_email?: string | null;
           business_type?: string | null;
+          city?: string | null;
+          contact_email?: string | null;
+          contact_name?: string | null;
+          contact_phone?: string | null;
           created_at?: string;
+          dauerfristverlaengerung?: boolean;
+          engagement_started_at?: string | null;
+          filing_frequency?: Database["public"]["Enums"]["filing_frequency"] | null;
           id?: string;
+          last_filing_at?: string | null;
           legal_form?: string | null;
           monthly_fee?: number | null;
           name?: string;
+          next_vat_deadline?: string | null;
           own_ibans?: string[];
           own_vat_id?: string | null;
           status?: Database["public"]["Enums"]["client_status"];
+          steuerberater_email?: string | null;
+          steuerberater_name?: string | null;
+          steuernummer?: string | null;
+          street?: string | null;
           updated_at?: string;
+          zip?: string | null;
           zu_pruefen_category_id?: string | null;
         };
         Relationships: [];
@@ -584,6 +629,7 @@ export type Database = {
       client_status: "onboarding" | "active" | "paused";
       contact_source: "synced_from_lexware" | "auto_created" | "manual";
       exception_type: "missing_vat_id" | "low_confidence" | "hard_failure";
+      filing_frequency: "monthly" | "quarterly" | "yearly";
       pending_contact_status: "waiting" | "resolved";
       posting_category_type: "income" | "outgo";
       run_item_outcome:
@@ -721,6 +767,7 @@ export const Constants = {
       client_status: ["onboarding", "active", "paused"],
       contact_source: ["synced_from_lexware", "auto_created", "manual"],
       exception_type: ["missing_vat_id", "low_confidence", "hard_failure"],
+      filing_frequency: ["monthly", "quarterly", "yearly"],
       pending_contact_status: ["waiting", "resolved"],
       posting_category_type: ["income", "outgo"],
       run_item_outcome: [

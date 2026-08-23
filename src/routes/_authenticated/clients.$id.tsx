@@ -160,6 +160,21 @@ function ClientDetailPage() {
     ownIbans: string;
     schedule: string;
     monthlyFee: string;
+    contactName: string;
+    contactEmail: string;
+    contactPhone: string;
+    billingEmail: string;
+    steuernummer: string;
+    street: string;
+    zip: string;
+    city: string;
+    filingFrequency: string;
+    dauerfristverlaengerung: boolean;
+    nextVatDeadline: string;
+    lastFilingAt: string;
+    steuerberaterName: string;
+    steuerberaterEmail: string;
+    engagementStartedAt: string;
   } | null>(null);
 
   useEffect(() => {
@@ -172,6 +187,21 @@ function ClientDetailPage() {
         ownIbans: detail.client.own_ibans.join(", "),
         schedule: detail.client.automation_schedule,
         monthlyFee: detail.client.monthly_fee != null ? String(detail.client.monthly_fee) : "",
+        contactName: detail.client.contact_name ?? "",
+        contactEmail: detail.client.contact_email ?? "",
+        contactPhone: detail.client.contact_phone ?? "",
+        billingEmail: detail.client.billing_email ?? "",
+        steuernummer: detail.client.steuernummer ?? "",
+        street: detail.client.street ?? "",
+        zip: detail.client.zip ?? "",
+        city: detail.client.city ?? "",
+        filingFrequency: detail.client.filing_frequency ?? "",
+        dauerfristverlaengerung: detail.client.dauerfristverlaengerung,
+        nextVatDeadline: detail.client.next_vat_deadline ?? "",
+        lastFilingAt: detail.client.last_filing_at ?? "",
+        steuerberaterName: detail.client.steuerberater_name ?? "",
+        steuerberaterEmail: detail.client.steuerberater_email ?? "",
+        engagementStartedAt: detail.client.engagement_started_at ?? "",
       });
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -204,6 +234,24 @@ function ClientDetailPage() {
           schedule: form.schedule,
           zuPruefenCategoryId: detail?.client.zu_pruefen_category_id ?? null,
           monthlyFee: form.monthlyFee.trim() ? Number(form.monthlyFee.trim()) : null,
+          contactName: form.contactName,
+          contactEmail: form.contactEmail,
+          contactPhone: form.contactPhone,
+          billingEmail: form.billingEmail,
+          steuernummer: form.steuernummer,
+          street: form.street,
+          zip: form.zip,
+          city: form.city,
+          filingFrequency:
+            form.filingFrequency === ""
+              ? null
+              : (form.filingFrequency as "monthly" | "quarterly" | "yearly"),
+          dauerfristverlaengerung: form.dauerfristverlaengerung,
+          nextVatDeadline: form.nextVatDeadline || null,
+          lastFilingAt: form.lastFilingAt || null,
+          steuerberaterName: form.steuerberaterName,
+          steuerberaterEmail: form.steuerberaterEmail,
+          engagementStartedAt: form.engagementStartedAt || null,
         },
       });
       toast.success(t("clientDetail.toasts.saved"));
@@ -482,6 +530,176 @@ function ClientDetailPage() {
                     </p>
                   </div>
                 </div>
+
+                <div className="border-t border-border pt-4">
+                  <h3 className="mb-3 text-sm font-medium">
+                    {t("clientDetail.masterData.contactSection")}
+                  </h3>
+                  <div className="grid gap-4 sm:grid-cols-2">
+                    <div className="space-y-2">
+                      <Label>{t("clientDetail.masterData.contactName")}</Label>
+                      <Input
+                        value={form.contactName}
+                        onChange={(e) => setForm({ ...form, contactName: e.target.value })}
+                      />
+                    </div>
+                    <div className="space-y-2">
+                      <Label>{t("clientDetail.masterData.contactEmail")}</Label>
+                      <Input
+                        type="email"
+                        value={form.contactEmail}
+                        onChange={(e) => setForm({ ...form, contactEmail: e.target.value })}
+                      />
+                    </div>
+                    <div className="space-y-2">
+                      <Label>{t("clientDetail.masterData.contactPhone")}</Label>
+                      <Input
+                        value={form.contactPhone}
+                        onChange={(e) => setForm({ ...form, contactPhone: e.target.value })}
+                      />
+                    </div>
+                    <div className="space-y-2">
+                      <Label>{t("clientDetail.masterData.billingEmail")}</Label>
+                      <Input
+                        type="email"
+                        value={form.billingEmail}
+                        onChange={(e) => setForm({ ...form, billingEmail: e.target.value })}
+                      />
+                      <p className="text-xs text-muted-foreground">
+                        {t("clientDetail.masterData.billingEmailHint")}
+                      </p>
+                    </div>
+                  </div>
+                </div>
+
+                <div className="border-t border-border pt-4">
+                  <h3 className="mb-3 text-sm font-medium">
+                    {t("clientDetail.masterData.addressSection")}
+                  </h3>
+                  <div className="grid gap-4 sm:grid-cols-3">
+                    <div className="space-y-2 sm:col-span-2">
+                      <Label>{t("clientDetail.masterData.street")}</Label>
+                      <Input
+                        value={form.street}
+                        onChange={(e) => setForm({ ...form, street: e.target.value })}
+                      />
+                    </div>
+                    <div className="space-y-2">
+                      <Label>{t("clientDetail.masterData.zip")}</Label>
+                      <Input
+                        value={form.zip}
+                        onChange={(e) => setForm({ ...form, zip: e.target.value })}
+                      />
+                    </div>
+                    <div className="space-y-2 sm:col-span-2">
+                      <Label>{t("clientDetail.masterData.city")}</Label>
+                      <Input
+                        value={form.city}
+                        onChange={(e) => setForm({ ...form, city: e.target.value })}
+                      />
+                    </div>
+                  </div>
+                </div>
+
+                <div className="border-t border-border pt-4">
+                  <h3 className="mb-3 text-sm font-medium">
+                    {t("clientDetail.masterData.taxSection")}
+                  </h3>
+                  <div className="grid gap-4 sm:grid-cols-2">
+                    <div className="space-y-2">
+                      <Label>{t("clientDetail.masterData.steuernummer")}</Label>
+                      <Input
+                        value={form.steuernummer}
+                        onChange={(e) => setForm({ ...form, steuernummer: e.target.value })}
+                      />
+                    </div>
+                    <div className="space-y-2">
+                      <Label>{t("clientDetail.masterData.filingFrequency")}</Label>
+                      <Select
+                        value={form.filingFrequency || "none"}
+                        onValueChange={(v) =>
+                          setForm({ ...form, filingFrequency: v === "none" ? "" : v })
+                        }
+                      >
+                        <SelectTrigger>
+                          <SelectValue
+                            placeholder={t("clientDetail.masterData.selectPlaceholder")}
+                          />
+                        </SelectTrigger>
+                        <SelectContent>
+                          <SelectItem value="none">
+                            {t("clientDetail.masterData.filingFrequencyNone")}
+                          </SelectItem>
+                          <SelectItem value="monthly">
+                            {t("constants.filingFrequency.monthly")}
+                          </SelectItem>
+                          <SelectItem value="quarterly">
+                            {t("constants.filingFrequency.quarterly")}
+                          </SelectItem>
+                          <SelectItem value="yearly">
+                            {t("constants.filingFrequency.yearly")}
+                          </SelectItem>
+                        </SelectContent>
+                      </Select>
+                    </div>
+                    <div className="space-y-2">
+                      <Label>{t("clientDetail.masterData.nextVatDeadline")}</Label>
+                      <Input
+                        type="date"
+                        value={form.nextVatDeadline}
+                        onChange={(e) => setForm({ ...form, nextVatDeadline: e.target.value })}
+                      />
+                    </div>
+                    <div className="space-y-2">
+                      <Label>{t("clientDetail.masterData.lastFilingAt")}</Label>
+                      <Input
+                        type="date"
+                        value={form.lastFilingAt}
+                        onChange={(e) => setForm({ ...form, lastFilingAt: e.target.value })}
+                      />
+                    </div>
+                    <div className="flex items-center justify-between rounded-lg border border-border px-4 py-2 sm:col-span-2">
+                      <div>
+                        <p className="text-sm font-medium">
+                          {t("clientDetail.masterData.dauerfristverlaengerung")}
+                        </p>
+                        <p className="text-xs text-muted-foreground">
+                          {t("clientDetail.masterData.dauerfristverlaengerungHint")}
+                        </p>
+                      </div>
+                      <Checkbox
+                        checked={form.dauerfristverlaengerung}
+                        onCheckedChange={(checked) =>
+                          setForm({ ...form, dauerfristverlaengerung: checked === true })
+                        }
+                      />
+                    </div>
+                    <div className="space-y-2">
+                      <Label>{t("clientDetail.masterData.steuerberaterName")}</Label>
+                      <Input
+                        value={form.steuerberaterName}
+                        onChange={(e) => setForm({ ...form, steuerberaterName: e.target.value })}
+                      />
+                    </div>
+                    <div className="space-y-2">
+                      <Label>{t("clientDetail.masterData.steuerberaterEmail")}</Label>
+                      <Input
+                        type="email"
+                        value={form.steuerberaterEmail}
+                        onChange={(e) => setForm({ ...form, steuerberaterEmail: e.target.value })}
+                      />
+                    </div>
+                    <div className="space-y-2">
+                      <Label>{t("clientDetail.masterData.engagementStartedAt")}</Label>
+                      <Input
+                        type="date"
+                        value={form.engagementStartedAt}
+                        onChange={(e) => setForm({ ...form, engagementStartedAt: e.target.value })}
+                      />
+                    </div>
+                  </div>
+                </div>
+
                 <Button onClick={() => void handleSaveSettings()} disabled={busy}>
                   {busy && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
                   {t("common.save")}
