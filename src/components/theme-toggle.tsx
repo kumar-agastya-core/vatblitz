@@ -2,12 +2,14 @@ import { Moon, Sun } from "lucide-react";
 import { useEffect, useState } from "react";
 
 import { Button } from "@/components/ui/button";
+import { useT } from "@/lib/i18n/use-translation";
 
 function applyTheme(dark: boolean) {
   document.documentElement.classList.toggle("dark", dark);
 }
 
 export function ThemeToggle() {
+  const { t } = useT();
   const [dark, setDark] = useState(false);
 
   useEffect(() => {
@@ -31,7 +33,7 @@ export function ThemeToggle() {
       variant="ghost"
       size="icon"
       onClick={toggle}
-      aria-label={dark ? "Helles Design aktivieren" : "Dunkles Design aktivieren"}
+      aria-label={dark ? t("themeToggle.enableLight") : t("themeToggle.enableDark")}
     >
       {dark ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
     </Button>

@@ -1,13 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useServerFn } from "@tanstack/react-start";
-import {
-  AlertTriangle,
-  Building2,
-  Coins,
-  FileCheck2,
-  PlayCircle,
-} from "lucide-react";
+import { AlertTriangle, Building2, Coins, FileCheck2, PlayCircle } from "lucide-react";
 
 import { EmptyState, PageHeader } from "@/components/page-header";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -15,6 +9,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { getDashboardData } from "@/lib/dashboard.functions";
 import { APP_NAME } from "@/lib/constants";
 import { formatNumber, tokensToEur, formatEur } from "@/lib/format";
+import { useT } from "@/lib/i18n/use-translation";
 
 export const Route = createFileRoute("/_authenticated/dashboard")({
   head: () => ({
@@ -22,7 +17,10 @@ export const Route = createFileRoute("/_authenticated/dashboard")({
       { title: `Dashboard — ${APP_NAME}` },
       { name: "description", content: "Überblick über Mandanten, Buchungsläufe und Ausnahmen." },
       { property: "og:title", content: `Dashboard — ${APP_NAME}` },
-      { property: "og:description", content: "Überblick über Mandanten, Buchungsläufe und Ausnahmen." },
+      {
+        property: "og:description",
+        content: "Überblick über Mandanten, Buchungsläufe und Ausnahmen.",
+      },
     ],
   }),
   component: DashboardPage,
@@ -54,6 +52,7 @@ function KpiCard({
 }
 
 function DashboardPage() {
+  const { t } = useT();
   const fetchDashboard = useServerFn(getDashboardData);
   const { data, isLoading } = useQuery({
     queryKey: ["dashboard"],
@@ -63,7 +62,7 @@ function DashboardPage() {
   if (isLoading || !data) {
     return (
       <div>
-        <PageHeader title="Dashboard" />
+        <PageHeader title={t("dashboard.title")} />
         <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
           {[0, 1, 2, 3].map((i) => (
             <Skeleton key={i} className="h-28 rounded-xl" />
@@ -75,29 +74,29 @@ function DashboardPage() {
 
   return (
     <div>
-      <PageHeader title="Dashboard" description="Heutige Buchungsläufe und offene Aufgaben" />
+      <PageHeader title={t("dashboard.title")} description={t("dashboard.description")} />
 
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
         <KpiCard
-          title="Aktive Mandanten"
+          title={t("dashboard.kpi.activeClients")}
           value={`${data.activeClients} / ${data.totalClients}`}
-          sub="aktiv / gesamt"
+          sub={t("dashboard.kpi.activeClientsSub")}
           icon={Building2}
         />
         <KpiCard
-          title="Heute gebucht"
+          title={t("dashboard.kpi.bookedToday")}
           value={formatNumber(data.bookedToday)}
-          sub="Belege seit 00:00 Uhr"
+          sub={t("dashboard.kpi.bookedTodaySub")}
           icon={FileCheck2}
         />
         <KpiCard
-          title="Offene Ausnahmen"
+          title={t("dashboard.kpi.openExceptions")}
           value={formatNumber(data.openExceptions)}
-          sub="benötigen Eingriff"
+          sub={t("dashboard.kpi.openExceptionsSub")}
           icon={AlertTriangle}
         />
         <KpiCard
-          title="KI-Tokens heute"
+          title={t("dashboard.kpi.tokensToday")}
           value={formatNumber(data.tokensToday)}
           sub={`≈ ${formatEur(tokensToEur(data.tokensToday))}`}
           icon={Coins}
@@ -105,11 +104,11 @@ function DashboardPage() {
       </div>
 
       <div className="mt-6">
-        <h2 className="mb-3 text-sm font-semibold">Benötigt Aufmerksamkeit</h2>
+        <h2 className="mb-3 text-sm font-semibold">{t("dashboard.attentionHeading")}</h2>
         {data.attention.length === 0 ? (
           <EmptyState
-            title="Alles im grünen Bereich"
-            description="Keine fehlgeschlagenen Läufe, keine defekten Verbindungen, keine kritischen Ausnahmen."
+            title={t("dashboard.allGoodTitle")}
+            description={t("dashboard.allGoodDescription")}
           />
         ) : (
           <div className="space-y-2">

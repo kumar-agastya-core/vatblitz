@@ -23,9 +23,10 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { APP_NAME, RUN_STATUS_LABELS, OUTCOME_LABELS } from "@/lib/constants";
+import { APP_NAME } from "@/lib/constants";
 import { listClients } from "@/lib/clients.functions";
-import { formatDateTime, formatDuration, formatNumber } from "@/lib/format";
+import { formatDateTime, formatDuration, formatEur, formatNumber } from "@/lib/format";
+import { useT } from "@/lib/i18n/use-translation";
 import { listRunItems, listRuns } from "@/lib/runs.functions";
 
 export const Route = createFileRoute("/_authenticated/runs")({
@@ -40,7 +41,10 @@ export const Route = createFileRoute("/_authenticated/runs")({
   component: RunsPage,
 });
 
+const RUN_STATUS_VALUES = ["running", "completed", "completed_with_errors", "failed"] as const;
+
 function RunsPage() {
+  const { t } = useT();
   const fetchRuns = useServerFn(listRuns);
   const fetchItems = useServerFn(listRunItems);
   const fetchClients = useServerFn(listClients);
@@ -73,18 +77,15 @@ function RunsPage() {
 
   return (
     <div>
-      <PageHeader
-        title="Läufe & Belege"
-        description="Pipeline-Läufe und die Ergebnisse einzelner Belege"
-      />
+      <PageHeader title={t("runs.title")} description={t("runs.description")} />
 
       <div className="mb-4 flex flex-wrap gap-3">
         <Select value={clientFilter} onValueChange={setClientFilter}>
           <SelectTrigger className="w-56">
-            <SelectValue placeholder="Mandant" />
+            <SelectValue placeholder={t("runs.clientFilterPlaceholder")} />
           </SelectTrigger>
           <SelectContent>
-            <SelectItem value="all">Alle Mandanten</SelectItem>
+            <SelectItem value="all">{t("runs.allClients")}</SelectItem>
             {(clients ?? []).map((c) => (
               <SelectItem key={c.id} value={c.id}>
                 {c.name}
@@ -94,13 +95,13 @@ function RunsPage() {
         </Select>
         <Select value={statusFilter} onValueChange={setStatusFilter}>
           <SelectTrigger className="w-56">
-            <SelectValue placeholder="Status" />
+            <SelectValue placeholder={t("runs.statusFilterPlaceholder")} />
           </SelectTrigger>
           <SelectContent>
-            <SelectItem value="all">Alle Status</SelectItem>
-            {Object.entries(RUN_STATUS_LABELS).map(([value, label]) => (
+            <SelectItem value="all">{t("runs.allStatuses")}</SelectItem>
+            {RUN_STATUS_VALUES.map((value) => (
               <SelectItem key={value} value={value}>
-                {label}
+                {t(`constants.runStatus.${value}`)}
               </SelectItem>
             ))}
           </SelectContent>
@@ -109,8 +110,8 @@ function RunsPage() {
 
       <Tabs defaultValue="runs">
         <TabsList>
-          <TabsTrigger value="runs">Läufe</TabsTrigger>
-          <TabsTrigger value="items">Belege</TabsTrigger>
+          <TabsTrigger value="runs">{t("runs.tabs.runs")}</TabsTrigger>
+          <TabsTrigger value="items">{t("runs.tabs.items")}</TabsTrigger>
         </TabsList>
 
         <TabsContent value="runs" className="mt-4">
@@ -118,23 +119,23 @@ function RunsPage() {
             <Skeleton className="h-64 rounded-xl" />
           ) : (runs ?? []).length === 0 ? (
             <EmptyState
-              title="Noch keine Läufe"
-              description="Starte einen Lauf über die Mandanten-Detailseite."
+              title={t("runs.emptyRunsTitle")}
+              description={t("runs.emptyRunsDescription")}
             />
           ) : (
             <Card>
               <Table>
                 <TableHeader>
                   <TableRow>
-                    <TableHead>Gestartet</TableHead>
-                    <TableHead>Mandant</TableHead>
-                    <TableHead>Status</TableHead>
-                    <TableHead className="text-right">Gefunden</TableHead>
-                    <TableHead className="text-right">Gebucht</TableHead>
-                    <TableHead className="text-right">Wartend</TableHead>
-                    <TableHead className="text-right">Fehler</TableHead>
-                    <TableHead className="text-right">Tokens</TableHead>
-                    <TableHead className="text-right">Dauer</TableHead>
+                    <TableHead>{t("runs.runsTable.started")}</TableHead>
+                    <TableHead>{t("runs.runsTable.client")}</TableHead>
+                    <TableHead>{t("runs.runsTable.status")}</TableHead>
+                    <TableHead className="text-right">{t("runs.runsTable.found")}</TableHead>
+                    <TableHead className="text-right">{t("runs.runsTable.booked")}</TableHead>
+                    <TableHead className="text-right">{t("runs.runsTable.waiting")}</TableHead>
+                    <TableHead className="text-right">{t("runs.runsTable.failed")}</TableHead>
+                    <TableHead className="text-right">{t("runs.runsTable.tokens")}</TableHead>
+                    <TableHead className="text-right">{t("runs.runsTable.duration")}</TableHead>
                   </TableRow>
                 </TableHeader>
                 <TableBody>
@@ -147,15 +148,9 @@ function RunsPage() {
                       <TableCell>
                         <RunStatusBadge value={run.status} />
                       </TableCell>
-                      <TableCell className="text-right">
-                        {formatNumber(run.pdfs_found)}
-                      </TableCell>
-                      <TableCell className="text-right">
-                        {formatNumber(run.pdfs_booked)}
-                      </TableCell>
-                      <TableCell className="text-right">
-                        {formatNumber(run.pdfs_skipped)}
-                      </TableCell>
+                      <TableCell className="text-right">{formatNumber(run.pdfs_found)}</TableCell>
+                      <TableCell className="text-right">{formatNumber(run.pdfs_booked)}</TableCell>
+                      <TableCell className="text-right">{formatNumber(run.pdfs_skipped)}</TableCell>
                       <TableCell className="text-right">
                         {run.pdfs_failed > 0 ? (
                           <span className="font-medium text-red-600 dark:text-red-400">
@@ -183,19 +178,22 @@ function RunsPage() {
           {itemsLoading ? (
             <Skeleton className="h-64 rounded-xl" />
           ) : (items ?? []).length === 0 ? (
-            <EmptyState title="Keine Belege" description="Für diesen Filter gibt es keine Belege." />
+            <EmptyState
+              title={t("runs.emptyItemsTitle")}
+              description={t("runs.emptyItemsDescription")}
+            />
           ) : (
             <Card>
               <Table>
                 <TableHeader>
                   <TableRow>
-                    <TableHead>Datum</TableHead>
-                    <TableHead>Mandant</TableHead>
-                    <TableHead>Lieferant</TableHead>
-                    <TableHead>Kategorie</TableHead>
-                    <TableHead>Stufe</TableHead>
-                    <TableHead>Ergebnis</TableHead>
-                    <TableHead className="text-right">Betrag</TableHead>
+                    <TableHead>{t("runs.itemsTable.date")}</TableHead>
+                    <TableHead>{t("runs.itemsTable.client")}</TableHead>
+                    <TableHead>{t("runs.itemsTable.vendor")}</TableHead>
+                    <TableHead>{t("runs.itemsTable.category")}</TableHead>
+                    <TableHead>{t("runs.itemsTable.tier")}</TableHead>
+                    <TableHead>{t("runs.itemsTable.outcome")}</TableHead>
+                    <TableHead className="text-right">{t("runs.itemsTable.amount")}</TableHead>
                   </TableRow>
                 </TableHeader>
                 <TableBody>
@@ -213,15 +211,16 @@ function RunsPage() {
                       <TableCell>
                         <OutcomeBadge value={item.outcome} />
                         {item.error_detail ? (
-                          <p className="mt-1 max-w-[220px] truncate text-xs text-muted-foreground" title={item.error_detail}>
+                          <p
+                            className="mt-1 max-w-[220px] truncate text-xs text-muted-foreground"
+                            title={item.error_detail}
+                          >
                             {item.error_detail}
                           </p>
                         ) : null}
                       </TableCell>
                       <TableCell className="text-right">
-                        {item.total_gross != null
-                          ? `${new Intl.NumberFormat("de-DE", { style: "currency", currency: "EUR" }).format(Number(item.total_gross))}`
-                          : "–"}
+                        {item.total_gross != null ? formatEur(Number(item.total_gross)) : "–"}
                       </TableCell>
                     </TableRow>
                   ))}
@@ -234,5 +233,3 @@ function RunsPage() {
     </div>
   );
 }
-
-void OUTCOME_LABELS;

@@ -14,20 +14,28 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Switch } from "@/components/ui/switch";
 import { getAdminPreferences, updateAdminPreferences } from "@/lib/admin.functions";
 import { APP_NAME } from "@/lib/constants";
+import { useT } from "@/lib/i18n/use-translation";
 
 export const Route = createFileRoute("/_authenticated/settings")({
   head: () => ({
     meta: [
       { title: `Einstellungen — ${APP_NAME}` },
-      { name: "description", content: "Workspace-Einstellungen für Benachrichtigungen und Eskalationen." },
+      {
+        name: "description",
+        content: "Workspace-Einstellungen für Benachrichtigungen und Eskalationen.",
+      },
       { property: "og:title", content: `Einstellungen — ${APP_NAME}` },
-      { property: "og:description", content: "Workspace-Einstellungen für Benachrichtigungen und Eskalationen." },
+      {
+        property: "og:description",
+        content: "Workspace-Einstellungen für Benachrichtigungen und Eskalationen.",
+      },
     ],
   }),
   component: SettingsPage,
 });
 
 function SettingsPage() {
+  const { t } = useT();
   const queryClient = useQueryClient();
   const fetchPrefs = useServerFn(getAdminPreferences);
   const runUpdate = useServerFn(updateAdminPreferences);
@@ -51,7 +59,7 @@ function SettingsPage() {
   const handleSave = async () => {
     const days = Number.parseInt(threshold, 10);
     if (!Number.isFinite(days) || days < 1 || days > 90) {
-      toast.error("Schwellenwert muss zwischen 1 und 90 Tagen liegen");
+      toast.error(t("settings.toasts.thresholdRange"));
       return;
     }
     setBusy(true);
@@ -59,10 +67,10 @@ function SettingsPage() {
       await runUpdate({
         data: { notifyOnExceptions: notify, exceptionAgeThresholdDays: days },
       });
-      toast.success("Einstellungen gespeichert");
+      toast.success(t("settings.toasts.saved"));
       await queryClient.invalidateQueries({ queryKey: ["admin-preferences"] });
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : "Speichern fehlgeschlagen");
+      toast.error(error instanceof Error ? error.message : t("settings.toasts.saveFailed"));
     } finally {
       setBusy(false);
     }
@@ -70,30 +78,25 @@ function SettingsPage() {
 
   return (
     <div className="max-w-2xl">
-      <PageHeader
-        title="Einstellungen"
-        description="Workspace-weite Vorgaben für die Buchungs-Automatisierung"
-      />
+      <PageHeader title={t("settings.title")} description={t("settings.description")} />
 
       {isLoading ? (
         <Skeleton className="h-64 rounded-xl" />
       ) : (
         <Card>
           <CardHeader>
-            <CardTitle className="text-base">Ausnahmen & Benachrichtigungen</CardTitle>
+            <CardTitle className="text-base">{t("settings.cardTitle")}</CardTitle>
           </CardHeader>
           <CardContent className="space-y-6">
             <div className="flex items-center justify-between gap-4">
               <div>
-                <p className="text-sm font-medium">Bei neuen Ausnahmen benachrichtigen</p>
-                <p className="text-xs text-muted-foreground">
-                  Hinweis im Dashboard, sobald ein Beleg manuelle Prüfung braucht.
-                </p>
+                <p className="text-sm font-medium">{t("settings.notifyLabel")}</p>
+                <p className="text-xs text-muted-foreground">{t("settings.notifyHint")}</p>
               </div>
               <Switch checked={notify} onCheckedChange={setNotify} />
             </div>
             <div className="space-y-2">
-              <Label htmlFor="threshold">Eskalations-Schwellenwert (Tage)</Label>
+              <Label htmlFor="threshold">{t("settings.thresholdLabel")}</Label>
               <Input
                 id="threshold"
                 type="number"
@@ -103,13 +106,11 @@ function SettingsPage() {
                 onChange={(e) => setThreshold(e.target.value)}
                 className="w-32"
               />
-              <p className="text-xs text-muted-foreground">
-                Offene Ausnahmen, die älter sind, werden im Dashboard hervorgehoben.
-              </p>
+              <p className="text-xs text-muted-foreground">{t("settings.thresholdHint")}</p>
             </div>
             <Button onClick={() => void handleSave()} disabled={busy}>
               {busy && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
-              Speichern
+              {t("common.save")}
             </Button>
           </CardContent>
         </Card>

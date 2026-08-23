@@ -39,6 +39,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { listClients } from "@/lib/clients.functions";
 import { APP_NAME } from "@/lib/constants";
 import { formatDateTime } from "@/lib/format";
+import { useT } from "@/lib/i18n/use-translation";
 import { createRule, deleteRule, listRules, updateRule } from "@/lib/rules.functions";
 import type { RuleWithClient } from "@/lib/types";
 
@@ -46,15 +47,22 @@ export const Route = createFileRoute("/_authenticated/rules")({
   head: () => ({
     meta: [
       { title: `Lieferanten-Regeln — ${APP_NAME}` },
-      { name: "description", content: "Regelwerk für wiederkehrende Lieferanten und Buchungsfälle." },
+      {
+        name: "description",
+        content: "Regelwerk für wiederkehrende Lieferanten und Buchungsfälle.",
+      },
       { property: "og:title", content: `Lieferanten-Regeln — ${APP_NAME}` },
-      { property: "og:description", content: "Regelwerk für wiederkehrende Lieferanten und Buchungsfälle." },
+      {
+        property: "og:description",
+        content: "Regelwerk für wiederkehrende Lieferanten und Buchungsfälle.",
+      },
     ],
   }),
   component: RulesPage,
 });
 
 function RulesPage() {
+  const { t } = useT();
   const queryClient = useQueryClient();
   const fetchRules = useServerFn(listRules);
   const fetchClients = useServerFn(listClients);
@@ -74,8 +82,7 @@ function RulesPage() {
 
   const { data: rules, isLoading } = useQuery({
     queryKey: ["rules", clientFilter],
-    queryFn: () =>
-      fetchRules({ data: clientFilter !== "all" ? { clientId: clientFilter } : {} }),
+    queryFn: () => fetchRules({ data: clientFilter !== "all" ? { clientId: clientFilter } : {} }),
   });
   const { data: clients } = useQuery({
     queryKey: ["clients"],
@@ -111,7 +118,7 @@ function RulesPage() {
             ruleText: formRuleText.trim(),
           },
         });
-        toast.success("Regel aktualisiert");
+        toast.success(t("rules.toasts.updated"));
         setEditTarget(null);
       } else {
         await runCreate({
@@ -121,12 +128,12 @@ function RulesPage() {
             ruleText: formRuleText.trim(),
           },
         });
-        toast.success("Regel angelegt");
+        toast.success(t("rules.toasts.created"));
         setCreateOpen(false);
       }
       await refresh();
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : "Speichern fehlgeschlagen");
+      toast.error(error instanceof Error ? error.message : t("rules.toasts.saveFailed"));
     } finally {
       setBusy(false);
     }
@@ -137,11 +144,11 @@ function RulesPage() {
     setBusy(true);
     try {
       await runDelete({ data: { id: deleteTarget.id } });
-      toast.success("Regel gelöscht");
+      toast.success(t("rules.toasts.deleted"));
       setDeleteTarget(null);
       await refresh();
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : "Löschen fehlgeschlagen");
+      toast.error(error instanceof Error ? error.message : t("rules.toasts.deleteFailed"));
     } finally {
       setBusy(false);
     }
@@ -152,11 +159,11 @@ function RulesPage() {
   return (
     <div>
       <PageHeader
-        title="Lieferanten-Regeln"
-        description="Überschreiben die KI-Klassifizierung für bekannte Lieferanten — höchste Priorität im Cache-Tier"
+        title={t("rules.title")}
+        description={t("rules.description")}
         actions={
           <Button onClick={openCreate}>
-            <Plus className="mr-2 h-4 w-4" /> Regel anlegen
+            <Plus className="mr-2 h-4 w-4" /> {t("rules.createButton")}
           </Button>
         }
       />
@@ -164,10 +171,10 @@ function RulesPage() {
       <div className="mb-4">
         <Select value={clientFilter} onValueChange={setClientFilter}>
           <SelectTrigger className="w-56">
-            <SelectValue placeholder="Mandant" />
+            <SelectValue placeholder={t("rules.clientFilterPlaceholder")} />
           </SelectTrigger>
           <SelectContent>
-            <SelectItem value="all">Alle Mandanten</SelectItem>
+            <SelectItem value="all">{t("rules.allClients")}</SelectItem>
             {(clients ?? []).map((c) => (
               <SelectItem key={c.id} value={c.id}>
                 {c.name}
@@ -181,11 +188,11 @@ function RulesPage() {
         <Skeleton className="h-64 rounded-xl" />
       ) : (rules ?? []).length === 0 ? (
         <EmptyState
-          title="Keine Regeln"
-          description="Lege Regeln an, damit wiederkehrende Lieferanten ohne KI-Aufruf korrekt gebucht werden."
+          title={t("rules.emptyTitle")}
+          description={t("rules.emptyDescription")}
           action={
             <Button onClick={openCreate}>
-              <Plus className="mr-2 h-4 w-4" /> Erste Regel anlegen
+              <Plus className="mr-2 h-4 w-4" /> {t("rules.emptyCreateFirst")}
             </Button>
           }
         />
@@ -194,10 +201,10 @@ function RulesPage() {
           <Table>
             <TableHeader>
               <TableRow>
-                <TableHead>Lieferant (Match)</TableHead>
-                <TableHead>Regel</TableHead>
-                <TableHead>Geltung</TableHead>
-                <TableHead>Aktualisiert</TableHead>
+                <TableHead>{t("rules.table.vendorMatch")}</TableHead>
+                <TableHead>{t("rules.table.rule")}</TableHead>
+                <TableHead>{t("rules.table.scope")}</TableHead>
+                <TableHead>{t("rules.table.updated")}</TableHead>
                 <TableHead className="w-28" />
               </TableRow>
             </TableHeader>
@@ -212,8 +219,11 @@ function RulesPage() {
                     {rule.clientName ? (
                       <Badge variant="outline">{rule.clientName}</Badge>
                     ) : (
-                      <Badge variant="outline" className="border-blue-200 text-blue-700 dark:border-blue-900 dark:text-blue-300">
-                        Global
+                      <Badge
+                        variant="outline"
+                        className="border-blue-200 text-blue-700 dark:border-blue-900 dark:text-blue-300"
+                      >
+                        {t("common.global")}
                       </Badge>
                     )}
                   </TableCell>
@@ -225,7 +235,7 @@ function RulesPage() {
                       <Button
                         size="icon"
                         variant="ghost"
-                        aria-label={`Regel ${rule.vendor_match} bearbeiten`}
+                        aria-label={t("rules.editAria", { vendor: rule.vendor_match })}
                         onClick={() => openEdit(rule)}
                       >
                         <Pencil className="h-4 w-4" />
@@ -233,7 +243,7 @@ function RulesPage() {
                       <Button
                         size="icon"
                         variant="ghost"
-                        aria-label={`Regel ${rule.vendor_match} löschen`}
+                        aria-label={t("rules.deleteAria", { vendor: rule.vendor_match })}
                         onClick={() => setDeleteTarget(rule)}
                       >
                         <Trash2 className="h-4 w-4 text-destructive" />
@@ -258,22 +268,21 @@ function RulesPage() {
       >
         <DialogContent>
           <DialogHeader>
-            <DialogTitle>{editTarget ? "Regel bearbeiten" : "Regel anlegen"}</DialogTitle>
-            <DialogDescription>
-              Beispiel: „Buche immer auf Werbekosten, §13b beachten." — greift, sobald der
-              Lieferanten-Name den Match-Text enthält.
-            </DialogDescription>
+            <DialogTitle>
+              {editTarget ? t("rules.dialogs.edit.titleEdit") : t("rules.dialogs.edit.titleCreate")}
+            </DialogTitle>
+            <DialogDescription>{t("rules.dialogs.edit.description")}</DialogDescription>
           </DialogHeader>
           <div className="space-y-4">
             {!editTarget && (
               <div className="space-y-2">
-                <Label>Geltung</Label>
+                <Label>{t("rules.dialogs.edit.scopeLabel")}</Label>
                 <Select value={formClientId} onValueChange={setFormClientId}>
                   <SelectTrigger>
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
-                    <SelectItem value="global">Global (alle Mandanten)</SelectItem>
+                    <SelectItem value="global">{t("rules.dialogs.edit.scopeGlobal")}</SelectItem>
                     {(clients ?? []).map((c) => (
                       <SelectItem key={c.id} value={c.id}>
                         {c.name}
@@ -284,21 +293,21 @@ function RulesPage() {
               </div>
             )}
             <div className="space-y-2">
-              <Label htmlFor="vendorMatch">Lieferanten-Match</Label>
+              <Label htmlFor="vendorMatch">{t("rules.dialogs.edit.vendorMatchLabel")}</Label>
               <Input
                 id="vendorMatch"
                 value={formVendorMatch}
                 onChange={(e) => setFormVendorMatch(e.target.value)}
-                placeholder="z. B. „Hetzner“ oder „Amazon Web Services“"
+                placeholder={t("rules.dialogs.edit.vendorMatchPlaceholder")}
               />
             </div>
             <div className="space-y-2">
-              <Label htmlFor="ruleText">Regeltext</Label>
+              <Label htmlFor="ruleText">{t("rules.dialogs.edit.ruleTextLabel")}</Label>
               <Textarea
                 id="ruleText"
                 value={formRuleText}
                 onChange={(e) => setFormRuleText(e.target.value)}
-                placeholder="z. B. „Immer auf IT-Betriebskosten buchen, 19 % USt.“"
+                placeholder={t("rules.dialogs.edit.ruleTextPlaceholder")}
                 rows={3}
               />
             </div>
@@ -311,13 +320,13 @@ function RulesPage() {
                 setEditTarget(null);
               }}
             >
-              Abbrechen
+              {t("common.cancel")}
             </Button>
             <Button
               onClick={() => void handleSave()}
               disabled={!formVendorMatch.trim() || !formRuleText.trim() || busy}
             >
-              Speichern
+              {t("rules.dialogs.edit.save")}
             </Button>
           </DialogFooter>
         </DialogContent>
@@ -326,18 +335,17 @@ function RulesPage() {
       <Dialog open={deleteTarget != null} onOpenChange={(open) => !open && setDeleteTarget(null)}>
         <DialogContent>
           <DialogHeader>
-            <DialogTitle>Regel löschen?</DialogTitle>
+            <DialogTitle>{t("rules.dialogs.delete.title")}</DialogTitle>
             <DialogDescription>
-              „{deleteTarget?.vendor_match}“ wird entfernt. Künftige Belege dieses Lieferanten
-              fallen auf die KI-Klassifizierung zurück.
+              {t("rules.dialogs.delete.description", { vendor: deleteTarget?.vendor_match ?? "" })}
             </DialogDescription>
           </DialogHeader>
           <DialogFooter>
             <Button variant="outline" onClick={() => setDeleteTarget(null)}>
-              Abbrechen
+              {t("common.cancel")}
             </Button>
             <Button variant="destructive" onClick={() => void handleDelete()} disabled={busy}>
-              Löschen
+              {t("rules.dialogs.delete.confirm")}
             </Button>
           </DialogFooter>
         </DialogContent>

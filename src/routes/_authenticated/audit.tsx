@@ -26,6 +26,7 @@ import { listAuditLog } from "@/lib/audit.functions";
 import { listClients } from "@/lib/clients.functions";
 import { APP_NAME, AUDIT_ACTION_LABELS, auditActionLabel } from "@/lib/constants";
 import { formatDateTime } from "@/lib/format";
+import { useT } from "@/lib/i18n/use-translation";
 
 export const Route = createFileRoute("/_authenticated/audit")({
   head: () => ({
@@ -39,7 +40,10 @@ export const Route = createFileRoute("/_authenticated/audit")({
   component: AuditPage,
 });
 
+const AUDIT_ACTION_VALUES = Object.keys(AUDIT_ACTION_LABELS);
+
 function AuditPage() {
+  const { t } = useT();
   const fetchLog = useServerFn(listAuditLog);
   const fetchClients = useServerFn(listClients);
 
@@ -66,31 +70,28 @@ function AuditPage() {
 
   return (
     <div>
-      <PageHeader
-        title="Audit-Log"
-        description="Jede sicherheitsrelevante Aktion — unveränderbar protokolliert"
-      />
+      <PageHeader title={t("audit.title")} description={t("audit.description")} />
 
       <div className="mb-4 flex flex-wrap gap-3">
         <Select value={actionFilter} onValueChange={setActionFilter}>
           <SelectTrigger className="w-56">
-            <SelectValue placeholder="Aktion" />
+            <SelectValue placeholder={t("audit.actionFilterPlaceholder")} />
           </SelectTrigger>
           <SelectContent>
-            <SelectItem value="all">Alle Aktionen</SelectItem>
-            {Object.entries(AUDIT_ACTION_LABELS).map(([value, label]) => (
+            <SelectItem value="all">{t("audit.allActions")}</SelectItem>
+            {AUDIT_ACTION_VALUES.map((value) => (
               <SelectItem key={value} value={value}>
-                {label}
+                {auditActionLabel(value, t)}
               </SelectItem>
             ))}
           </SelectContent>
         </Select>
         <Select value={clientFilter} onValueChange={setClientFilter}>
           <SelectTrigger className="w-56">
-            <SelectValue placeholder="Mandant" />
+            <SelectValue placeholder={t("audit.clientFilterPlaceholder")} />
           </SelectTrigger>
           <SelectContent>
-            <SelectItem value="all">Alle Mandanten</SelectItem>
+            <SelectItem value="all">{t("audit.allClients")}</SelectItem>
             {(clients ?? []).map((c) => (
               <SelectItem key={c.id} value={c.id}>
                 {c.name}
@@ -103,31 +104,31 @@ function AuditPage() {
           value={from}
           onChange={(e) => setFrom(e.target.value)}
           className="w-44"
-          aria-label="Von Datum"
+          aria-label={t("audit.fromDateAria")}
         />
         <Input
           type="date"
           value={to}
           onChange={(e) => setTo(e.target.value)}
           className="w-44"
-          aria-label="Bis Datum"
+          aria-label={t("audit.toDateAria")}
         />
       </div>
 
       {isLoading ? (
         <Skeleton className="h-96 rounded-xl" />
       ) : (rows ?? []).length === 0 ? (
-        <EmptyState title="Keine Einträge" description="Für diesen Filter gibt es keine Log-Einträge." />
+        <EmptyState title={t("audit.emptyTitle")} description={t("audit.emptyDescription")} />
       ) : (
         <Card>
           <Table>
             <TableHeader>
               <TableRow>
-                <TableHead>Zeitpunkt</TableHead>
-                <TableHead>Akteur</TableHead>
-                <TableHead>Aktion</TableHead>
-                <TableHead>Mandant</TableHead>
-                <TableHead>Details</TableHead>
+                <TableHead>{t("audit.table.timestamp")}</TableHead>
+                <TableHead>{t("audit.table.actor")}</TableHead>
+                <TableHead>{t("audit.table.action")}</TableHead>
+                <TableHead>{t("audit.table.client")}</TableHead>
+                <TableHead>{t("audit.table.details")}</TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
@@ -137,13 +138,14 @@ function AuditPage() {
                     {formatDateTime(row.created_at)}
                   </TableCell>
                   <TableCell className="font-medium">{row.actor}</TableCell>
-                  <TableCell>{auditActionLabel(row.action)}</TableCell>
-                  <TableCell className="text-muted-foreground">
-                    {row.clientName ?? "—"}
-                  </TableCell>
+                  <TableCell>{auditActionLabel(row.action, t)}</TableCell>
+                  <TableCell className="text-muted-foreground">{row.clientName ?? "—"}</TableCell>
                   <TableCell className="max-w-sm">
                     {row.detail_json ? (
-                      <code className="block truncate text-xs text-muted-foreground" title={JSON.stringify(row.detail_json)}>
+                      <code
+                        className="block truncate text-xs text-muted-foreground"
+                        title={JSON.stringify(row.detail_json)}
+                      >
                         {JSON.stringify(row.detail_json)}
                       </code>
                     ) : (

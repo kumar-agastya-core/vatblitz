@@ -37,6 +37,7 @@ import {
 } from "@/lib/categories.functions";
 import { APP_NAME, businessTypeLabel } from "@/lib/constants";
 import { formatDateTime } from "@/lib/format";
+import { useT } from "@/lib/i18n/use-translation";
 import type { PostingCategory } from "@/lib/types";
 
 export const Route = createFileRoute("/_authenticated/categories")({
@@ -45,7 +46,10 @@ export const Route = createFileRoute("/_authenticated/categories")({
       { title: `Buchungskategorien — ${APP_NAME}` },
       { name: "description", content: "Lexware-Buchungskategorien und Geschäftstyp-Vorlagen." },
       { property: "og:title", content: `Buchungskategorien — ${APP_NAME}` },
-      { property: "og:description", content: "Lexware-Buchungskategorien und Geschäftstyp-Vorlagen." },
+      {
+        property: "og:description",
+        content: "Lexware-Buchungskategorien und Geschäftstyp-Vorlagen.",
+      },
     ],
   }),
   component: CategoriesPage,
@@ -54,6 +58,7 @@ export const Route = createFileRoute("/_authenticated/categories")({
 type CategoryRow = PostingCategory & { usedBy: number };
 
 function CategoriesPage() {
+  const { t } = useT();
   const queryClient = useQueryClient();
   const fetchCategories = useServerFn(listCategories);
   const fetchTemplates = useServerFn(listTemplates);
@@ -98,10 +103,10 @@ function CategoriesPage() {
     setSyncing(true);
     try {
       const result = await runSync({ data: {} });
-      toast.success(`${result.synced} Kategorien aus Lexware synchronisiert`);
+      toast.success(t("categories.toasts.synced", { count: result.synced }));
       await queryClient.invalidateQueries({ queryKey: ["categories"] });
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : "Sync fehlgeschlagen");
+      toast.error(error instanceof Error ? error.message : t("categories.toasts.syncFailed"));
     } finally {
       setSyncing(false);
     }
@@ -113,19 +118,19 @@ function CategoriesPage() {
       await runUpdateTemplate({
         data: { businessType: templateEdit.businessType, categoryIds: templateEdit.ids },
       });
-      toast.success("Vorlage gespeichert");
+      toast.success(t("categories.toasts.templateSaved"));
       setTemplateEdit(null);
       await queryClient.invalidateQueries({ queryKey: ["templates"] });
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : "Speichern fehlgeschlagen");
+      toast.error(error instanceof Error ? error.message : t("categories.toasts.saveFailed"));
     }
   };
 
   return (
     <div>
       <PageHeader
-        title="Buchungskategorien"
-        description={`Lexware-Kontenrahmen${data?.lastSyncedAt ? ` · zuletzt synchronisiert ${formatDateTime(data.lastSyncedAt)}` : ""}`}
+        title={t("categories.title")}
+        description={`${t("categories.descriptionBase")}${data?.lastSyncedAt ? t("categories.lastSynced", { date: formatDateTime(data.lastSyncedAt) }) : ""}`}
         actions={
           <Button variant="outline" onClick={() => void handleSync()} disabled={syncing}>
             {syncing ? (
@@ -133,7 +138,7 @@ function CategoriesPage() {
             ) : (
               <RefreshCcw className="mr-2 h-4 w-4" />
             )}
-            Aus Lexware synchronisieren
+            {t("categories.syncButton")}
           </Button>
         }
       />
@@ -141,14 +146,16 @@ function CategoriesPage() {
       <Tabs defaultValue="categories">
         <TabsList>
           <TabsTrigger value="categories">
-            Kategorien{data ? ` (${data.categories.length})` : ""}
+            {data
+              ? t("categories.tabs.categoriesWithCount", { count: data.categories.length })
+              : t("categories.tabs.categories")}
           </TabsTrigger>
-          <TabsTrigger value="templates">Geschäftstyp-Vorlagen</TabsTrigger>
+          <TabsTrigger value="templates">{t("categories.tabs.templates")}</TabsTrigger>
         </TabsList>
 
         <TabsContent value="categories" className="mt-4">
           <Input
-            placeholder="Kategorie oder Gruppe suchen …"
+            placeholder={t("categories.searchPlaceholder")}
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             className="mb-4 max-w-sm"
@@ -157,8 +164,8 @@ function CategoriesPage() {
             <Skeleton className="h-96 rounded-xl" />
           ) : categories.length === 0 ? (
             <EmptyState
-              title="Keine Kategorien"
-              description="Synchronisiere die Buchungskategorien aus Lexware, sobald ein Mandant verbunden ist."
+              title={t("categories.emptyCategoriesTitle")}
+              description={t("categories.emptyCategoriesDescription")}
             />
           ) : (
             <div className="space-y-4">
@@ -178,16 +185,23 @@ function CategoriesPage() {
                           <TableCell className="font-medium">{cat.name}</TableCell>
                           <TableCell>
                             <Badge variant="outline" className="text-xs">
-                              {cat.type === "income" ? "Einnahme" : "Ausgabe"}
+                              {cat.type === "income"
+                                ? t("categories.income")
+                                : t("categories.expense")}
                             </Badge>
                           </TableCell>
                           <TableCell className="text-sm text-muted-foreground">
-                            {cat.contact_required ? "Kontakt pflicht" : "Kontakt optional"}
-                            {cat.split_allowed ? " · Splittbar" : ""}
+                            {cat.contact_required
+                              ? t("categories.contactRequired")
+                              : t("categories.contactOptional")}
+                            {cat.split_allowed ? t("categories.splittable") : ""}
                           </TableCell>
                           <TableCell className="text-right text-sm text-muted-foreground">
                             {cat.usedBy > 0
-                              ? `von ${cat.usedBy} Mandant${cat.usedBy > 1 ? "en" : ""} genutzt`
+                              ? t("categories.usedByClients", {
+                                  count: cat.usedBy,
+                                  suffix: cat.usedBy > 1 ? "s" : "",
+                                })
                               : "–"}
                           </TableCell>
                         </TableRow>
@@ -203,25 +217,27 @@ function CategoriesPage() {
         <TabsContent value="templates" className="mt-4">
           {(templates ?? []).length === 0 ? (
             <EmptyState
-              title="Keine Vorlagen"
-              description="Geschäftstyp-Vorlagen steuern, welche Kategorien neue Mandanten vorgeschlagen bekommen."
+              title={t("categories.emptyTemplatesTitle")}
+              description={t("categories.emptyTemplatesDescription")}
             />
           ) : (
             <Card>
               <Table>
                 <TableHeader>
                   <TableRow>
-                    <TableHead>Geschäftstyp</TableHead>
-                    <TableHead>Kategorien</TableHead>
+                    <TableHead>{t("categories.templatesTable.businessType")}</TableHead>
+                    <TableHead>{t("categories.templatesTable.categories")}</TableHead>
                     <TableHead className="w-24" />
                   </TableRow>
                 </TableHeader>
                 <TableBody>
                   {(templates ?? []).map((tpl) => (
                     <TableRow key={tpl.business_type}>
-                      <TableCell className="font-medium">{tpl.label}</TableCell>
+                      <TableCell className="font-medium">
+                        {businessTypeLabel(tpl.business_type, t)}
+                      </TableCell>
                       <TableCell className="text-muted-foreground">
-                        {tpl.category_ids.length} Kategorien
+                        {t("categories.categoriesCount", { count: tpl.category_ids.length })}
                       </TableCell>
                       <TableCell>
                         <Button
@@ -235,7 +251,7 @@ function CategoriesPage() {
                             })
                           }
                         >
-                          <Pencil className="mr-2 h-3.5 w-3.5" /> Bearbeiten
+                          <Pencil className="mr-2 h-3.5 w-3.5" /> {t("categories.editButton")}
                         </Button>
                       </TableCell>
                     </TableRow>
@@ -251,11 +267,11 @@ function CategoriesPage() {
         <DialogContent className="max-w-lg">
           <DialogHeader>
             <DialogTitle>
-              Vorlage „{templateEdit ? businessTypeLabel(templateEdit.businessType) : ""}“
+              {t("categories.templateDialog.title", {
+                label: templateEdit ? businessTypeLabel(templateEdit.businessType, t) : "",
+              })}
             </DialogTitle>
-            <DialogDescription>
-              Diese Kategorien werden neuen Mandanten dieses Geschäftstyps vorgeschlagen.
-            </DialogDescription>
+            <DialogDescription>{t("categories.templateDialog.description")}</DialogDescription>
           </DialogHeader>
           <div className="max-h-80 space-y-1 overflow-y-auto rounded-lg border border-border p-3">
             {(data?.categories ?? []).map((cat) => (
@@ -286,10 +302,12 @@ function CategoriesPage() {
           </div>
           <DialogFooter>
             <Button variant="outline" onClick={() => setTemplateEdit(null)}>
-              Abbrechen
+              {t("common.cancel")}
             </Button>
             <Button onClick={() => void handleSaveTemplate()}>
-              Speichern ({templateEdit?.ids.length ?? 0})
+              {t("categories.templateDialog.saveWithCount", {
+                count: templateEdit?.ids.length ?? 0,
+              })}
             </Button>
           </DialogFooter>
         </DialogContent>

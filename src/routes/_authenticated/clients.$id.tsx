@@ -55,30 +55,33 @@ import {
   setClientStatus,
   updateClientSettings,
 } from "@/lib/clients.functions";
-import {
-  APP_NAME,
-  BUSINESS_TYPES,
-  LEGAL_FORMS,
-  SCHEDULES,
-} from "@/lib/constants";
+import { APP_NAME, BUSINESS_TYPES, LEGAL_FORMS, SCHEDULES } from "@/lib/constants";
 import { replaceCredential, testCredentialNow } from "@/lib/credentials.functions";
 import { listExceptions } from "@/lib/exceptions.functions";
 import { formatDateTime, formatDuration, formatNumber } from "@/lib/format";
+import { useT } from "@/lib/i18n/use-translation";
 import { listRunItems, listRuns, triggerRun } from "@/lib/runs.functions";
 
 export const Route = createFileRoute("/_authenticated/clients/$id")({
   head: () => ({
     meta: [
       { title: `Mandant — ${APP_NAME}` },
-      { name: "description", content: "Mandanten-Detail: Einstellungen, Kategorien, Kontakte, Läufe." },
+      {
+        name: "description",
+        content: "Mandanten-Detail: Einstellungen, Kategorien, Kontakte, Läufe.",
+      },
       { property: "og:title", content: `Mandant — ${APP_NAME}` },
-      { property: "og:description", content: "Mandanten-Detail: Einstellungen, Kategorien, Kontakte, Läufe." },
+      {
+        property: "og:description",
+        content: "Mandanten-Detail: Einstellungen, Kategorien, Kontakte, Läufe.",
+      },
     ],
   }),
   component: ClientDetailPage,
 });
 
 function ClientDetailPage() {
+  const { t } = useT();
   const { id } = Route.useParams();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
@@ -190,10 +193,10 @@ function ClientDetailPage() {
           zuPruefenCategoryId: detail?.client.zu_pruefen_category_id ?? null,
         },
       });
-      toast.success("Gespeichert");
+      toast.success(t("clientDetail.toasts.saved"));
       await invalidateAll();
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : "Speichern fehlgeschlagen");
+      toast.error(error instanceof Error ? error.message : t("clientDetail.toasts.saveFailed"));
     } finally {
       setBusy(false);
     }
@@ -205,10 +208,14 @@ function ClientDetailPage() {
     setBusy(true);
     try {
       await runSetStatus({ data: { id, status: next } });
-      toast.success(next === "active" ? "Mandant aktiviert" : "Mandant pausiert");
+      toast.success(
+        next === "active" ? t("clientDetail.toasts.activated") : t("clientDetail.toasts.paused"),
+      );
       await invalidateAll();
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : "Statuswechsel fehlgeschlagen");
+      toast.error(
+        error instanceof Error ? error.message : t("clientDetail.toasts.statusChangeFailed"),
+      );
     } finally {
       setBusy(false);
     }
@@ -218,10 +225,10 @@ function ClientDetailPage() {
     setBusy(true);
     try {
       const result = await runTrigger({ data: { clientId: id } });
-      toast.success(`Lauf gestartet (${result.id.slice(0, 8)}…)`);
+      toast.success(t("clientDetail.toasts.runStarted", { id: result.id.slice(0, 8) }));
       await invalidateAll();
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : "Lauf konnte nicht gestartet werden");
+      toast.error(error instanceof Error ? error.message : t("clientDetail.toasts.runFailed"));
     } finally {
       setBusy(false);
     }
@@ -231,10 +238,10 @@ function ClientDetailPage() {
     setBusy(true);
     try {
       const result = await runImportContacts({ data: { clientId: id } });
-      toast.success(`${result.imported} Kontakte importiert`);
+      toast.success(t("clientDetail.toasts.contactsImported", { count: result.imported }));
       await invalidateAll();
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : "Import fehlgeschlagen");
+      toast.error(error instanceof Error ? error.message : t("clientDetail.toasts.importFailed"));
     } finally {
       setBusy(false);
     }
@@ -245,10 +252,10 @@ function ClientDetailPage() {
     if (!vatId) return;
     try {
       await runResolvePending({ data: { pendingContactId: pendingId, vatId } });
-      toast.success("USt-IdNr. hinterlegt — Kontakt aufgelöst");
+      toast.success(t("clientDetail.toasts.vatResolved"));
       await invalidateAll();
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : "Auflösen fehlgeschlagen");
+      toast.error(error instanceof Error ? error.message : t("clientDetail.toasts.resolveFailed"));
     }
   };
 
@@ -257,9 +264,13 @@ function ClientDetailPage() {
     try {
       const result = await runTestConnection({ data: { clientId: id } });
       if (result.ok) {
-        toast.success(result.companyName ? `Verbindung OK — ${result.companyName}` : "Verbindung OK");
+        toast.success(
+          result.companyName
+            ? t("clientDetail.toasts.connectionOkWithCompany", { company: result.companyName })
+            : t("clientDetail.toasts.connectionOk"),
+        );
       } else {
-        toast.error(result.error ?? "Verbindung fehlgeschlagen");
+        toast.error(result.error ?? t("clientDetail.toasts.connectionFailed"));
       }
       await invalidateAll();
     } finally {
@@ -272,12 +283,12 @@ function ClientDetailPage() {
     setBusy(true);
     try {
       await runReplaceCredential({ data: { clientId: id, apiKey: newKey } });
-      toast.success("API-Schlüssel aktualisiert und geprüft");
+      toast.success(t("clientDetail.toasts.keyUpdated"));
       setNewKey("");
       setKeyDialogOpen(false);
       await invalidateAll();
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : "Schlüssel fehlgeschlagen");
+      toast.error(error instanceof Error ? error.message : t("clientDetail.toasts.keyFailed"));
     } finally {
       setBusy(false);
     }
@@ -288,16 +299,16 @@ function ClientDetailPage() {
     setBusy(true);
     try {
       await runDelete({ data: { id, confirmName: deleteConfirm } });
-      toast.success("Mandant gelöscht");
+      toast.success(t("clientDetail.toasts.clientDeleted"));
       await navigate({ to: "/clients" });
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : "Löschen fehlgeschlagen");
+      toast.error(error instanceof Error ? error.message : t("clientDetail.toasts.deleteFailed"));
       setBusy(false);
     }
   };
 
   if (isLoading || !detail) {
-    return <div className="text-sm text-muted-foreground">Lade Mandant …</div>;
+    return <div className="text-sm text-muted-foreground">{t("clientDetail.loading")}</div>;
   }
 
   const { client, credential } = detail;
@@ -310,15 +321,15 @@ function ClientDetailPage() {
     <div>
       <PageHeader
         title={client.name}
-        description={`${client.legal_form ?? "—"} · ${BUSINESS_TYPES.find((t) => t.value === client.business_type)?.label ?? "—"}`}
+        description={`${client.legal_form ?? "—"} · ${client.business_type ? t(`constants.businessTypes.${client.business_type}`) : "—"}`}
         actions={
           <div className="flex items-center gap-2">
             <ClientStatusBadge value={client.status} />
             <Button variant="outline" onClick={() => void handleTriggerRun()} disabled={busy}>
-              <Play className="mr-2 h-4 w-4" /> Lauf starten
+              <Play className="mr-2 h-4 w-4" /> {t("clientDetail.startRun")}
             </Button>
             <Button variant="outline" onClick={() => void handleToggleStatus()} disabled={busy}>
-              {client.status === "active" ? "Pausieren" : "Aktivieren"}
+              {client.status === "active" ? t("clientDetail.pause") : t("clientDetail.activate")}
             </Button>
           </div>
         }
@@ -326,33 +337,43 @@ function ClientDetailPage() {
 
       <Tabs defaultValue="settings">
         <TabsList>
-          <TabsTrigger value="settings">Einstellungen</TabsTrigger>
+          <TabsTrigger value="settings">{t("clientDetail.tabs.settings")}</TabsTrigger>
           <TabsTrigger value="categories">
-            Kategorien{enabledIds.length > 0 ? ` (${enabledIds.length})` : ""}
+            {t("clientDetail.tabs.categories")}
+            {enabledIds.length > 0 ? ` (${enabledIds.length})` : ""}
           </TabsTrigger>
           <TabsTrigger value="contacts">
-            Kontakte{pendingRows.length > 0 ? ` (${pendingRows.length} offen)` : ""}
+            {t("clientDetail.tabs.contacts")}
+            {pendingRows.length > 0
+              ? ` (${pendingRows.length} ${t("clientDetail.contactsOpenSuffix")})`
+              : ""}
           </TabsTrigger>
-          <TabsTrigger value="runs">Läufe</TabsTrigger>
+          <TabsTrigger value="runs">{t("clientDetail.tabs.runs")}</TabsTrigger>
         </TabsList>
 
         <TabsContent value="settings" className="mt-4 space-y-4">
           {form && (
             <Card>
               <CardHeader>
-                <CardTitle className="text-base">Stammdaten</CardTitle>
+                <CardTitle className="text-base">{t("clientDetail.masterData.title")}</CardTitle>
               </CardHeader>
               <CardContent className="space-y-4">
                 <div className="grid gap-4 sm:grid-cols-2">
                   <div className="space-y-2">
-                    <Label>Name</Label>
-                    <Input value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} />
+                    <Label>{t("clientDetail.masterData.name")}</Label>
+                    <Input
+                      value={form.name}
+                      onChange={(e) => setForm({ ...form, name: e.target.value })}
+                    />
                   </div>
                   <div className="space-y-2">
-                    <Label>Rechtsform</Label>
-                    <Select value={form.legalForm} onValueChange={(v) => setForm({ ...form, legalForm: v })}>
+                    <Label>{t("clientDetail.masterData.legalForm")}</Label>
+                    <Select
+                      value={form.legalForm}
+                      onValueChange={(v) => setForm({ ...form, legalForm: v })}
+                    >
                       <SelectTrigger>
-                        <SelectValue placeholder="Wählen …" />
+                        <SelectValue placeholder={t("clientDetail.masterData.selectPlaceholder")} />
                       </SelectTrigger>
                       <SelectContent>
                         {LEGAL_FORMS.map((f) => (
@@ -364,47 +385,50 @@ function ClientDetailPage() {
                     </Select>
                   </div>
                   <div className="space-y-2">
-                    <Label>Geschäftstyp</Label>
+                    <Label>{t("clientDetail.masterData.businessType")}</Label>
                     <Select
                       value={form.businessType}
                       onValueChange={(v) => setForm({ ...form, businessType: v })}
                     >
                       <SelectTrigger>
-                        <SelectValue placeholder="Wählen …" />
+                        <SelectValue placeholder={t("clientDetail.masterData.selectPlaceholder")} />
                       </SelectTrigger>
                       <SelectContent>
-                        {BUSINESS_TYPES.map((t) => (
-                          <SelectItem key={t.value} value={t.value}>
-                            {t.label}
+                        {BUSINESS_TYPES.map((bt) => (
+                          <SelectItem key={bt.value} value={bt.value}>
+                            {t(`constants.businessTypes.${bt.value}`)}
                           </SelectItem>
                         ))}
                       </SelectContent>
                     </Select>
                   </div>
                   <div className="space-y-2">
-                    <Label>Automatisierung</Label>
-                    <Select value={form.schedule} onValueChange={(v) => setForm({ ...form, schedule: v })}>
+                    <Label>{t("clientDetail.masterData.automation")}</Label>
+                    <Select
+                      value={form.schedule}
+                      onValueChange={(v) => setForm({ ...form, schedule: v })}
+                    >
                       <SelectTrigger>
                         <SelectValue />
                       </SelectTrigger>
                       <SelectContent>
                         {SCHEDULES.map((s) => (
                           <SelectItem key={s.value} value={s.value}>
-                            {s.label}
+                            {t(`constants.schedules.${s.value}`)}
                           </SelectItem>
                         ))}
                       </SelectContent>
                     </Select>
                   </div>
                   <div className="space-y-2">
-                    <Label>Eigene USt-IdNr.</Label>
+                    <Label>{t("clientDetail.masterData.ownVatId")}</Label>
                     <Input
                       value={form.ownVatId}
                       onChange={(e) => setForm({ ...form, ownVatId: e.target.value })}
                     />
                   </div>
                   <div className="space-y-2">
-                    <Label>Eigene IBANs (kommagetrennt)</Label>
+                    <Label>{t("clientDetail.masterData.ownIbans")}</Label>
                     <Input
                       value={form.ownIbans}
                       onChange={(e) => setForm({ ...form, ownIbans: e.target.value })}
@@ -413,7 +437,7 @@ function ClientDetailPage() {
                 </div>
                 <Button onClick={() => void handleSaveSettings()} disabled={busy}>
                   {busy && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
-                  Speichern
+                  {t("common.save")}
                 </Button>
               </CardContent>
             </Card>
@@ -421,17 +445,19 @@ function ClientDetailPage() {
 
           <Card>
             <CardHeader>
-              <CardTitle className="text-base">Lexware-Verbindung</CardTitle>
+              <CardTitle className="text-base">{t("clientDetail.connection.title")}</CardTitle>
             </CardHeader>
             <CardContent className="space-y-3">
               <div className="flex flex-wrap items-center gap-3 text-sm">
                 <code className="rounded bg-muted px-2 py-1">
-                  {credential?.maskedKey ?? "Kein Schlüssel hinterlegt"}
+                  {credential?.maskedKey ?? t("clientDetail.connection.noKey")}
                 </code>
                 {credential && <VerifyStatusBadge value={credential.last_verify_status} />}
                 {credential?.last_verified_at && (
                   <span className="text-muted-foreground">
-                    Geprüft {formatDateTime(credential.last_verified_at)}
+                    {t("clientDetail.connection.checkedAt", {
+                      date: formatDateTime(credential.last_verified_at),
+                    })}
                   </span>
                 )}
               </div>
@@ -441,11 +467,17 @@ function ClientDetailPage() {
                 </p>
               )}
               <div className="flex gap-2">
-                <Button variant="outline" size="sm" onClick={() => void handleTestConnection()} disabled={busy}>
-                  <RefreshCcw className="mr-2 h-4 w-4" /> Verbindung testen
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => void handleTestConnection()}
+                  disabled={busy}
+                >
+                  <RefreshCcw className="mr-2 h-4 w-4" />{" "}
+                  {t("clientDetail.connection.testConnection")}
                 </Button>
                 <Button variant="outline" size="sm" onClick={() => setKeyDialogOpen(true)}>
-                  API-Schlüssel ersetzen
+                  {t("clientDetail.connection.replaceKey")}
                 </Button>
               </div>
             </CardContent>
@@ -453,14 +485,16 @@ function ClientDetailPage() {
 
           <Card className="border-destructive/40">
             <CardHeader>
-              <CardTitle className="text-base text-destructive">Gefahrenzone</CardTitle>
+              <CardTitle className="text-base text-destructive">
+                {t("clientDetail.dangerZone.title")}
+              </CardTitle>
             </CardHeader>
             <CardContent>
               <p className="mb-3 text-sm text-muted-foreground">
-                Löscht den Mandanten inkl. aller Läufe, Ausnahmen und Zugangsdaten.
+                {t("clientDetail.dangerZone.description")}
               </p>
               <Button variant="destructive" size="sm" onClick={() => setDeleteDialogOpen(true)}>
-                <Trash2 className="mr-2 h-4 w-4" /> Mandant löschen
+                <Trash2 className="mr-2 h-4 w-4" /> {t("clientDetail.dangerZone.deleteButton")}
               </Button>
             </CardContent>
           </Card>
@@ -472,7 +506,7 @@ function ClientDetailPage() {
             enabledIds={enabledIds}
             onSave={async (ids) => {
               await runSaveProfile({ data: { clientId: id, categoryIds: ids } });
-              toast.success("Kategorien gespeichert");
+              toast.success(t("clientDetail.toasts.categoriesSaved"));
               await invalidateAll();
             }}
           />
@@ -483,7 +517,7 @@ function ClientDetailPage() {
             <Card>
               <CardHeader>
                 <CardTitle className="text-base">
-                  Wartende Kontakte ({pendingRows.length})
+                  {t("clientDetail.pendingContacts.title", { count: pendingRows.length })}
                 </CardTitle>
               </CardHeader>
               <CardContent className="space-y-3">
@@ -495,12 +529,14 @@ function ClientDetailPage() {
                     <div className="flex-1">
                       <p className="text-sm font-medium">{p.vendor_name_extracted}</p>
                       <p className="text-xs text-muted-foreground">
-                        {p.invoice_count_waiting} Beleg(e) warten · seit{" "}
-                        {formatDateTime(p.first_seen_at)}
+                        {t("clientDetail.pendingContacts.waitingSince", {
+                          count: p.invoice_count_waiting,
+                          date: formatDateTime(p.first_seen_at),
+                        })}
                       </p>
                     </div>
                     <Input
-                      placeholder="USt-IdNr. (DE…)"
+                      placeholder={t("clientDetail.pendingContacts.vatPlaceholder")}
                       className="w-44"
                       value={vatInputs[p.id] ?? ""}
                       onChange={(e) =>
@@ -513,7 +549,7 @@ function ClientDetailPage() {
                       disabled={!(vatInputs[p.id] ?? "").trim()}
                       onClick={() => void handleResolveVat(p.id)}
                     >
-                      Auflösen
+                      {t("clientDetail.pendingContacts.resolve")}
                     </Button>
                   </div>
                 ))}
@@ -523,25 +559,32 @@ function ClientDetailPage() {
 
           <Card>
             <CardHeader className="flex flex-row items-center justify-between space-y-0">
-              <CardTitle className="text-base">Kontakte ({contactRows.length})</CardTitle>
-              <Button variant="outline" size="sm" onClick={() => void handleImportContacts()} disabled={busy}>
-                <RefreshCcw className="mr-2 h-4 w-4" /> Aus Lexware importieren
+              <CardTitle className="text-base">
+                {t("clientDetail.contacts.title", { count: contactRows.length })}
+              </CardTitle>
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => void handleImportContacts()}
+                disabled={busy}
+              >
+                <RefreshCcw className="mr-2 h-4 w-4" /> {t("clientDetail.contacts.importButton")}
               </Button>
             </CardHeader>
             <CardContent className="p-0">
               {contactRows.length === 0 ? (
                 <EmptyState
-                  title="Keine Kontakte"
-                  description="Importiere Lieferanten-Kontakte aus Lexware."
+                  title={t("clientDetail.contacts.emptyTitle")}
+                  description={t("clientDetail.contacts.emptyDescription")}
                 />
               ) : (
                 <Table>
                   <TableHeader>
                     <TableRow>
-                      <TableHead>Name</TableHead>
-                      <TableHead>USt-IdNr.</TableHead>
-                      <TableHead>Rolle</TableHead>
-                      <TableHead>Quelle</TableHead>
+                      <TableHead>{t("clientDetail.contacts.table.name")}</TableHead>
+                      <TableHead>{t("clientDetail.contacts.table.vatId")}</TableHead>
+                      <TableHead>{t("clientDetail.contacts.table.role")}</TableHead>
+                      <TableHead>{t("clientDetail.contacts.table.source")}</TableHead>
                     </TableRow>
                   </TableHeader>
                   <TableBody>
@@ -550,15 +593,17 @@ function ClientDetailPage() {
                         <TableCell className="font-medium">{c.name}</TableCell>
                         <TableCell>
                           {c.vat_id ?? (
-                            <span className="text-amber-600 dark:text-amber-400">fehlt</span>
+                            <span className="text-amber-600 dark:text-amber-400">
+                              {t("clientDetail.contacts.missing")}
+                            </span>
                           )}
                         </TableCell>
                         <TableCell className="text-muted-foreground">
                           {c.role_vendor && c.role_customer
-                            ? "Lieferant & Kunde"
+                            ? t("clientDetail.contacts.roleVendorAndCustomer")
                             : c.role_vendor
-                              ? "Lieferant"
-                              : "Kunde"}
+                              ? t("clientDetail.contacts.roleVendor")
+                              : t("clientDetail.contacts.roleCustomer")}
                         </TableCell>
                         <TableCell>
                           <Badge variant="outline" className="text-xs">
@@ -577,22 +622,37 @@ function ClientDetailPage() {
         <TabsContent value="runs" className="mt-4 space-y-4">
           <Card>
             <CardHeader>
-              <CardTitle className="text-base">Letzte Läufe</CardTitle>
+              <CardTitle className="text-base">
+                {t("clientDetail.runsSection.lastRunsTitle")}
+              </CardTitle>
             </CardHeader>
             <CardContent className="p-0">
               {(runs ?? []).length === 0 ? (
-                <EmptyState title="Noch keine Läufe" description="Starte den ersten Lauf oben rechts." />
+                <EmptyState
+                  title={t("clientDetail.runsSection.emptyTitle")}
+                  description={t("clientDetail.runsSection.emptyDescription")}
+                />
               ) : (
                 <Table>
                   <TableHeader>
                     <TableRow>
-                      <TableHead>Gestartet</TableHead>
-                      <TableHead>Status</TableHead>
-                      <TableHead className="text-right">Gefunden</TableHead>
-                      <TableHead className="text-right">Gebucht</TableHead>
-                      <TableHead className="text-right">Wartend</TableHead>
-                      <TableHead className="text-right">Fehler</TableHead>
-                      <TableHead className="text-right">Dauer</TableHead>
+                      <TableHead>{t("clientDetail.runsSection.table.started")}</TableHead>
+                      <TableHead>{t("clientDetail.runsSection.table.status")}</TableHead>
+                      <TableHead className="text-right">
+                        {t("clientDetail.runsSection.table.found")}
+                      </TableHead>
+                      <TableHead className="text-right">
+                        {t("clientDetail.runsSection.table.booked")}
+                      </TableHead>
+                      <TableHead className="text-right">
+                        {t("clientDetail.runsSection.table.waiting")}
+                      </TableHead>
+                      <TableHead className="text-right">
+                        {t("clientDetail.runsSection.table.failed")}
+                      </TableHead>
+                      <TableHead className="text-right">
+                        {t("clientDetail.runsSection.table.duration")}
+                      </TableHead>
                     </TableRow>
                   </TableHeader>
                   <TableBody>
@@ -605,8 +665,12 @@ function ClientDetailPage() {
                           <RunStatusBadge value={run.status} />
                         </TableCell>
                         <TableCell className="text-right">{formatNumber(run.pdfs_found)}</TableCell>
-                        <TableCell className="text-right">{formatNumber(run.pdfs_booked)}</TableCell>
-                        <TableCell className="text-right">{formatNumber(run.pdfs_skipped)}</TableCell>
+                        <TableCell className="text-right">
+                          {formatNumber(run.pdfs_booked)}
+                        </TableCell>
+                        <TableCell className="text-right">
+                          {formatNumber(run.pdfs_skipped)}
+                        </TableCell>
                         <TableCell className="text-right">{run.pdfs_failed}</TableCell>
                         <TableCell className="text-right text-muted-foreground">
                           {formatDuration(run.started_at, run.finished_at)}
@@ -621,20 +685,25 @@ function ClientDetailPage() {
 
           <Card>
             <CardHeader>
-              <CardTitle className="text-base">Letzte Belege</CardTitle>
+              <CardTitle className="text-base">
+                {t("clientDetail.runsSection.lastItemsTitle")}
+              </CardTitle>
             </CardHeader>
             <CardContent className="p-0">
               {(items ?? []).length === 0 ? (
-                <EmptyState title="Keine Belege" description="Noch keine Belege verarbeitet." />
+                <EmptyState
+                  title={t("clientDetail.runsSection.emptyItemsTitle")}
+                  description={t("clientDetail.runsSection.emptyItemsDescription")}
+                />
               ) : (
                 <Table>
                   <TableHeader>
                     <TableRow>
-                      <TableHead>Datum</TableHead>
-                      <TableHead>Lieferant</TableHead>
-                      <TableHead>Kategorie</TableHead>
-                      <TableHead>Stufe</TableHead>
-                      <TableHead>Ergebnis</TableHead>
+                      <TableHead>{t("clientDetail.runsSection.itemsTable.date")}</TableHead>
+                      <TableHead>{t("clientDetail.runsSection.itemsTable.vendor")}</TableHead>
+                      <TableHead>{t("clientDetail.runsSection.itemsTable.category")}</TableHead>
+                      <TableHead>{t("clientDetail.runsSection.itemsTable.tier")}</TableHead>
+                      <TableHead>{t("clientDetail.runsSection.itemsTable.outcome")}</TableHead>
                     </TableRow>
                   </TableHeader>
                   <TableBody>
@@ -661,9 +730,9 @@ function ClientDetailPage() {
 
           {(exceptions?.length ?? 0) > 0 && (
             <p className="text-sm text-muted-foreground">
-              {exceptions!.length} offene Ausnahmen für diesen Mandanten —{" "}
+              {t("clientDetail.runsSection.openExceptionsNotice", { count: exceptions!.length })}{" "}
               <a href="/exceptions" className="text-primary underline">
-                zur Ausnahmen-Seite
+                {t("clientDetail.runsSection.openExceptionsLink")}
               </a>
             </p>
           )}
@@ -673,13 +742,13 @@ function ClientDetailPage() {
       <Dialog open={keyDialogOpen} onOpenChange={setKeyDialogOpen}>
         <DialogContent>
           <DialogHeader>
-            <DialogTitle>API-Schlüssel ersetzen</DialogTitle>
+            <DialogTitle>{t("clientDetail.dialogs.replaceKey.title")}</DialogTitle>
             <DialogDescription>
-              Der neue Schlüssel wird gegen Lexware geprüft, verschlüsselt gespeichert und ersetzt den alten.
+              {t("clientDetail.dialogs.replaceKey.description")}
             </DialogDescription>
           </DialogHeader>
           <div className="space-y-2">
-            <Label htmlFor="newKey">Neuer Lexware API-Schlüssel</Label>
+            <Label htmlFor="newKey">{t("clientDetail.dialogs.replaceKey.label")}</Label>
             <Input
               id="newKey"
               type="password"
@@ -689,11 +758,11 @@ function ClientDetailPage() {
           </div>
           <DialogFooter>
             <Button variant="outline" onClick={() => setKeyDialogOpen(false)}>
-              Abbrechen
+              {t("common.cancel")}
             </Button>
             <Button onClick={() => void handleReplaceKey()} disabled={!newKey || busy}>
               {busy && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
-              Prüfen & speichern
+              {t("clientDetail.dialogs.replaceKey.confirm")}
             </Button>
           </DialogFooter>
         </DialogContent>
@@ -702,22 +771,22 @@ function ClientDetailPage() {
       <Dialog open={deleteDialogOpen} onOpenChange={setDeleteDialogOpen}>
         <DialogContent>
           <DialogHeader>
-            <DialogTitle>Mandant endgültig löschen?</DialogTitle>
+            <DialogTitle>{t("clientDetail.dialogs.delete.title")}</DialogTitle>
             <DialogDescription>
-              Tippe zur Bestätigung den Namen „{client.name}“.
+              {t("clientDetail.dialogs.delete.description", { name: client.name })}
             </DialogDescription>
           </DialogHeader>
           <Input value={deleteConfirm} onChange={(e) => setDeleteConfirm(e.target.value)} />
           <DialogFooter>
             <Button variant="outline" onClick={() => setDeleteDialogOpen(false)}>
-              Abbrechen
+              {t("common.cancel")}
             </Button>
             <Button
               variant="destructive"
               disabled={deleteConfirm !== client.name || busy}
               onClick={() => void handleDelete()}
             >
-              Endgültig löschen
+              {t("clientDetail.dialogs.delete.confirm")}
             </Button>
           </DialogFooter>
         </DialogContent>
@@ -735,6 +804,7 @@ function CategoryEditor({
   enabledIds: string[];
   onSave: (ids: string[]) => Promise<void>;
 }) {
+  const { t } = useT();
   const [selected, setSelected] = useState<string[]>(enabledIds);
   const [saving, setSaving] = useState(false);
 
@@ -745,8 +815,8 @@ function CategoryEditor({
   if (categories.length === 0) {
     return (
       <EmptyState
-        title="Keine Kategorien verfügbar"
-        description="Synchronisiere zuerst die Buchungskategorien auf der Kategorien-Seite."
+        title={t("clientDetail.categoryEditor.emptyTitle")}
+        description={t("clientDetail.categoryEditor.emptyDescription")}
       />
     );
   }
@@ -771,7 +841,9 @@ function CategoryEditor({
               <span className="flex-1 text-sm">{cat.name}</span>
               {(cat.usageThisMonth ?? 0) > 0 && (
                 <span className="text-xs text-muted-foreground">
-                  {cat.usageThisMonth}× diesen Monat
+                  {t("clientDetail.categoryEditor.usedThisMonth", {
+                    count: cat.usageThisMonth ?? 0,
+                  })}
                 </span>
               )}
               <Badge variant="outline" className="text-xs">
@@ -781,7 +853,9 @@ function CategoryEditor({
           ))}
         </div>
         <div className="mt-4 flex items-center justify-between">
-          <p className="text-xs text-muted-foreground">{selected.length} ausgewählt</p>
+          <p className="text-xs text-muted-foreground">
+            {t("clientDetail.categoryEditor.selectedCount", { count: selected.length })}
+          </p>
           <Button
             size="sm"
             disabled={saving}
@@ -795,7 +869,7 @@ function CategoryEditor({
             }}
           >
             {saving && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
-            Speichern
+            {t("common.save")}
           </Button>
         </div>
       </CardContent>

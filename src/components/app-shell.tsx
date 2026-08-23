@@ -17,6 +17,7 @@ import {
 } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
 
+import { LocaleToggle } from "@/components/locale-toggle";
 import { ThemeToggle } from "@/components/theme-toggle";
 import { Button } from "@/components/ui/button";
 import {
@@ -30,22 +31,24 @@ import {
 import { Sheet, SheetContent, SheetTrigger } from "@/components/ui/sheet";
 import { supabase } from "@/integrations/supabase/client";
 import { APP_NAME } from "@/lib/constants";
+import { useT } from "@/lib/i18n/use-translation";
 import { cn } from "@/lib/utils";
 
 const NAV_ITEMS = [
-  { to: "/dashboard", label: "Dashboard", icon: LayoutDashboard },
-  { to: "/clients", label: "Mandanten", icon: Building2 },
-  { to: "/runs", label: "Läufe", icon: PlayCircle },
-  { to: "/exceptions", label: "Ausnahmen", icon: AlertTriangle },
-  { to: "/categories", label: "Kategorien", icon: Tags },
-  { to: "/rules", label: "Lieferanten-Regeln", icon: ScrollText },
-  { to: "/credentials", label: "Zugangsdaten", icon: KeyRound },
-  { to: "/analytics", label: "KI-Kosten", icon: BarChart3 },
-  { to: "/audit", label: "Audit-Log", icon: History },
-  { to: "/settings", label: "Einstellungen", icon: Settings },
+  { to: "/dashboard", labelKey: "nav.dashboard", icon: LayoutDashboard },
+  { to: "/clients", labelKey: "nav.clients", icon: Building2 },
+  { to: "/runs", labelKey: "nav.runs", icon: PlayCircle },
+  { to: "/exceptions", labelKey: "nav.exceptions", icon: AlertTriangle },
+  { to: "/categories", labelKey: "nav.categories", icon: Tags },
+  { to: "/rules", labelKey: "nav.rules", icon: ScrollText },
+  { to: "/credentials", labelKey: "nav.credentials", icon: KeyRound },
+  { to: "/analytics", labelKey: "nav.analytics", icon: BarChart3 },
+  { to: "/audit", labelKey: "nav.audit", icon: History },
+  { to: "/settings", labelKey: "nav.settings", icon: Settings },
 ] as const;
 
 function NavLinks({ onNavigate }: { onNavigate?: () => void }) {
+  const { t } = useT();
   return (
     <nav className="flex flex-col gap-1 px-3">
       {NAV_ITEMS.map((item) => (
@@ -59,7 +62,7 @@ function NavLinks({ onNavigate }: { onNavigate?: () => void }) {
           className="flex items-center gap-3 rounded-md px-3 py-2 text-sm text-sidebar-foreground/80 transition-colors hover:bg-sidebar-accent/60"
         >
           <item.icon className="h-4 w-4 shrink-0" />
-          {item.label}
+          {t(item.labelKey)}
         </Link>
       ))}
     </nav>
@@ -80,6 +83,7 @@ function SidebarBrand() {
 }
 
 export function AppShell({ children }: { children: ReactNode }) {
+  const { t } = useT();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const [email, setEmail] = useState<string | null>(null);
@@ -107,7 +111,7 @@ export function AppShell({ children }: { children: ReactNode }) {
           <NavLinks />
         </div>
         <div className="border-t border-sidebar-border px-5 py-3 text-xs text-sidebar-foreground/60">
-          Lexware Buchhaltungs-Automatisierung
+          {t("nav.sidebarFooter")}
         </div>
       </aside>
 
@@ -115,7 +119,12 @@ export function AppShell({ children }: { children: ReactNode }) {
         <header className="sticky top-0 z-30 flex h-14 items-center gap-2 border-b border-border bg-background/95 px-4 backdrop-blur">
           <Sheet open={mobileOpen} onOpenChange={setMobileOpen}>
             <SheetTrigger asChild>
-              <Button variant="ghost" size="icon" className="md:hidden" aria-label="Menü öffnen">
+              <Button
+                variant="ghost"
+                size="icon"
+                className="md:hidden"
+                aria-label={t("nav.openMenu")}
+              >
                 <Menu className="h-5 w-5" />
               </Button>
             </SheetTrigger>
@@ -128,6 +137,7 @@ export function AppShell({ children }: { children: ReactNode }) {
           </Sheet>
 
           <div className="flex-1" />
+          <LocaleToggle />
           <ThemeToggle />
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
@@ -136,7 +146,7 @@ export function AppShell({ children }: { children: ReactNode }) {
                   {(email ?? "A").slice(0, 2).toUpperCase()}
                 </span>
                 <span className="hidden max-w-[180px] truncate text-sm sm:inline">
-                  {email ?? "Admin"}
+                  {email ?? t("appShell.adminFallback")}
                 </span>
               </Button>
             </DropdownMenuTrigger>
@@ -144,11 +154,11 @@ export function AppShell({ children }: { children: ReactNode }) {
               <DropdownMenuLabel className="truncate">{email}</DropdownMenuLabel>
               <DropdownMenuSeparator />
               <DropdownMenuItem onClick={() => navigate({ to: "/settings" })}>
-                <Settings className="mr-2 h-4 w-4" /> Einstellungen
+                <Settings className="mr-2 h-4 w-4" /> {t("nav.settings")}
               </DropdownMenuItem>
               <DropdownMenuSeparator />
               <DropdownMenuItem onClick={() => void handleSignOut()}>
-                <LogOut className="mr-2 h-4 w-4" /> Abmelden
+                <LogOut className="mr-2 h-4 w-4" /> {t("appShell.signOut")}
               </DropdownMenuItem>
             </DropdownMenuContent>
           </DropdownMenu>

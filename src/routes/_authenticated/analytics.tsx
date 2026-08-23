@@ -2,15 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useServerFn } from "@tanstack/react-start";
 import { useMemo, useState } from "react";
-import {
-  Bar,
-  BarChart,
-  CartesianGrid,
-  ResponsiveContainer,
-  Tooltip,
-  XAxis,
-  YAxis,
-} from "recharts";
+import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 
 import { EmptyState, PageHeader } from "@/components/page-header";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -33,6 +25,7 @@ import {
 import { getAnalytics } from "@/lib/analytics.functions";
 import { APP_NAME } from "@/lib/constants";
 import { formatEur, formatNumber, formatPercent } from "@/lib/format";
+import { useT } from "@/lib/i18n/use-translation";
 
 export const Route = createFileRoute("/_authenticated/analytics")({
   head: () => ({
@@ -40,19 +33,19 @@ export const Route = createFileRoute("/_authenticated/analytics")({
       { title: `Auswertung — ${APP_NAME}` },
       { name: "description", content: "Token-Nutzung, KI-Kosten und Cache-Effizienz je Mandant." },
       { property: "og:title", content: `Auswertung — ${APP_NAME}` },
-      { property: "og:description", content: "Token-Nutzung, KI-Kosten und Cache-Effizienz je Mandant." },
+      {
+        property: "og:description",
+        content: "Token-Nutzung, KI-Kosten und Cache-Effizienz je Mandant.",
+      },
     ],
   }),
   component: AnalyticsPage,
 });
 
-const RANGES = [
-  { value: "7", label: "Letzte 7 Tage" },
-  { value: "30", label: "Letzte 30 Tage" },
-  { value: "90", label: "Letzte 90 Tage" },
-] as const;
+const RANGE_VALUES = ["7", "30", "90"] as const;
 
 function AnalyticsPage() {
+  const { t } = useT();
   const fetchAnalytics = useServerFn(getAnalytics);
   const [range, setRange] = useState<string>("30");
 
@@ -82,17 +75,17 @@ function AnalyticsPage() {
   return (
     <div>
       <PageHeader
-        title="Auswertung"
-        description="KI-Kosten und Klassifizierungs-Stufen über alle Mandanten"
+        title={t("analytics.title")}
+        description={t("analytics.description")}
         actions={
           <Select value={range} onValueChange={setRange}>
             <SelectTrigger className="w-48">
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
-              {RANGES.map((r) => (
-                <SelectItem key={r.value} value={r.value}>
-                  {r.label}
+              {RANGE_VALUES.map((value) => (
+                <SelectItem key={value} value={value}>
+                  {t(`analytics.ranges.${value}`)}
                 </SelectItem>
               ))}
             </SelectContent>
@@ -104,28 +97,30 @@ function AnalyticsPage() {
         <Skeleton className="h-96 rounded-xl" />
       ) : data.totalVouchers === 0 ? (
         <EmptyState
-          title="Noch keine Daten"
-          description="Sobald Läufe Belege verarbeiten, erscheinen hier Kosten und Stufen-Statistiken."
+          title={t("analytics.emptyTitle")}
+          description={t("analytics.emptyDescription")}
         />
       ) : (
         <>
           <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-            <StatCard label="Belege (Zeitraum)" value={formatNumber(data.totalVouchers)} />
-            <StatCard label="KI-Kosten gesamt" value={formatEur(data.totalCost)} />
             <StatCard
-              label="Ø Kosten pro Beleg"
+              label={t("analytics.stats.vouchers")}
+              value={formatNumber(data.totalVouchers)}
+            />
+            <StatCard label={t("analytics.stats.totalCost")} value={formatEur(data.totalCost)} />
+            <StatCard
+              label={t("analytics.stats.avgCost")}
               value={formatEur(data.totalVouchers > 0 ? data.totalCost / data.totalVouchers : 0)}
             />
             <StatCard
-              label="Günstige Stufen (Cache+Gefiltert)"
+              label={t("analytics.stats.cheapTiers")}
               value={formatPercent(overallCacheRate)}
             />
           </div>
 
-
           <Card className="mt-6">
             <CardHeader>
-              <CardTitle className="text-base">Belege pro Tag nach Stufe</CardTitle>
+              <CardTitle className="text-base">{t("analytics.dailyChartTitle")}</CardTitle>
             </CardHeader>
             <CardContent>
               <div className="h-72">
@@ -141,9 +136,9 @@ function AnalyticsPage() {
                     <Tooltip
                       formatter={(value: number | string, name: string) => [
                         formatNumber(Number(value)),
-                        name === "cache" ? "Cache" : name === "filtered" ? "Gefiltert" : "Erweitert",
+                        t(`analytics.tierLabels.${name}`),
                       ]}
-                      labelFormatter={(d) => `Tag: ${String(d)}`}
+                      labelFormatter={(d) => t("analytics.dayLabel", { day: String(d) })}
                     />
                     <Bar dataKey="cache" stackId="a" fill="#16a34a" name="cache" />
                     <Bar dataKey="filtered" stackId="a" fill="#2563eb" name="filtered" />
@@ -153,13 +148,16 @@ function AnalyticsPage() {
               </div>
               <div className="mt-2 flex gap-4 text-xs text-muted-foreground">
                 <span className="flex items-center gap-1">
-                  <span className="inline-block h-2.5 w-2.5 rounded-sm bg-green-600" /> Cache
+                  <span className="inline-block h-2.5 w-2.5 rounded-sm bg-green-600" />{" "}
+                  {t("analytics.tierLabels.cache")}
                 </span>
                 <span className="flex items-center gap-1">
-                  <span className="inline-block h-2.5 w-2.5 rounded-sm bg-blue-600" /> Gefiltert
+                  <span className="inline-block h-2.5 w-2.5 rounded-sm bg-blue-600" />{" "}
+                  {t("analytics.tierLabels.filtered")}
                 </span>
                 <span className="flex items-center gap-1">
-                  <span className="inline-block h-2.5 w-2.5 rounded-sm bg-amber-600" /> Erweitert
+                  <span className="inline-block h-2.5 w-2.5 rounded-sm bg-amber-600" />{" "}
+                  {t("analytics.tierLabels.wide")}
                 </span>
               </div>
             </CardContent>
@@ -167,17 +165,17 @@ function AnalyticsPage() {
 
           <Card className="mt-6">
             <CardHeader>
-              <CardTitle className="text-base">Kosten je Mandant</CardTitle>
+              <CardTitle className="text-base">{t("analytics.costByClientTitle")}</CardTitle>
             </CardHeader>
             <CardContent className="p-0">
               <Table>
                 <TableHeader>
                   <TableRow>
-                    <TableHead>Mandant</TableHead>
-                    <TableHead className="text-right">Belege</TableHead>
-                    <TableHead className="text-right">Cache-Quote</TableHead>
-                    <TableHead className="text-right">Ø Kosten/Beleg</TableHead>
-                    <TableHead className="text-right">Kosten gesamt</TableHead>
+                    <TableHead>{t("analytics.table.client")}</TableHead>
+                    <TableHead className="text-right">{t("analytics.table.vouchers")}</TableHead>
+                    <TableHead className="text-right">{t("analytics.table.cacheRate")}</TableHead>
+                    <TableHead className="text-right">{t("analytics.table.avgCost")}</TableHead>
+                    <TableHead className="text-right">{t("analytics.table.totalCost")}</TableHead>
                   </TableRow>
                 </TableHeader>
                 <TableBody>

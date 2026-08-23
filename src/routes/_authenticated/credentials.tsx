@@ -36,6 +36,7 @@ import {
   testCredentialNow,
 } from "@/lib/credentials.functions";
 import { formatDateTime } from "@/lib/format";
+import { useT } from "@/lib/i18n/use-translation";
 import type { CredentialRow } from "@/lib/types";
 
 export const Route = createFileRoute("/_authenticated/credentials")({
@@ -51,6 +52,7 @@ export const Route = createFileRoute("/_authenticated/credentials")({
 });
 
 function CredentialsPage() {
+  const { t } = useT();
   const queryClient = useQueryClient();
   const fetchCredentials = useServerFn(listCredentials);
   const runTest = useServerFn(testCredentialNow);
@@ -80,15 +82,23 @@ function CredentialsPage() {
       if (result.ok) {
         toast.success(
           result.companyName
-            ? `${row.clientName}: Verbindung OK — ${result.companyName}`
-            : `${row.clientName}: Verbindung OK`,
+            ? t("credentials.toasts.connectionOkWithCompany", {
+                client: row.clientName,
+                company: result.companyName,
+              })
+            : t("credentials.toasts.connectionOk", { client: row.clientName }),
         );
       } else {
-        toast.error(`${row.clientName}: ${result.error ?? "Verbindung fehlgeschlagen"}`);
+        toast.error(
+          t("credentials.toasts.connectionFailedWithError", {
+            client: row.clientName,
+            error: result.error ?? t("credentials.toasts.connectionFailedGeneric"),
+          }),
+        );
       }
       await refresh();
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : "Test fehlgeschlagen");
+      toast.error(error instanceof Error ? error.message : t("credentials.toasts.testFailed"));
     } finally {
       setBusyId(null);
     }
@@ -99,12 +109,12 @@ function CredentialsPage() {
     setBusyId(replaceTarget.clientId);
     try {
       await runReplace({ data: { clientId: replaceTarget.clientId, apiKey: newKey } });
-      toast.success("Schlüssel geprüft und ersetzt");
+      toast.success(t("credentials.toasts.keyReplaced"));
       setReplaceTarget(null);
       setNewKey("");
       await refresh();
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : "Ersetzen fehlgeschlagen");
+      toast.error(error instanceof Error ? error.message : t("credentials.toasts.replaceFailed"));
     } finally {
       setBusyId(null);
     }
@@ -118,9 +128,9 @@ function CredentialsPage() {
         data: { clientId: revealTarget.clientId, password: revealPassword },
       });
       setRevealedKey(result.apiKey);
-      toast.info("Anzeige wurde im Audit-Log protokolliert");
+      toast.info(t("credentials.toasts.revealLogged"));
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : "Anzeige fehlgeschlagen");
+      toast.error(error instanceof Error ? error.message : t("credentials.toasts.revealFailed"));
     } finally {
       setBusyId(null);
     }
@@ -128,28 +138,25 @@ function CredentialsPage() {
 
   return (
     <div>
-      <PageHeader
-        title="Lexware-Zugangsdaten"
-        description="API-Schlüssel werden AES-256-GCM-verschlüsselt gespeichert. Jede Anzeige erfordert dein Passwort und wird protokolliert."
-      />
+      <PageHeader title={t("credentials.title")} description={t("credentials.description")} />
 
       {isLoading ? (
         <Skeleton className="h-64 rounded-xl" />
       ) : (rows ?? []).length === 0 ? (
         <EmptyState
-          title="Keine Mandanten"
-          description="Lege zuerst einen Mandanten an, um Zugangsdaten zu hinterlegen."
+          title={t("credentials.emptyTitle")}
+          description={t("credentials.emptyDescription")}
         />
       ) : (
         <Card>
           <Table>
             <TableHeader>
               <TableRow>
-                <TableHead>Mandant</TableHead>
-                <TableHead>Status</TableHead>
-                <TableHead>Schlüssel</TableHead>
-                <TableHead>Verbindung</TableHead>
-                <TableHead>Zuletzt geprüft</TableHead>
+                <TableHead>{t("credentials.table.client")}</TableHead>
+                <TableHead>{t("credentials.table.status")}</TableHead>
+                <TableHead>{t("credentials.table.key")}</TableHead>
+                <TableHead>{t("credentials.table.connection")}</TableHead>
+                <TableHead>{t("credentials.table.lastChecked")}</TableHead>
                 <TableHead className="w-40" />
               </TableRow>
             </TableHeader>
@@ -175,7 +182,10 @@ function CredentialsPage() {
                     <div>
                       <VerifyStatusBadge value={row.lastVerifyStatus} />
                       {row.lastVerifyError && (
-                        <p className="mt-1 max-w-[240px] truncate text-xs text-red-600 dark:text-red-400" title={row.lastVerifyError}>
+                        <p
+                          className="mt-1 max-w-[240px] truncate text-xs text-red-600 dark:text-red-400"
+                          title={row.lastVerifyError}
+                        >
                           {row.lastVerifyError}
                         </p>
                       )}
@@ -189,7 +199,7 @@ function CredentialsPage() {
                       <Button
                         size="icon"
                         variant="ghost"
-                        aria-label={`Verbindung für ${row.clientName} testen`}
+                        aria-label={t("credentials.testAria", { name: row.clientName })}
                         disabled={busyId === row.clientId}
                         onClick={() => void handleTest(row)}
                       >
@@ -202,7 +212,7 @@ function CredentialsPage() {
                       <Button
                         size="icon"
                         variant="ghost"
-                        aria-label={`Schlüssel für ${row.clientName} ersetzen`}
+                        aria-label={t("credentials.replaceAria", { name: row.clientName })}
                         onClick={() => {
                           setNewKey("");
                           setReplaceTarget(row);
@@ -213,7 +223,7 @@ function CredentialsPage() {
                       <Button
                         size="icon"
                         variant="ghost"
-                        aria-label={`Schlüssel für ${row.clientName} anzeigen`}
+                        aria-label={t("credentials.revealAria", { name: row.clientName })}
                         onClick={() => {
                           setRevealPassword("");
                           setRevealedKey(null);
@@ -234,13 +244,13 @@ function CredentialsPage() {
       <Dialog open={replaceTarget != null} onOpenChange={(open) => !open && setReplaceTarget(null)}>
         <DialogContent>
           <DialogHeader>
-            <DialogTitle>Schlüssel ersetzen — {replaceTarget?.clientName}</DialogTitle>
-            <DialogDescription>
-              Der neue Schlüssel wird gegen die Lexware-API geprüft, bevor er den alten ersetzt.
-            </DialogDescription>
+            <DialogTitle>
+              {t("credentials.dialogs.replace.title", { name: replaceTarget?.clientName ?? "" })}
+            </DialogTitle>
+            <DialogDescription>{t("credentials.dialogs.replace.description")}</DialogDescription>
           </DialogHeader>
           <div className="space-y-2">
-            <Label htmlFor="replaceKey">Neuer API-Schlüssel</Label>
+            <Label htmlFor="replaceKey">{t("credentials.dialogs.replace.label")}</Label>
             <Input
               id="replaceKey"
               type="password"
@@ -250,11 +260,14 @@ function CredentialsPage() {
           </div>
           <DialogFooter>
             <Button variant="outline" onClick={() => setReplaceTarget(null)}>
-              Abbrechen
+              {t("common.cancel")}
             </Button>
-            <Button onClick={() => void handleReplace()} disabled={newKey.length < 8 || busyId != null}>
+            <Button
+              onClick={() => void handleReplace()}
+              disabled={newKey.length < 8 || busyId != null}
+            >
               {busyId != null && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
-              Prüfen & ersetzen
+              {t("credentials.dialogs.replace.confirm")}
             </Button>
           </DialogFooter>
         </DialogContent>
@@ -271,22 +284,23 @@ function CredentialsPage() {
       >
         <DialogContent>
           <DialogHeader>
-            <DialogTitle>Schlüssel anzeigen — {revealTarget?.clientName}</DialogTitle>
-            <DialogDescription>
-              Zur Anzeige musst du dein Admin-Passwort bestätigen. Die Aktion wird im Audit-Log
-              festgehalten.
-            </DialogDescription>
+            <DialogTitle>
+              {t("credentials.dialogs.reveal.title", { name: revealTarget?.clientName ?? "" })}
+            </DialogTitle>
+            <DialogDescription>{t("credentials.dialogs.reveal.description")}</DialogDescription>
           </DialogHeader>
           {revealedKey ? (
             <div className="space-y-2">
-              <Label>API-Schlüssel</Label>
+              <Label>{t("credentials.dialogs.reveal.apiKeyLabel")}</Label>
               <code className="block break-all rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm dark:border-amber-900 dark:bg-amber-950">
                 {revealedKey}
               </code>
             </div>
           ) : (
             <div className="space-y-2">
-              <Label htmlFor="revealPassword">Dein Admin-Passwort</Label>
+              <Label htmlFor="revealPassword">
+                {t("credentials.dialogs.reveal.passwordLabel")}
+              </Label>
               <Input
                 id="revealPassword"
                 type="password"
@@ -303,12 +317,15 @@ function CredentialsPage() {
                 setRevealedKey(null);
               }}
             >
-              Schließen
+              {t("common.close")}
             </Button>
             {!revealedKey && (
-              <Button onClick={() => void handleReveal()} disabled={!revealPassword || busyId != null}>
+              <Button
+                onClick={() => void handleReveal()}
+                disabled={!revealPassword || busyId != null}
+              >
                 {busyId != null && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
-                Anzeigen
+                {t("credentials.dialogs.reveal.show")}
               </Button>
             )}
           </DialogFooter>

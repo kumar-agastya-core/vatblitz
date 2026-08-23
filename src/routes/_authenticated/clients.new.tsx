@@ -29,6 +29,7 @@ import {
 import { listCategories } from "@/lib/categories.functions";
 import type { LexwareContact } from "@/lib/lexware.server";
 import { APP_NAME, BUSINESS_TYPES, LEGAL_FORMS, SCHEDULES } from "@/lib/constants";
+import { useT } from "@/lib/i18n/use-translation";
 
 export const Route = createFileRoute("/_authenticated/clients/new")({
   head: () => ({
@@ -42,7 +43,12 @@ export const Route = createFileRoute("/_authenticated/clients/new")({
   component: NewClientWizard,
 });
 
-const STEPS = ["Geschäftsdaten", "Lexware-Verbindung", "Kategorien", "Kontakte & Abschluss"];
+const STEP_KEYS = [
+  "clientNew.steps.businessData",
+  "clientNew.steps.connection",
+  "clientNew.steps.categories",
+  "clientNew.steps.contacts",
+] as const;
 
 type ConnectionTestResult = {
   companyName: string | null;
@@ -50,12 +56,15 @@ type ConnectionTestResult = {
 };
 
 function NewClientWizard() {
+  const { t } = useT();
   const navigate = useNavigate();
   const runTestApiKey = useServerFn(testApiKey);
   const runPreviewContacts = useServerFn(previewContactsImport);
   const runTemplateSuggestion = useServerFn(getTemplateSuggestion);
   const runCreateClient = useServerFn(createClient);
   const fetchCategories = useServerFn(listCategories);
+
+  const STEPS = STEP_KEYS.map((key) => t(key));
 
   const [step, setStep] = useState(0);
   const [busy, setBusy] = useState(false);
@@ -104,12 +113,12 @@ function NewClientWizard() {
       setTestResult(result);
       toast.success(
         result.companyName
-          ? `Verbindung OK — ${result.companyName}`
-          : "Verbindung erfolgreich",
+          ? t("clientNew.toasts.connectionOkWithCompany", { company: result.companyName })
+          : t("clientNew.toasts.connectionOk"),
       );
     } catch (error) {
       setTestResult(null);
-      toast.error(error instanceof Error ? error.message : "Verbindung fehlgeschlagen");
+      toast.error(error instanceof Error ? error.message : t("clientNew.toasts.connectionFailed"));
     } finally {
       setBusy(false);
     }
@@ -123,12 +132,12 @@ function NewClientWizard() {
       });
       if (ids.length > 0) {
         setCategoryIds(ids);
-        toast.success(`Vorlage angewendet (${ids.length} Kategorien)`);
+        toast.success(t("clientNew.toasts.templateApplied", { count: ids.length }));
       } else {
-        toast.info("Keine Vorlage für diesen Geschäftstyp");
+        toast.info(t("clientNew.toasts.noTemplate"));
       }
     } catch {
-      toast.error("Vorlage konnte nicht geladen werden");
+      toast.error(t("clientNew.toasts.templateLoadFailed"));
     }
   };
 
@@ -139,9 +148,11 @@ function NewClientWizard() {
       setContacts(result.contacts);
       setDuplicates(result.duplicates);
       setContactsLoaded(true);
-      toast.success(`${result.contacts.length} Kontakte gefunden`);
+      toast.success(t("clientNew.toasts.contactsFound", { count: result.contacts.length }));
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : "Kontakte konnten nicht geladen werden");
+      toast.error(
+        error instanceof Error ? error.message : t("clientNew.toasts.contactsLoadFailed"),
+      );
     } finally {
       setBusy(false);
     }
@@ -168,10 +179,10 @@ function NewClientWizard() {
           contacts,
         },
       });
-      toast.success("Mandant angelegt");
+      toast.success(t("clientNew.toasts.clientCreated"));
       await navigate({ to: "/clients/$id", params: { id } });
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : "Anlage fehlgeschlagen");
+      toast.error(error instanceof Error ? error.message : t("clientNew.toasts.createFailed"));
     } finally {
       setBusy(false);
     }
@@ -188,8 +199,12 @@ function NewClientWizard() {
   return (
     <div className="mx-auto max-w-3xl">
       <PageHeader
-        title="Mandant anlegen"
-        description={`Schritt ${step + 1} von ${STEPS.length}: ${STEPS[step]}`}
+        title={t("clientNew.title")}
+        description={t("clientNew.stepIndicator", {
+          n: step + 1,
+          total: STEPS.length,
+          label: STEPS[step] ?? "",
+        })}
       />
 
       <div className="mb-6 flex gap-2">
@@ -197,9 +212,7 @@ function NewClientWizard() {
           <div key={label} className="flex-1">
             <div
               className={
-                i <= step
-                  ? "h-1.5 rounded-full bg-primary"
-                  : "h-1.5 rounded-full bg-muted"
+                i <= step ? "h-1.5 rounded-full bg-primary" : "h-1.5 rounded-full bg-muted"
               }
             />
             <p className="mt-1 hidden text-xs text-muted-foreground sm:block">{label}</p>
@@ -215,20 +228,20 @@ function NewClientWizard() {
           {step === 0 && (
             <>
               <div className="space-y-2">
-                <Label htmlFor="name">Mandanten-Name *</Label>
+                <Label htmlFor="name">{t("clientNew.step0.nameLabel")} *</Label>
                 <Input
                   id="name"
                   value={name}
                   onChange={(e) => setName(e.target.value)}
-                  placeholder="Muster GmbH"
+                  placeholder={t("clientNew.step0.namePlaceholder")}
                 />
               </div>
               <div className="grid gap-4 sm:grid-cols-2">
                 <div className="space-y-2">
-                  <Label>Rechtsform</Label>
+                  <Label>{t("clientNew.step0.legalForm")}</Label>
                   <Select value={legalForm} onValueChange={setLegalForm}>
                     <SelectTrigger>
-                      <SelectValue placeholder="Wählen …" />
+                      <SelectValue placeholder={t("clientNew.step0.selectPlaceholder")} />
                     </SelectTrigger>
                     <SelectContent>
                       {LEGAL_FORMS.map((f) => (
@@ -240,15 +253,15 @@ function NewClientWizard() {
                   </Select>
                 </div>
                 <div className="space-y-2">
-                  <Label>Geschäftstyp</Label>
+                  <Label>{t("clientNew.step0.businessType")}</Label>
                   <Select value={businessType} onValueChange={setBusinessType}>
                     <SelectTrigger>
-                      <SelectValue placeholder="Wählen …" />
+                      <SelectValue placeholder={t("clientNew.step0.selectPlaceholder")} />
                     </SelectTrigger>
                     <SelectContent>
-                      {BUSINESS_TYPES.map((t) => (
-                        <SelectItem key={t.value} value={t.value}>
-                          {t.label}
+                      {BUSINESS_TYPES.map((bt) => (
+                        <SelectItem key={bt.value} value={bt.value}>
+                          {t(`constants.businessTypes.${bt.value}`)}
                         </SelectItem>
                       ))}
                     </SelectContent>
@@ -256,7 +269,7 @@ function NewClientWizard() {
                 </div>
               </div>
               <div className="space-y-2">
-                <Label htmlFor="ownVatId">Eigene USt-IdNr.</Label>
+                <Label htmlFor="ownVatId">{t("clientNew.step0.ownVatId")}</Label>
                 <Input
                   id="ownVatId"
                   value={ownVatId}
@@ -265,16 +278,14 @@ function NewClientWizard() {
                 />
               </div>
               <div className="space-y-2">
-                <Label htmlFor="ownIbans">Eigene IBANs (kommagetrennt)</Label>
+                <Label htmlFor="ownIbans">{t("clientNew.step0.ownIbans")}</Label>
                 <Input
                   id="ownIbans"
                   value={ownIbans}
                   onChange={(e) => setOwnIbans(e.target.value)}
-                  placeholder="DE89 3704 0044 0532 0130 00, …"
+                  placeholder={t("clientNew.step0.ownIbansPlaceholder")}
                 />
-                <p className="text-xs text-muted-foreground">
-                  Wird genutzt, um eigene Überweisungen von echten Lieferantenbelegen zu unterscheiden.
-                </p>
+                <p className="text-xs text-muted-foreground">{t("clientNew.step0.ownIbansHint")}</p>
               </div>
             </>
           )}
@@ -282,7 +293,7 @@ function NewClientWizard() {
           {step === 1 && (
             <>
               <div className="space-y-2">
-                <Label htmlFor="apiKey">Lexware API-Schlüssel *</Label>
+                <Label htmlFor="apiKey">{t("clientNew.step1.apiKeyLabel")} *</Label>
                 <Input
                   id="apiKey"
                   type="password"
@@ -291,11 +302,9 @@ function NewClientWizard() {
                     setApiKey(e.target.value);
                     setTestResult(null);
                   }}
-                  placeholder="Lexware Office → Einstellungen → API"
+                  placeholder={t("clientNew.step1.apiKeyPlaceholder")}
                 />
-                <p className="text-xs text-muted-foreground">
-                  Wird verschlüsselt gespeichert und niemals im Browser protokolliert.
-                </p>
+                <p className="text-xs text-muted-foreground">{t("clientNew.step1.apiKeyHint")}</p>
               </div>
               <Button
                 variant="outline"
@@ -307,18 +316,24 @@ function NewClientWizard() {
                 ) : (
                   <PlugZap className="mr-2 h-4 w-4" />
                 )}
-                Verbindung testen
+                {t("clientNew.step1.testConnection")}
               </Button>
               {testResult && (
                 <div className="rounded-lg border border-emerald-200 bg-emerald-50 p-3 text-sm text-emerald-800 dark:border-emerald-900 dark:bg-emerald-950 dark:text-emerald-200">
                   <p className="flex items-center gap-2 font-medium">
-                    <Check className="h-4 w-4" /> Verbindung erfolgreich
+                    <Check className="h-4 w-4" /> {t("clientNew.step1.successTitle")}
                   </p>
-                  {testResult.companyName && <p className="mt-1">Unternehmen: {testResult.companyName}</p>}
+                  {testResult.companyName && (
+                    <p className="mt-1">
+                      {t("clientNew.step1.company", { name: testResult.companyName })}
+                    </p>
+                  )}
                   <p className="mt-1">
                     {testResult.zuPruefenCategory
-                      ? `„Zu prüfen"-Kategorie gefunden: ${testResult.zuPruefenCategory.name}`
-                      : "Keine „Zu prüfen“-Kategorie gefunden — bitte in Lexware anlegen."}
+                      ? t("clientNew.step1.zuPruefenFound", {
+                          name: testResult.zuPruefenCategory.name,
+                        })
+                      : t("clientNew.step1.zuPruefenMissing")}
                   </p>
                 </div>
               )}
@@ -328,19 +343,19 @@ function NewClientWizard() {
           {step === 2 && (
             <>
               <div className="flex items-center justify-between">
-                <p className="text-sm text-muted-foreground">
-                  Welche Kategorien darf die Automatisierung für diesen Mandanten verwenden?
-                </p>
+                <p className="text-sm text-muted-foreground">{t("clientNew.step2.description")}</p>
                 {businessType && (
                   <Button variant="outline" size="sm" onClick={() => void handleApplyTemplate()}>
-                    Vorlage „{BUSINESS_TYPES.find((t) => t.value === businessType)?.label}" anwenden
+                    {t("clientNew.step2.applyTemplate", {
+                      label: t(`constants.businessTypes.${businessType}`),
+                    })}
                   </Button>
                 )}
               </div>
               <div className="max-h-80 space-y-1 overflow-y-auto rounded-lg border border-border p-3">
                 {allCategories.length === 0 ? (
                   <p className="py-6 text-center text-sm text-muted-foreground">
-                    Keine Kategorien vorhanden — synchronisiere sie später auf der Kategorien-Seite.
+                    {t("clientNew.step2.emptyCategories")}
                   </p>
                 ) : (
                   allCategories.map((cat) => (
@@ -367,7 +382,7 @@ function NewClientWizard() {
                 )}
               </div>
               <p className="text-xs text-muted-foreground">
-                {categoryIds.length} Kategorien ausgewählt
+                {t("clientNew.step2.selectedCount", { count: categoryIds.length })}
               </p>
             </>
           )}
@@ -375,9 +390,7 @@ function NewClientWizard() {
           {step === 3 && (
             <>
               <div className="flex items-center justify-between">
-                <p className="text-sm text-muted-foreground">
-                  Lieferanten-Kontakte aus Lexware übernehmen (für USt-IdNr.-Prüfung und §13b-Erkennung).
-                </p>
+                <p className="text-sm text-muted-foreground">{t("clientNew.step3.description")}</p>
                 <Button
                   variant="outline"
                   size="sm"
@@ -385,7 +398,7 @@ function NewClientWizard() {
                   disabled={busy}
                 >
                   {busy ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : null}
-                  Kontakte laden
+                  {t("clientNew.step3.loadContacts")}
                 </Button>
               </div>
 
@@ -394,7 +407,7 @@ function NewClientWizard() {
                   <div className="max-h-64 space-y-1 overflow-y-auto rounded-lg border border-border p-3">
                     {contacts.length === 0 ? (
                       <p className="py-4 text-center text-sm text-muted-foreground">
-                        Keine Kontakte gefunden.
+                        {t("clientNew.step3.emptyContacts")}
                       </p>
                     ) : (
                       contacts.map((c) => {
@@ -408,20 +421,23 @@ function NewClientWizard() {
                             {c.vatId ? (
                               <span className="text-xs text-muted-foreground">{c.vatId}</span>
                             ) : (
-                              <Badge variant="outline" className="border-amber-300 text-xs text-amber-600">
-                                Keine USt-IdNr.
+                              <Badge
+                                variant="outline"
+                                className="border-amber-300 text-xs text-amber-600"
+                              >
+                                {t("clientNew.step3.noVatId")}
                               </Badge>
                             )}
                             {isDupe && (
                               <Badge variant="outline" className="text-xs">
-                                Duplikat bereinigt
+                                {t("clientNew.step3.duplicateCleaned")}
                               </Badge>
                             )}
                             <Button
                               variant="ghost"
                               size="icon"
                               className="h-7 w-7"
-                              aria-label={`${c.name} entfernen`}
+                              aria-label={t("clientNew.step3.removeContact", { name: c.name })}
                               onClick={() =>
                                 setContacts((prev) => prev.filter((x) => x.id !== c.id))
                               }
@@ -434,14 +450,14 @@ function NewClientWizard() {
                     )}
                   </div>
                   <p className="text-xs text-muted-foreground">
-                    {contacts.length} Kontakte werden übernommen.
+                    {t("clientNew.step3.contactsWillImport", { count: contacts.length })}
                   </p>
                 </>
               )}
 
               <div className="grid gap-4 border-t border-border pt-4 sm:grid-cols-2">
                 <div className="space-y-2">
-                  <Label>Automatisierungs-Rhythmus</Label>
+                  <Label>{t("clientNew.step3.automationSchedule")}</Label>
                   <Select value={schedule} onValueChange={setSchedule}>
                     <SelectTrigger>
                       <SelectValue />
@@ -449,7 +465,7 @@ function NewClientWizard() {
                     <SelectContent>
                       {SCHEDULES.map((s) => (
                         <SelectItem key={s.value} value={s.value}>
-                          {s.label}
+                          {t(`constants.schedules.${s.value}`)}
                         </SelectItem>
                       ))}
                     </SelectContent>
@@ -457,9 +473,9 @@ function NewClientWizard() {
                 </div>
                 <div className="flex items-center justify-between rounded-lg border border-border px-4 py-2">
                   <div>
-                    <p className="text-sm font-medium">Direkt aktivieren</p>
+                    <p className="text-sm font-medium">{t("clientNew.step3.activateNow")}</p>
                     <p className="text-xs text-muted-foreground">
-                      Sonst Status „Onboarding"
+                      {t("clientNew.step3.activateNowHint")}
                     </p>
                   </div>
                   <Switch checked={activate} onCheckedChange={setActivate} />
@@ -476,11 +492,11 @@ function NewClientWizard() {
           onClick={() => (step === 0 ? navigate({ to: "/clients" }) : setStep(step - 1))}
           disabled={busy}
         >
-          <ArrowLeft className="mr-2 h-4 w-4" /> Zurück
+          <ArrowLeft className="mr-2 h-4 w-4" /> {t("clientNew.footer.back")}
         </Button>
         <Button onClick={() => void handleNext()} disabled={!canContinue || busy}>
           {busy && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
-          {step === 3 ? "Mandant anlegen" : "Weiter"}
+          {step === 3 ? t("clientNew.footer.create") : t("clientNew.footer.next")}
           {step < 3 && <ArrowRight className="ml-2 h-4 w-4" />}
         </Button>
       </div>

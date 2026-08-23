@@ -37,7 +37,7 @@ import {
 import { Textarea } from "@/components/ui/textarea";
 import { listCategories } from "@/lib/categories.functions";
 import { listClients } from "@/lib/clients.functions";
-import { APP_NAME, EXCEPTION_TYPE_LABELS } from "@/lib/constants";
+import { APP_NAME } from "@/lib/constants";
 import {
   listExceptions,
   markExceptionResolved,
@@ -45,6 +45,7 @@ import {
   resolveMissingVat,
 } from "@/lib/exceptions.functions";
 import { formatAge, formatDateTime } from "@/lib/format";
+import { useT } from "@/lib/i18n/use-translation";
 import { rebookItem } from "@/lib/runs.functions";
 import type { ExceptionWithRefs } from "@/lib/types";
 
@@ -52,15 +53,24 @@ export const Route = createFileRoute("/_authenticated/exceptions")({
   head: () => ({
     meta: [
       { title: `Ausnahmen — ${APP_NAME}` },
-      { name: "description", content: "Ausnahmen-Queue: fehlende USt-IdNr., unsichere Klassifizierung, harte Fehler." },
+      {
+        name: "description",
+        content: "Ausnahmen-Queue: fehlende USt-IdNr., unsichere Klassifizierung, harte Fehler.",
+      },
       { property: "og:title", content: `Ausnahmen — ${APP_NAME}` },
-      { property: "og:description", content: "Ausnahmen-Queue: fehlende USt-IdNr., unsichere Klassifizierung, harte Fehler." },
+      {
+        property: "og:description",
+        content: "Ausnahmen-Queue: fehlende USt-IdNr., unsichere Klassifizierung, harte Fehler.",
+      },
     ],
   }),
   component: ExceptionsPage,
 });
 
+const EXCEPTION_TYPE_VALUES = ["missing_vat_id", "low_confidence", "hard_failure"] as const;
+
 function ExceptionsPage() {
+  const { t } = useT();
   const queryClient = useQueryClient();
   const fetchExceptions = useServerFn(listExceptions);
   const fetchClients = useServerFn(listClients);
@@ -118,12 +128,12 @@ function ExceptionsPage() {
       await runResolveVat({
         data: { exceptionId: vatTarget.id, vatId: vatInput.trim() },
       });
-      toast.success("USt-IdNr. hinterlegt — Ausnahme aufgelöst");
+      toast.success(t("exceptions.toasts.vatResolved"));
       setVatTarget(null);
       setVatInput("");
       await refresh();
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : "Auflösen fehlgeschlagen");
+      toast.error(error instanceof Error ? error.message : t("exceptions.toasts.resolveFailed"));
     } finally {
       setBusy(false);
     }
@@ -136,12 +146,12 @@ function ExceptionsPage() {
       await runResolveConfidence({
         data: { exceptionId: confidenceTarget.id, categoryId: categoryChoice },
       });
-      toast.success("Kategorie bestätigt — Ausnahme aufgelöst");
+      toast.success(t("exceptions.toasts.categoryResolved"));
       setConfidenceTarget(null);
       setCategoryChoice("");
       await refresh();
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : "Auflösen fehlgeschlagen");
+      toast.error(error instanceof Error ? error.message : t("exceptions.toasts.resolveFailed"));
     } finally {
       setBusy(false);
     }
@@ -153,17 +163,17 @@ function ExceptionsPage() {
     try {
       if (action === "rebook" && hardTarget.reference_id) {
         await runRebook({ data: { itemId: hardTarget.reference_id } });
-        toast.success("Neubuchung angestoßen");
+        toast.success(t("exceptions.toasts.rebooked"));
       }
       await runMarkResolved({
         data: { exceptionId: hardTarget.id, note: hardNote || undefined },
       });
-      toast.success("Ausnahme geschlossen");
+      toast.success(t("exceptions.toasts.exceptionClosed"));
       setHardTarget(null);
       setHardNote("");
       await refresh();
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : "Aktion fehlgeschlagen");
+      toast.error(error instanceof Error ? error.message : t("exceptions.toasts.actionFailed"));
     } finally {
       setBusy(false);
     }
@@ -184,10 +194,7 @@ function ExceptionsPage() {
 
   return (
     <div>
-      <PageHeader
-        title="Ausnahmen"
-        description="Belege, die manuelle Prüfung brauchen — GoBD-konform protokolliert"
-      />
+      <PageHeader title={t("exceptions.title")} description={t("exceptions.description")} />
 
       <div className="mb-4 flex flex-wrap gap-3">
         <Select value={statusFilter} onValueChange={setStatusFilter}>
@@ -195,17 +202,17 @@ function ExceptionsPage() {
             <SelectValue />
           </SelectTrigger>
           <SelectContent>
-            <SelectItem value="open">Offen</SelectItem>
-            <SelectItem value="resolved">Gelöst</SelectItem>
-            <SelectItem value="all">Alle</SelectItem>
+            <SelectItem value="open">{t("exceptions.statusFilter.open")}</SelectItem>
+            <SelectItem value="resolved">{t("exceptions.statusFilter.resolved")}</SelectItem>
+            <SelectItem value="all">{t("exceptions.statusFilter.all")}</SelectItem>
           </SelectContent>
         </Select>
         <Select value={clientFilter} onValueChange={setClientFilter}>
           <SelectTrigger className="w-56">
-            <SelectValue placeholder="Mandant" />
+            <SelectValue placeholder={t("exceptions.clientFilterPlaceholder")} />
           </SelectTrigger>
           <SelectContent>
-            <SelectItem value="all">Alle Mandanten</SelectItem>
+            <SelectItem value="all">{t("exceptions.allClients")}</SelectItem>
             {(clients ?? []).map((c) => (
               <SelectItem key={c.id} value={c.id}>
                 {c.name}
@@ -215,13 +222,13 @@ function ExceptionsPage() {
         </Select>
         <Select value={typeFilter} onValueChange={setTypeFilter}>
           <SelectTrigger className="w-56">
-            <SelectValue placeholder="Typ" />
+            <SelectValue placeholder={t("exceptions.typeFilterPlaceholder")} />
           </SelectTrigger>
           <SelectContent>
-            <SelectItem value="all">Alle Typen</SelectItem>
-            {Object.entries(EXCEPTION_TYPE_LABELS).map(([value, label]) => (
+            <SelectItem value="all">{t("exceptions.allTypes")}</SelectItem>
+            {EXCEPTION_TYPE_VALUES.map((value) => (
               <SelectItem key={value} value={value}>
-                {label}
+                {t(`constants.exceptionType.${value}`)}
               </SelectItem>
             ))}
           </SelectContent>
@@ -232,11 +239,15 @@ function ExceptionsPage() {
         <Skeleton className="h-96 rounded-xl" />
       ) : exceptions.length === 0 ? (
         <EmptyState
-          title={statusFilter === "open" ? "Keine offenen Ausnahmen" : "Keine Ausnahmen"}
+          title={
+            statusFilter === "open"
+              ? t("exceptions.emptyOpenTitle")
+              : t("exceptions.emptyOtherTitle")
+          }
           description={
             statusFilter === "open"
-              ? "Alles sauber — die Pipeline läuft ohne manuelle Eingriffe."
-              : "Für diesen Filter gibt es keine Einträge."
+              ? t("exceptions.emptyOpenDescription")
+              : t("exceptions.emptyOtherDescription")
           }
         />
       ) : (
@@ -244,11 +255,11 @@ function ExceptionsPage() {
           <Table>
             <TableHeader>
               <TableRow>
-                <TableHead>Alter</TableHead>
-                <TableHead>Mandant</TableHead>
-                <TableHead>Typ</TableHead>
-                <TableHead>Zusammenfassung</TableHead>
-                <TableHead>Status</TableHead>
+                <TableHead>{t("exceptions.table.age")}</TableHead>
+                <TableHead>{t("exceptions.table.client")}</TableHead>
+                <TableHead>{t("exceptions.table.type")}</TableHead>
+                <TableHead>{t("exceptions.table.summary")}</TableHead>
+                <TableHead>{t("exceptions.table.status")}</TableHead>
                 <TableHead className="w-28" />
               </TableRow>
             </TableHeader>
@@ -274,30 +285,32 @@ function ExceptionsPage() {
                     <span className="line-clamp-2 text-sm">{ex.summary}</span>
                     {ex.pendingContact && (
                       <p className="mt-1 text-xs text-muted-foreground">
-                        {ex.pendingContact.invoice_count_waiting} Beleg(e) warten auf diesen Kontakt
+                        {t("exceptions.pendingContactNotice", {
+                          count: ex.pendingContact.invoice_count_waiting,
+                        })}
                       </p>
                     )}
                     {ex.resolved_by_note && (
                       <p className="mt-1 text-xs text-muted-foreground">
-                        Notiz: {ex.resolved_by_note}
+                        {t("exceptions.noteLabel", { note: ex.resolved_by_note })}
                       </p>
                     )}
                   </TableCell>
                   <TableCell>
                     {ex.resolved_at ? (
                       <span className="text-xs text-muted-foreground">
-                        Gelöst {formatDateTime(ex.resolved_at)}
+                        {t("exceptions.resolvedAt", { date: formatDateTime(ex.resolved_at) })}
                       </span>
                     ) : (
                       <span className="text-xs font-medium text-amber-600 dark:text-amber-400">
-                        Offen
+                        {t("exceptions.openBadge")}
                       </span>
                     )}
                   </TableCell>
                   <TableCell>
                     {!ex.resolved_at && (
                       <Button size="sm" variant="outline" onClick={() => openResolution(ex)}>
-                        Bearbeiten
+                        {t("exceptions.editButton")}
                       </Button>
                     )}
                   </TableCell>
@@ -312,27 +325,26 @@ function ExceptionsPage() {
       <Dialog open={vatTarget != null} onOpenChange={(open) => !open && setVatTarget(null)}>
         <DialogContent>
           <DialogHeader>
-            <DialogTitle>USt-IdNr. nachtragen</DialogTitle>
+            <DialogTitle>{t("exceptions.dialogs.vat.title")}</DialogTitle>
             <DialogDescription>
-              {vatTarget?.summary} — die USt-IdNr. wird am Kontakt hinterlegt und die wartenden
-              Belege können gebucht werden.
+              {t("exceptions.dialogs.vat.description", { summary: vatTarget?.summary ?? "" })}
             </DialogDescription>
           </DialogHeader>
           <div className="space-y-2">
-            <Label htmlFor="vat">USt-IdNr. des Lieferanten</Label>
+            <Label htmlFor="vat">{t("exceptions.dialogs.vat.label")}</Label>
             <Input
               id="vat"
               value={vatInput}
               onChange={(e) => setVatInput(e.target.value)}
-              placeholder="DE123456789"
+              placeholder={t("exceptions.dialogs.vat.placeholder")}
             />
           </div>
           <DialogFooter>
             <Button variant="outline" onClick={() => setVatTarget(null)}>
-              Abbrechen
+              {t("common.cancel")}
             </Button>
             <Button onClick={() => void handleResolveVat()} disabled={!vatInput.trim() || busy}>
-              Auflösen
+              {t("exceptions.dialogs.vat.confirm")}
             </Button>
           </DialogFooter>
         </DialogContent>
@@ -345,16 +357,18 @@ function ExceptionsPage() {
       >
         <DialogContent>
           <DialogHeader>
-            <DialogTitle>Kategorie bestätigen</DialogTitle>
+            <DialogTitle>{t("exceptions.dialogs.confidence.title")}</DialogTitle>
             <DialogDescription>
-              {confidenceTarget?.summary} — wähle die korrekte Buchungskategorie.
+              {t("exceptions.dialogs.confidence.description", {
+                summary: confidenceTarget?.summary ?? "",
+              })}
             </DialogDescription>
           </DialogHeader>
           <div className="space-y-2">
-            <Label>Buchungskategorie</Label>
+            <Label>{t("exceptions.dialogs.confidence.label")}</Label>
             <Select value={categoryChoice} onValueChange={setCategoryChoice}>
               <SelectTrigger>
-                <SelectValue placeholder="Kategorie wählen …" />
+                <SelectValue placeholder={t("exceptions.dialogs.confidence.placeholder")} />
               </SelectTrigger>
               <SelectContent>
                 {(categoryData?.categories ?? []).map((cat) => (
@@ -367,10 +381,13 @@ function ExceptionsPage() {
           </div>
           <DialogFooter>
             <Button variant="outline" onClick={() => setConfidenceTarget(null)}>
-              Abbrechen
+              {t("common.cancel")}
             </Button>
-            <Button onClick={() => void handleResolveConfidence()} disabled={!categoryChoice || busy}>
-              Bestätigen
+            <Button
+              onClick={() => void handleResolveConfidence()}
+              disabled={!categoryChoice || busy}
+            >
+              {t("exceptions.dialogs.confidence.confirm")}
             </Button>
           </DialogFooter>
         </DialogContent>
@@ -380,21 +397,21 @@ function ExceptionsPage() {
       <Dialog open={hardTarget != null} onOpenChange={(open) => !open && setHardTarget(null)}>
         <DialogContent>
           <DialogHeader>
-            <DialogTitle>Harten Fehler bearbeiten</DialogTitle>
+            <DialogTitle>{t("exceptions.dialogs.hard.title")}</DialogTitle>
             <DialogDescription>{hardTarget?.summary}</DialogDescription>
           </DialogHeader>
           <div className="space-y-2">
-            <Label htmlFor="note">Notiz (optional, GoBD-Trail)</Label>
+            <Label htmlFor="note">{t("exceptions.dialogs.hard.noteLabel")}</Label>
             <Textarea
               id="note"
               value={hardNote}
               onChange={(e) => setHardNote(e.target.value)}
-              placeholder="Was wurde unternommen?"
+              placeholder={t("exceptions.dialogs.hard.notePlaceholder")}
             />
           </div>
           <DialogFooter className="gap-2 sm:gap-0">
             <Button variant="outline" onClick={() => setHardTarget(null)}>
-              Abbrechen
+              {t("common.cancel")}
             </Button>
             {hardTarget?.reference_id && (
               <Button
@@ -402,11 +419,11 @@ function ExceptionsPage() {
                 onClick={() => void handleResolveHard("rebook")}
                 disabled={busy}
               >
-                Erneut buchen & schließen
+                {t("exceptions.dialogs.hard.rebookAndClose")}
               </Button>
             )}
             <Button onClick={() => void handleResolveHard("resolved")} disabled={busy}>
-              Als gelöst markieren
+              {t("exceptions.dialogs.hard.markResolved")}
             </Button>
           </DialogFooter>
         </DialogContent>

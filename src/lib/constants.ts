@@ -20,8 +20,18 @@ export const BUSINESS_TYPES = [
   { value: "agency", label: "Agentur" },
 ] as const;
 
-export function businessTypeLabel(value: string | null | undefined): string {
-  return BUSINESS_TYPES.find((t) => t.value === value)?.label ?? value ?? "–";
+/**
+ * Business-type label. Pass the `t` function from `useT()` to get a
+ * locale-aware label; without it, falls back to the German default (useful
+ * outside React or before the i18n context is available).
+ */
+export function businessTypeLabel(
+  value: string | null | undefined,
+  t?: (path: string) => string,
+): string {
+  if (!value) return "–";
+  if (t) return t(`constants.businessTypes.${value}`);
+  return BUSINESS_TYPES.find((b) => b.value === value)?.label ?? value;
 }
 
 export const SCHEDULES = [
@@ -30,8 +40,13 @@ export const SCHEDULES = [
   { value: "manual_only", label: "Nur manuell" },
 ] as const;
 
-export function scheduleLabel(value: string | null | undefined): string {
-  return SCHEDULES.find((s) => s.value === value)?.label ?? value ?? "–";
+export function scheduleLabel(
+  value: string | null | undefined,
+  t?: (path: string) => string,
+): string {
+  if (!value) return "–";
+  if (t) return t(`constants.schedules.${value}`);
+  return SCHEDULES.find((s) => s.value === value)?.label ?? value;
 }
 
 export const CLIENT_STATUS_LABELS: Record<string, string> = {
@@ -123,6 +138,7 @@ export const AUDIT_ACTION_LABELS: Record<string, string> = {
   preferences_updated: "Einstellungen aktualisiert",
 };
 
-export function auditActionLabel(action: string): string {
+export function auditActionLabel(action: string, t?: (path: string) => string): string {
+  if (t) return t(`constants.auditAction.${action}`);
   return AUDIT_ACTION_LABELS[action] ?? action;
 }
