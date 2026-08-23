@@ -183,7 +183,11 @@ function RulesPage() {
         <EmptyState
           title="Keine Regeln"
           description="Lege Regeln an, damit wiederkehrende Lieferanten ohne KI-Aufruf korrekt gebucht werden."
-          action={{ label: "Erste Regel anlegen", onClick: openCreate }}
+          action={
+            <Button onClick={openCreate}>
+              <Plus className="mr-2 h-4 w-4" /> Erste Regel anlegen
+            </Button>
+          }
         />
       ) : (
         <Card>
