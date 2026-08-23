@@ -70,7 +70,14 @@ import {
   markInvoiceAsSent,
 } from "@/lib/billing.functions";
 import { addClientNote, listClientNotes } from "@/lib/notes.functions";
-import { listRunItems, listRuns, triggerRun } from "@/lib/runs.functions";
+import {
+  listRunItems,
+  listRuns,
+  rebookItem,
+  triggerRun,
+  updateRunItemCategory,
+} from "@/lib/runs.functions";
+import type { RunItemWithClient } from "@/lib/types";
 
 export const Route = createFileRoute("/_authenticated/clients/$id")({
   head: () => ({
@@ -120,6 +127,8 @@ function ClientDetailPage() {
   const runGetInvoiceUrl = useServerFn(getInvoiceDownloadUrl);
   const runMarkSent = useServerFn(markInvoiceAsSent);
   const runMarkPaid = useServerFn(markInvoiceAsPaid);
+  const runRebookItem = useServerFn(rebookItem);
+  const runUpdateItemCategory = useServerFn(updateRunItemCategory);
 
   const { data: detail, isLoading } = useQuery({
     queryKey: ["client", id],
@@ -250,6 +259,9 @@ function ClientDetailPage() {
   const [invoicePeriodEnd, setInvoicePeriodEnd] = useState(toLocalDateInput(monthEnd));
   const [invoiceAmount, setInvoiceAmount] = useState("");
   const [invoiceBusy, setInvoiceBusy] = useState(false);
+  const [selectedItem, setSelectedItem] = useState<RunItemWithClient | null>(null);
+  const [voucherCategoryId, setVoucherCategoryId] = useState("");
+  const [voucherBusy, setVoucherBusy] = useState(false);
 
   useEffect(() => {
     if (detail?.client.monthly_fee != null && !invoiceAmount) {
@@ -432,6 +444,49 @@ function ClientDetailPage() {
       toast.error(
         error instanceof Error ? error.message : t("clientDetail.invoices.toasts.markFailed"),
       );
+    }
+  };
+
+  const openVoucher = (item: RunItemWithClient) => {
+    setSelectedItem(item);
+    setVoucherCategoryId(item.category_id ?? "");
+  };
+
+  const handleChangeVoucherCategory = async () => {
+    if (!selectedItem || !voucherCategoryId) return;
+    const category = profileCategories.find((c) => c.id === voucherCategoryId);
+    if (!category) return;
+    setVoucherBusy(true);
+    try {
+      await runUpdateItemCategory({
+        data: { itemId: selectedItem.id, categoryId: category.id, categoryName: category.name },
+      });
+      toast.success(t("clientDetail.voucher.toasts.categoryChanged"));
+      setSelectedItem({ ...selectedItem, category_id: category.id, category_name: category.name });
+      await invalidateAll();
+    } catch (error) {
+      toast.error(
+        error instanceof Error ? error.message : t("clientDetail.voucher.toasts.categoryFailed"),
+      );
+    } finally {
+      setVoucherBusy(false);
+    }
+  };
+
+  const handleRebookVoucher = async () => {
+    if (!selectedItem) return;
+    setVoucherBusy(true);
+    try {
+      await runRebookItem({ data: { itemId: selectedItem.id } });
+      toast.success(t("clientDetail.voucher.toasts.rebooked"));
+      setSelectedItem(null);
+      await invalidateAll();
+    } catch (error) {
+      toast.error(
+        error instanceof Error ? error.message : t("clientDetail.voucher.toasts.rebookFailed"),
+      );
+    } finally {
+      setVoucherBusy(false);
     }
   };
 
@@ -1103,7 +1158,11 @@ function ClientDetailPage() {
                   </TableHeader>
                   <TableBody>
                     {(items ?? []).slice(0, 20).map((item) => (
-                      <TableRow key={item.id}>
+                      <TableRow
+                        key={item.id}
+                        className="cursor-pointer"
+                        onClick={() => openVoucher(item)}
+                      >
                         <TableCell className="text-muted-foreground">
                           {formatDateTime(item.created_at)}
                         </TableCell>
@@ -1383,6 +1442,131 @@ function ClientDetailPage() {
               {t("clientDetail.dialogs.purge.confirm")}
             </Button>
           </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={selectedItem != null} onOpenChange={(open) => !open && setSelectedItem(null)}>
+        <DialogContent className="max-w-lg">
+          {selectedItem && (
+            <>
+              <DialogHeader>
+                <DialogTitle>{selectedItem.vendor_name_extracted ?? "–"}</DialogTitle>
+                <DialogDescription>
+                  {t("clientDetail.voucher.voucherId", {
+                    id: selectedItem.voucher_id ?? "–",
+                  })}
+                </DialogDescription>
+              </DialogHeader>
+
+              <div className="space-y-3 text-sm">
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <p className="text-xs text-muted-foreground">
+                      {t("clientDetail.voucher.amount")}
+                    </p>
+                    <p className="font-medium">{formatEur(selectedItem.total_gross)}</p>
+                  </div>
+                  <div>
+                    <p className="text-xs text-muted-foreground">
+                      {t("clientDetail.voucher.taxType")}
+                    </p>
+                    <p className="font-medium">{selectedItem.tax_type ?? "–"}</p>
+                  </div>
+                  <div>
+                    <p className="text-xs text-muted-foreground">
+                      {t("clientDetail.voucher.tier")}
+                    </p>
+                    <TierBadge value={selectedItem.classification_tier} />
+                  </div>
+                  <div>
+                    <p className="text-xs text-muted-foreground">
+                      {t("clientDetail.voucher.outcome")}
+                    </p>
+                    <OutcomeBadge value={selectedItem.outcome} />
+                  </div>
+                  <div>
+                    <p className="text-xs text-muted-foreground">
+                      {t("clientDetail.voucher.tokens")}
+                    </p>
+                    <p className="font-medium">{formatNumber(selectedItem.tokens_used)}</p>
+                  </div>
+                  <div>
+                    <p className="text-xs text-muted-foreground">
+                      {t("clientDetail.voucher.date")}
+                    </p>
+                    <p className="font-medium">{formatDateTime(selectedItem.created_at)}</p>
+                  </div>
+                </div>
+
+                {selectedItem.error_detail && (
+                  <p className="rounded-md bg-destructive/10 p-2 text-xs text-destructive">
+                    {selectedItem.error_detail}
+                  </p>
+                )}
+
+                <div>
+                  <p className="mb-1 text-xs text-muted-foreground">
+                    {t("clientDetail.voucher.pdf")}
+                  </p>
+                  {selectedItem.pdf_url?.startsWith("http") ? (
+                    <a
+                      href={selectedItem.pdf_url}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="text-sm text-primary underline"
+                    >
+                      {t("clientDetail.voucher.pdfOpen")}
+                    </a>
+                  ) : (
+                    <p className="text-sm text-muted-foreground">
+                      {t("clientDetail.voucher.pdfMissing")}
+                    </p>
+                  )}
+                </div>
+
+                <div className="border-t border-border pt-3">
+                  <p className="mb-2 text-xs text-muted-foreground">
+                    {t("clientDetail.voucher.changeCategory")}
+                  </p>
+                  <div className="flex gap-2">
+                    <Select value={voucherCategoryId} onValueChange={setVoucherCategoryId}>
+                      <SelectTrigger className="flex-1">
+                        <SelectValue placeholder={t("clientDetail.masterData.selectPlaceholder")} />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {profileCategories.map((cat) => (
+                          <SelectItem key={cat.id} value={cat.id}>
+                            {cat.name}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                    <Button
+                      variant="outline"
+                      disabled={
+                        voucherBusy ||
+                        !voucherCategoryId ||
+                        voucherCategoryId === selectedItem.category_id
+                      }
+                      onClick={() => void handleChangeVoucherCategory()}
+                    >
+                      {t("clientDetail.voucher.apply")}
+                    </Button>
+                  </div>
+                </div>
+              </div>
+
+              <DialogFooter>
+                <Button variant="outline" onClick={() => setSelectedItem(null)}>
+                  {t("common.close")}
+                </Button>
+                <Button disabled={voucherBusy} onClick={() => void handleRebookVoucher()}>
+                  {voucherBusy && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
+                  {t("clientDetail.voucher.rebook")}
+                </Button>
+              </DialogFooter>
+            </>
+          )}
         </DialogContent>
       </Dialog>
     </div>
