@@ -1,0 +1,137 @@
+import { describe, expect, it } from "vitest";
+
+import {
+  buildUpdatePayload,
+  mathCheck,
+  spaltenmethodeTax,
+  type InvoiceData,
+} from "./pipeline-tax.server";
+
+const ZU_PRUEFEN = "00000000-0000-0000-0000-000000000000";
+
+function baseInvoice(overrides: Partial<InvoiceData> = {}): InvoiceData {
+  return {
+    vendorName: "Acme GmbH",
+    iban: null,
+    vatId: "DE123456789",
+    taxNumber: null,
+    invoiceNumber: "RE-1",
+    invoiceDate: "2026-01-01",
+    dueDate: null,
+    totalGross: 119,
+    totalTax: 19,
+    taxItems: [{ rate: 19, net: 100, tax: 19, gross: 119 }],
+    taxType: "gross",
+    categorySuggestion: null,
+    ...overrides,
+  };
+}
+
+describe("spaltenmethodeTax", () => {
+  it("computes tax from gross using Lexware's column method", () => {
+    expect(spaltenmethodeTax(119, 19)).toBeCloseTo(19, 2);
+  });
+
+  it("returns 0 for a zero or negative rate", () => {
+    expect(spaltenmethodeTax(100, 0)).toBe(0);
+    expect(spaltenmethodeTax(100, -5)).toBe(0);
+  });
+
+  it("matches the 7% reduced rate case", () => {
+    // 107 gross at 7% -> net 100, tax 7
+    expect(spaltenmethodeTax(107, 7)).toBeCloseTo(7, 2);
+  });
+});
+
+describe("mathCheck", () => {
+  it("passes when tax items sum to the invoice totals within tolerance", () => {
+    const { ok } = mathCheck(baseInvoice());
+    expect(ok).toBe(true);
+  });
+
+  it("fails when there are no tax items", () => {
+    const { ok, reason } = mathCheck(baseInvoice({ taxItems: [] }));
+    expect(ok).toBe(false);
+    expect(reason).toContain("no tax items");
+  });
+
+  it("fails on a gross mismatch beyond the €0.05 tolerance", () => {
+    const { ok, reason } = mathCheck(baseInvoice({ totalGross: 200 }));
+    expect(ok).toBe(false);
+    expect(reason).toContain("gross mismatch");
+  });
+
+  it("tolerates rounding differences up to €0.05", () => {
+    const { ok } = mathCheck(baseInvoice({ totalGross: 119.04 }));
+    expect(ok).toBe(true);
+  });
+});
+
+describe("buildUpdatePayload", () => {
+  const commonArgs = {
+    contactId: "contact-1",
+    categoryId: "cat-1",
+    categoryName: "Bürobedarf",
+    mathOk: true,
+    mathReason: "",
+    isCreditNote: false,
+    zuPruefenCategoryId: ZU_PRUEFEN,
+  };
+
+  it("always forces taxType='gross' on the payload regardless of extracted tax_type", () => {
+    const payload = buildUpdatePayload({ inv: baseInvoice({ taxType: "vatfree" }), ...commonArgs });
+    expect(payload.taxType).toBe("gross");
+  });
+
+  it("§13b categories always get taxRatePercent=19, taxAmount=0", () => {
+    const payload = buildUpdatePayload({
+      inv: baseInvoice(),
+      ...commonArgs,
+      categoryName: "Lizenzen und Konzessionen §13b Drittland",
+    });
+    expect(payload.voucherItems[0]!.taxRatePercent).toBe(19);
+    expect(payload.voucherItems[0]!.taxAmount).toBe(0);
+    expect(payload.totalTaxAmount).toBe(0);
+  });
+
+  it("'Zu prüfen' fallback category forces rate=0, taxAmount=0, and adds a remark", () => {
+    const payload = buildUpdatePayload({
+      inv: baseInvoice(),
+      ...commonArgs,
+      categoryId: ZU_PRUEFEN,
+      categoryName: "Zu prüfen",
+    });
+    expect(payload.voucherItems[0]!.taxRatePercent).toBe(0);
+    expect(payload.voucherItems[0]!.taxAmount).toBe(0);
+    expect(payload.remark).toContain("Kategorie unbekannt");
+  });
+
+  it("normal category uses spaltenmethode tax from the gross amount", () => {
+    const payload = buildUpdatePayload({ inv: baseInvoice(), ...commonArgs });
+    expect(payload.voucherItems[0]!.taxRatePercent).toBe(19);
+    expect(payload.voucherItems[0]!.taxAmount).toBeCloseTo(19, 2);
+  });
+
+  it("adds a 'Bitte prüfen' remark when the math check failed, but still posts", () => {
+    const payload = buildUpdatePayload({
+      inv: baseInvoice(),
+      ...commonArgs,
+      mathOk: false,
+      mathReason: "gross mismatch: items sum to €100.00 but invoice total is €119.00 (diff €19.00)",
+    });
+    expect(payload.voucherStatus).toBe("open");
+    expect(payload.remark).toContain("Bitte prüfen");
+  });
+
+  it("adds a credit-note remark without changing the voucher type (PUT can't change type)", () => {
+    const payload = buildUpdatePayload({ inv: baseInvoice(), ...commonArgs, isCreditNote: true });
+    expect(payload.type).toBe("purchaseinvoice");
+    expect(payload.remark).toContain("Gutschrift");
+  });
+
+  it("carries invoiceNumber/invoiceDate through when present", () => {
+    const payload = buildUpdatePayload({ inv: baseInvoice(), ...commonArgs });
+    expect(payload.voucherNumber).toBe("RE-1");
+    expect(payload.voucherDate).toBe("2026-01-01");
+  });
+});

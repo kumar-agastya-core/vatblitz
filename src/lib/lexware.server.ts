@@ -2,6 +2,14 @@
 
 const LEXWARE_API_BASE = "https://api.lexware.io/v1";
 
+// Lexware's hard limit is 2 req/sec. The original Python pipeline slept
+// 1.1s before every call to stay well under it — same rule here, since
+// bursting past it gets a run 429'd partway through.
+const REQUEST_DELAY_MS = 1100;
+function throttle(): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, REQUEST_DELAY_MS));
+}
+
 type LexwareListResponse<T> = { content?: T[]; totalPages?: number } | T[];
 
 function extractContent<T>(payload: LexwareListResponse<T>): { items: T[]; totalPages: number } {
@@ -9,28 +17,54 @@ function extractContent<T>(payload: LexwareListResponse<T>): { items: T[]; total
   return { items: payload.content ?? [], totalPages: payload.totalPages ?? 1 };
 }
 
+/** Thrown for a 403 on a voucher PUT — means "locked to a bank transaction",
+ * not "bad API key". Callers that need to tell the two apart catch this
+ * specifically instead of the generic Error 401/403 throws below. */
+export class LexwareVoucherLockedError extends Error {
+  constructor(voucherId: string) {
+    super(`Beleg ${voucherId} ist gesperrt (an Banktransaktion verknüpft)`);
+    this.name = "LexwareVoucherLockedError";
+  }
+}
+
 async function lexwareFetch<T>(
   apiKey: string,
   path: string,
-  init?: { method?: string; body?: unknown },
+  init?: {
+    method?: string;
+    body?: unknown;
+    accept?: string;
+    on403?: "invalid_key" | "locked";
+    lockedVoucherId?: string;
+  },
 ): Promise<T> {
+  await throttle();
   const res = await fetch(`${LEXWARE_API_BASE}${path}`, {
     method: init?.method ?? "GET",
     headers: {
       Authorization: `Bearer ${apiKey}`,
-      Accept: "application/json",
+      Accept: init?.accept ?? "application/json",
       ...(init?.body ? { "Content-Type": "application/json" } : {}),
     },
     ...(init?.body ? { body: JSON.stringify(init.body) } : {}),
   });
   if (!res.ok) {
     const body = await res.text().catch(() => "");
+    if (res.status === 403 && init?.on403 === "locked") {
+      throw new LexwareVoucherLockedError(init.lockedVoucherId ?? "?");
+    }
     if (res.status === 401 || res.status === 403) {
       throw new Error("Ungültiger API-Schlüssel oder fehlende Berechtigung");
     }
     throw new Error(`Lexware API-Fehler ${res.status}: ${body.slice(0, 200)}`);
   }
+  if (res.status === 204 || !body_has_content(res)) return {} as T;
   return (await res.json()) as T;
+}
+
+function body_has_content(res: Response): boolean {
+  const len = res.headers.get("content-length");
+  return len == null || len !== "0";
 }
 
 export type LexwareConnectionTest = {
@@ -173,6 +207,121 @@ export async function fetchLexwarePostingCategories(
     splitAllowed: Boolean(c.splitAllowed),
     contactRequired: Boolean(c.contactRequired),
   }));
+}
+
+export type LexwareVoucherListItem = {
+  id: string;
+  voucherType: string;
+  voucherStatus: string;
+  contactName: string | null;
+  voucherDate: string | null;
+  totalAmount: number | null;
+};
+
+/** Paginated GET /voucherlist, unchecked vouchers only. Mirrors downloader.py's fetch_unchecked_vouchers. */
+export async function fetchUncheckedVouchers(apiKey: string): Promise<LexwareVoucherListItem[]> {
+  const all: LexwareVoucherListItem[] = [];
+  let page = 0;
+  const maxPages = 50;
+  while (page < maxPages) {
+    const payload = await lexwareFetch<
+      LexwareListResponse<{
+        id: string;
+        voucherType?: string;
+        voucherStatus?: string;
+        contactName?: string;
+        voucherDate?: string;
+        totalAmount?: number;
+      }>
+    >(apiKey, `/voucherlist?voucherType=any&voucherStatus=unchecked&page=${page}&size=100`);
+    const { items, totalPages } = extractContent(payload);
+    for (const raw of items) {
+      if (!raw.id) continue;
+      all.push({
+        id: raw.id,
+        voucherType: raw.voucherType ?? "unknown",
+        voucherStatus: raw.voucherStatus ?? "unchecked",
+        contactName: raw.contactName ?? null,
+        voucherDate: raw.voucherDate ?? null,
+        totalAmount: raw.totalAmount ?? null,
+      });
+    }
+    page += 1;
+    if (page >= totalPages || items.length === 0) break;
+  }
+  return all;
+}
+
+export type LexwareVoucherFile = { id: string };
+
+export type LexwareVoucherDetail = {
+  id: string;
+  version: number;
+  voucherType: string;
+  voucherStatus: string;
+  files: LexwareVoucherFile[];
+  raw: Record<string, unknown>;
+};
+
+/** GET /vouchers/{id} — full voucher including version (needed for optimistic-lock PUT) and files[]. */
+export async function getVoucherDetail(
+  apiKey: string,
+  voucherId: string,
+): Promise<LexwareVoucherDetail> {
+  const raw = await lexwareFetch<Record<string, unknown>>(apiKey, `/vouchers/${voucherId}`);
+  const files = Array.isArray(raw["files"])
+    ? (raw["files"] as Array<{ id?: string }>)
+        .filter((f) => f.id)
+        .map((f) => ({ id: f.id as string }))
+    : [];
+  return {
+    id: voucherId,
+    version: typeof raw["version"] === "number" ? (raw["version"] as number) : 0,
+    voucherType:
+      typeof raw["voucherType"] === "string" ? (raw["voucherType"] as string) : "unknown",
+    voucherStatus:
+      typeof raw["voucherStatus"] === "string" ? (raw["voucherStatus"] as string) : "unchecked",
+    files,
+    raw,
+  };
+}
+
+/** GET /files/{id} with Accept: application/pdf — raw bytes, not JSON. Separate from lexwareFetch
+ * since that always parses the response as JSON. */
+export async function downloadVoucherFile(apiKey: string, fileId: string): Promise<Uint8Array> {
+  await throttle();
+  const res = await fetch(`${LEXWARE_API_BASE}/files/${fileId}`, {
+    headers: { Authorization: `Bearer ${apiKey}`, Accept: "application/pdf" },
+  });
+  if (!res.ok) {
+    const body = await res.text().catch(() => "");
+    throw new Error(`Lexware Datei-Download-Fehler ${res.status}: ${body.slice(0, 200)}`);
+  }
+  const buf = await res.arrayBuffer();
+  return new Uint8Array(buf);
+}
+
+/** PUT /vouchers/{id} — mirrors Python's update_voucher: fetch current voucher first for
+ * version + existing files[], merge into payload, PUT with Accept: * / * (avoids 406 on
+ * empty-body 2xx response), 403 means "locked to a bank transaction" here, not bad credentials. */
+export async function updateVoucherFull(
+  apiKey: string,
+  voucherId: string,
+  payload: Record<string, unknown>,
+): Promise<void> {
+  const current = await getVoucherDetail(apiKey, voucherId);
+  const merged = {
+    ...payload,
+    version: current.version,
+    files: current.files.length > 0 ? current.files : (payload["files"] ?? []),
+  };
+  await lexwareFetch<Record<string, unknown>>(apiKey, `/vouchers/${voucherId}`, {
+    method: "PUT",
+    body: merged,
+    accept: "*/*",
+    on403: "locked",
+    lockedVoucherId: voucherId,
+  });
 }
 
 export async function createLexwareVendorContact(

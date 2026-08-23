@@ -1,0 +1,162 @@
+// Ported from processor.py: Spaltenmethode tax math, math-check verification,
+// and the Lexware voucher PUT payload builder (incl. §13b handling).
+
+export type TaxItem = { rate: number; net: number; tax: number; gross: number };
+
+export type InvoiceData = {
+  vendorName: string | null;
+  iban: string | null;
+  vatId: string | null;
+  taxNumber: string | null;
+  invoiceNumber: string | null;
+  invoiceDate: string | null;
+  dueDate: string | null;
+  totalGross: number | null;
+  totalTax: number | null;
+  taxItems: TaxItem[];
+  taxType: string;
+  categorySuggestion: string | null;
+};
+
+/** tax = gross - gross / (1 + rate/100) — Lexware's own internal calculation. */
+export function spaltenmethodeTax(gross: number, rate: number): number {
+  if (rate <= 0) return 0;
+  return Math.round((gross - gross / (1 + rate / 100)) * 100) / 100;
+}
+
+export function mathCheck(inv: InvoiceData): { ok: boolean; reason: string } {
+  if (inv.taxItems.length === 0) return { ok: false, reason: "no tax items extracted" };
+
+  const round2 = (n: number) => Math.round(n * 100) / 100;
+  const calcGross = round2(inv.taxItems.reduce((s, i) => s + i.gross, 0));
+  const calcTax = round2(inv.taxItems.reduce((s, i) => s + i.tax, 0));
+
+  if (inv.totalGross != null) {
+    const diff = Math.abs(calcGross - inv.totalGross);
+    if (diff > 0.05) {
+      return {
+        ok: false,
+        reason: `gross mismatch: items sum to €${calcGross.toFixed(2)} but invoice total is €${inv.totalGross.toFixed(2)} (diff €${diff.toFixed(2)})`,
+      };
+    }
+  }
+  if (inv.totalTax != null && inv.totalTax > 0) {
+    const diff = Math.abs(calcTax - inv.totalTax);
+    if (diff > 0.05) {
+      return {
+        ok: false,
+        reason: `tax mismatch: items sum to €${calcTax.toFixed(2)} but invoice tax is €${inv.totalTax.toFixed(2)} (diff €${diff.toFixed(2)})`,
+      };
+    }
+  }
+  return { ok: true, reason: "" };
+}
+
+export type VoucherPutPayload = {
+  type: string;
+  voucherStatus: string;
+  taxType: string;
+  totalGrossAmount: number | null;
+  totalTaxAmount: number;
+  voucherItems: Array<{
+    amount: number;
+    taxAmount: number;
+    taxRatePercent: number;
+    categoryId: string;
+  }>;
+  contactId: string;
+  useCollectiveContact: boolean;
+  voucherNumber?: string;
+  voucherDate?: string;
+  dueDate?: string;
+  remark?: string;
+};
+
+/** Mirrors build_update_payload from processor.py, including the §13b and
+ * "Zu prüfen" special cases and the forced taxType="gross" quirk (Lexware
+ * rejects taxRatePercent=0 with taxType="vatfree" on this endpoint). */
+export function buildUpdatePayload(opts: {
+  inv: InvoiceData;
+  contactId: string;
+  categoryId: string;
+  categoryName: string;
+  mathOk: boolean;
+  mathReason: string;
+  isCreditNote: boolean;
+  zuPruefenCategoryId: string;
+}): VoucherPutPayload {
+  const {
+    inv,
+    contactId,
+    categoryId,
+    categoryName,
+    mathOk,
+    mathReason,
+    isCreditNote,
+    zuPruefenCategoryId,
+  } = opts;
+
+  const remarkParts: string[] = [];
+  if (!mathOk) remarkParts.push(`Bitte prüfen: ${mathReason}`);
+  if (categoryId === zuPruefenCategoryId)
+    remarkParts.push("Kategorie unbekannt — bitte manuell zuweisen");
+  if (isCreditNote)
+    remarkParts.push("Gutschrift — bitte Belegtyp manuell auf Gutschrift/Storno ändern");
+
+  const isZuPruefen = categoryId === zuPruefenCategoryId;
+  const is13b = categoryName.toLowerCase().includes("13b");
+
+  const items: VoucherPutPayload["voucherItems"] = [];
+  let totalTaxCalc = 0;
+
+  for (const item of inv.taxItems) {
+    const amount =
+      Math.round(
+        (inv.taxItems.length === 1 && inv.totalGross ? inv.totalGross : item.gross) * 100,
+      ) / 100;
+    const rawRate = Number.isInteger(item.rate) ? item.rate : item.rate;
+
+    let rate: number;
+    let taxAmt: number;
+    if (is13b) {
+      rate = 19;
+      taxAmt = 0;
+    } else if (isZuPruefen) {
+      rate = 0;
+      taxAmt = 0;
+    } else {
+      rate = rawRate;
+      taxAmt =
+        inv.taxType === "gross"
+          ? spaltenmethodeTax(amount, rate)
+          : Math.round(item.tax * 100) / 100;
+    }
+
+    totalTaxCalc += taxAmt;
+    items.push({
+      amount,
+      taxAmount: Math.round(taxAmt * 100) / 100,
+      taxRatePercent: rate,
+      categoryId,
+    });
+  }
+
+  const payload: VoucherPutPayload = {
+    type: "purchaseinvoice",
+    voucherStatus: "open",
+    // Always "gross" — "vatfree" rejects taxRatePercent=0 on this endpoint;
+    // genuine §4 UStG exemptions also go through as gross + rate=0 + taxAmount=0.
+    taxType: "gross",
+    totalGrossAmount: inv.totalGross,
+    totalTaxAmount: Math.round(totalTaxCalc * 100) / 100,
+    voucherItems: items,
+    contactId,
+    useCollectiveContact: false,
+  };
+  if (inv.invoiceNumber) payload.voucherNumber = inv.invoiceNumber;
+  if (inv.invoiceDate) payload.voucherDate = inv.invoiceDate;
+  if (inv.dueDate) payload.dueDate = inv.dueDate;
+  if (remarkParts.length > 0) payload.remark = remarkParts.join(" | ");
+
+  return payload;
+}

@@ -14,6 +14,7 @@ import {
   listRuns as listRunsRows,
   updateRunItemCategoryFields,
 } from "./data/runs";
+import { runPipelineForClient } from "./pipeline-orchestrator.server";
 import type { RunItemWithClient, RunWithClient } from "./types";
 
 export const listRuns = createServerFn({ method: "GET" })
@@ -60,6 +61,35 @@ export const triggerRun = createServerFn({ method: "POST" })
       clientId: data.clientId,
       detail: { runId: run.id },
     });
+
+    // Runs the pipeline inline, in this same request. On Cloudflare Workers
+    // this risks the platform's request-timeout on a client with many
+    // unchecked vouchers (each Claude call alone is throttled to one per
+    // 15s) — acceptable for now: the run row is already "running" so a cut
+    // request just leaves it stuck rather than losing data, and this is
+    // still the testing phase. Revisit with a queue/cron dispatch once a
+    // hosting decision extends beyond this deployment.
+    try {
+      await runPipelineForClient(supabase, data.clientId, run.id);
+    } catch (e) {
+      // runPipelineForClient itself writes a "failed" report on every
+      // handled error path — this only catches something escaping that,
+      // so the run doesn't hang at "running" forever.
+      const { applyPipelineReport } = await import("./pipeline-report-apply.server");
+      await applyPipelineReport({
+        clientId: data.clientId,
+        runId: run.id,
+        status: "failed",
+        stats: { pdfsFound: 0, pdfsBooked: 0, pdfsSkipped: 0, pdfsFailed: 0, tokensUsedTotal: 0 },
+        items: [],
+        pendingContacts: [],
+        exceptions: [{ type: "hard_failure", summary: e instanceof Error ? e.message : String(e) }],
+      }).catch(() => {
+        // Best-effort — if even this fails, the run stays "running" and
+        // shows up via the dashboard's stale-run detection.
+      });
+    }
+
     return { id: run.id };
   });
 
