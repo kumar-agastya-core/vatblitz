@@ -2,8 +2,12 @@ import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
 
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
+import type { Database } from "@/integrations/supabase/types";
 import { actorFromClaims, writeAudit } from "./audit.server";
-import type { RunItemRow, RunWithClient } from "./types";
+import type { RunItemWithClient, RunWithClient } from "./types";
+
+type RunStatus = Database["public"]["Enums"]["run_status"];
+type RunItemOutcome = Database["public"]["Enums"]["run_item_outcome"];
 
 export const listRuns = createServerFn({ method: "GET" })
   .middleware([requireSupabaseAuth])
@@ -25,7 +29,7 @@ export const listRuns = createServerFn({ method: "GET" })
       .order("started_at", { ascending: false })
       .limit(200);
     if (data.clientId) query = query.eq("client_id", data.clientId);
-    if (data.status) query = query.eq("status", data.status);
+    if (data.status) query = query.eq("status", data.status as RunStatus);
     if (data.from) query = query.gte("started_at", data.from);
     if (data.to) query = query.lte("started_at", data.to);
     const [runsRes, clientsRes] = await Promise.all([
@@ -80,7 +84,7 @@ export const listRunItems = createServerFn({ method: "GET" })
       })
       .parse(input ?? {}),
   )
-  .handler(async ({ data, context }): Promise<RunItemRow[]> => {
+  .handler(async ({ data, context }): Promise<RunItemWithClient[]> => {
     const { supabase } = context;
     let query = supabase
       .from("run_items")
@@ -89,7 +93,7 @@ export const listRunItems = createServerFn({ method: "GET" })
       .limit(500);
     if (data.runId) query = query.eq("run_id", data.runId);
     if (data.clientId) query = query.eq("client_id", data.clientId);
-    if (data.outcome) query = query.eq("outcome", data.outcome);
+    if (data.outcome) query = query.eq("outcome", data.outcome as RunItemOutcome);
     const [itemsRes, clientsRes] = await Promise.all([
       query,
       supabase.from("clients").select("id, name"),
@@ -111,7 +115,7 @@ export const rebookItem = createServerFn({ method: "POST" })
     const { supabase } = context;
     const { data: item } = await supabase
       .from("run_items")
-      .select("id, client_id, file_name, category_name")
+      .select("id, client_id, vendor_name_extracted, category_name")
       .eq("id", data.itemId)
       .maybeSingle();
     if (!item) throw new Error("Beleg nicht gefunden");
@@ -125,7 +129,6 @@ export const rebookItem = createServerFn({ method: "POST" })
     await supabase
       .from("exceptions")
       .update({ resolved_at: new Date().toISOString() })
-      .eq("reference_type", "run_item")
       .eq("reference_id", data.itemId)
       .is("resolved_at", null);
 
@@ -133,7 +136,7 @@ export const rebookItem = createServerFn({ method: "POST" })
       actor: actorFromClaims(context.claims),
       action: "voucher_rebooked",
       clientId: item.client_id,
-      detail: { fileName: item.file_name, category: item.category_name },
+      detail: { vendorName: item.vendor_name_extracted, category: item.category_name },
     });
     return { ok: true };
   });
@@ -153,7 +156,7 @@ export const updateRunItemCategory = createServerFn({ method: "POST" })
     const { supabase } = context;
     const { data: item } = await supabase
       .from("run_items")
-      .select("client_id, file_name, category_name")
+      .select("client_id, vendor_name_extracted, category_name")
       .eq("id", data.itemId)
       .maybeSingle();
     if (!item) throw new Error("Beleg nicht gefunden");
@@ -167,7 +170,7 @@ export const updateRunItemCategory = createServerFn({ method: "POST" })
       action: "voucher_category_changed",
       clientId: item.client_id,
       detail: {
-        fileName: item.file_name,
+        vendorName: item.vendor_name_extracted,
         from: item.category_name,
         to: data.categoryName,
       },

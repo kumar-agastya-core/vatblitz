@@ -62,6 +62,17 @@ export const TIER_LABELS: Record<string, string> = {
   wide: "Erweitert",
 };
 
+// Geschätzte KI-Kosten pro Beleg je Klassifizierungs-Stufe (EUR).
+export const TIER_COST_EUR: Record<string, number> = {
+  cache: 0.002,
+  filtered: 0.02,
+  wide: 0.08,
+};
+
+export function tierCost(tier: string | null | undefined): number {
+  return (tier != null && TIER_COST_EUR[tier]) || 0;
+}
+
 export const TAX_TYPE_LABELS: Record<string, string> = {
   gross: "Brutto",
   net: "Netto",
@@ -102,6 +113,9 @@ export const AUDIT_ACTION_LABELS: Record<string, string> = {
   credential_tested: "Verbindung getestet",
   exception_resolved: "Ausnahme gelöst",
   run_triggered: "Lauf gestartet",
+  pipeline_triggered: "Pipeline-Lauf gestartet",
+  pending_contact_resolved: "Kontakt ergänzt",
+  voucher_category_changed: "Beleg-Kategorie geändert",
   voucher_rebooked: "Beleg erneut gebucht",
   categories_synced: "Kategorien synchronisiert",
   contacts_imported: "Kontakte importiert",
