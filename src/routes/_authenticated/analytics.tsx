@@ -122,6 +122,7 @@ function AnalyticsPage() {
             />
           </div>
 
+
           <Card className="mt-6">
             <CardHeader>
               <CardTitle className="text-base">Belege pro Tag nach Stufe</CardTitle>
