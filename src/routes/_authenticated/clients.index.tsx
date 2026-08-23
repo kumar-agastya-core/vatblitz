@@ -22,7 +22,7 @@ import { APP_NAME } from "@/lib/constants";
 import { listClients } from "@/lib/clients.functions";
 import { formatDateTime, formatNumber, formatPercent } from "@/lib/format";
 
-export const Route = createFileRoute("/_authenticated/clients")({
+export const Route = createFileRoute("/_authenticated/clients/")({
   head: () => ({
     meta: [
       { title: `Mandanten — ${APP_NAME}` },
