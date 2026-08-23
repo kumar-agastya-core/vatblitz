@@ -12,7 +12,7 @@ import {
   YAxis,
 } from "recharts";
 
-import { EmptyState, PageHeader, StatCard } from "@/components/page-header";
+import { EmptyState, PageHeader } from "@/components/page-header";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import {
   Select,
