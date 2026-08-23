@@ -471,6 +471,104 @@ export type Database = {
           },
         ];
       };
+      billing_profile: {
+        Row: {
+          bic: string | null;
+          city: string | null;
+          company_name: string | null;
+          iban: string | null;
+          id: string;
+          kleinunternehmer: boolean;
+          legal_form: string | null;
+          own_vat_id: string | null;
+          singleton: boolean;
+          steuernummer: string | null;
+          street: string | null;
+          updated_at: string;
+          zip: string | null;
+        };
+        Insert: {
+          bic?: string | null;
+          city?: string | null;
+          company_name?: string | null;
+          iban?: string | null;
+          id?: string;
+          kleinunternehmer?: boolean;
+          legal_form?: string | null;
+          own_vat_id?: string | null;
+          singleton?: boolean;
+          steuernummer?: string | null;
+          street?: string | null;
+          updated_at?: string;
+          zip?: string | null;
+        };
+        Update: {
+          bic?: string | null;
+          city?: string | null;
+          company_name?: string | null;
+          iban?: string | null;
+          id?: string;
+          kleinunternehmer?: boolean;
+          legal_form?: string | null;
+          own_vat_id?: string | null;
+          singleton?: boolean;
+          steuernummer?: string | null;
+          street?: string | null;
+          updated_at?: string;
+          zip?: string | null;
+        };
+        Relationships: [];
+      };
+      invoices: {
+        Row: {
+          amount: number;
+          client_id: string;
+          created_at: string;
+          id: string;
+          invoice_number: string;
+          paid_at: string | null;
+          pdf_storage_path: string | null;
+          period_end: string;
+          period_start: string;
+          sent_at: string | null;
+          status: Database["public"]["Enums"]["invoice_status"];
+        };
+        Insert: {
+          amount: number;
+          client_id: string;
+          created_at?: string;
+          id?: string;
+          invoice_number: string;
+          paid_at?: string | null;
+          pdf_storage_path?: string | null;
+          period_end: string;
+          period_start: string;
+          sent_at?: string | null;
+          status?: Database["public"]["Enums"]["invoice_status"];
+        };
+        Update: {
+          amount?: number;
+          client_id?: string;
+          created_at?: string;
+          id?: string;
+          invoice_number?: string;
+          paid_at?: string | null;
+          pdf_storage_path?: string | null;
+          period_end?: string;
+          period_start?: string;
+          sent_at?: string | null;
+          status?: Database["public"]["Enums"]["invoice_status"];
+        };
+        Relationships: [
+          {
+            foreignKeyName: "invoices_client_id_fkey";
+            columns: ["client_id"];
+            isOneToOne: false;
+            referencedRelation: "clients";
+            referencedColumns: ["id"];
+          },
+        ];
+      };
       staff_roles: {
         Row: {
           created_at: string;
@@ -628,7 +726,10 @@ export type Database = {
       [_ in never]: never;
     };
     Functions: {
-      [_ in never]: never;
+      next_invoice_number: {
+        Args: Record<PropertyKey, never>;
+        Returns: string;
+      };
     };
     Enums: {
       classification_tier: "cache" | "filtered" | "wide";
@@ -636,6 +737,7 @@ export type Database = {
       contact_source: "synced_from_lexware" | "auto_created" | "manual";
       exception_type: "missing_vat_id" | "low_confidence" | "hard_failure";
       filing_frequency: "monthly" | "quarterly" | "yearly";
+      invoice_status: "draft" | "sent" | "paid" | "void";
       pending_contact_status: "waiting" | "resolved";
       posting_category_type: "income" | "outgo";
       run_item_outcome:
@@ -774,6 +876,7 @@ export const Constants = {
       contact_source: ["synced_from_lexware", "auto_created", "manual"],
       exception_type: ["missing_vat_id", "low_confidence", "hard_failure"],
       filing_frequency: ["monthly", "quarterly", "yearly"],
+      invoice_status: ["draft", "sent", "paid", "void"],
       pending_contact_status: ["waiting", "resolved"],
       posting_category_type: ["income", "outgo"],
       run_item_outcome: [

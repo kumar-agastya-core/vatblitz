@@ -168,6 +168,7 @@ export const en: Dictionary = {
       contacts: "Contacts",
       runs: "Runs",
       notes: "Notes",
+      invoices: "Invoices",
     },
     contactsOpenSuffix: "open",
     masterData: {
@@ -211,6 +212,32 @@ export const en: Dictionary = {
       listTitle: "Notes ({{count}})",
       emptyTitle: "No notes yet",
       emptyDescription: "Notes are saved with a timestamp and author.",
+    },
+    invoices: {
+      generateTitle: "Generate invoice",
+      periodStart: "Period from",
+      periodEnd: "Period to",
+      amount: "Amount (€)",
+      generateButton: "Generate invoice",
+      listTitle: "Invoices ({{count}})",
+      emptyTitle: "No invoices yet",
+      emptyDescription: "Generate the first invoice above.",
+      table: {
+        number: "Number",
+        period: "Period",
+        amount: "Amount",
+        status: "Status",
+        actions: "Actions",
+      },
+      download: "Download",
+      markSent: "Mark as sent",
+      markPaid: "Mark as paid",
+      toasts: {
+        generated: "Invoice generated",
+        generateFailed: "Could not generate invoice",
+        downloadFailed: "Download failed",
+        markFailed: "Action failed",
+      },
     },
     connection: {
       title: "Lexware connection",
@@ -731,6 +758,26 @@ export const en: Dictionary = {
       saved: "Settings saved",
       saveFailed: "Save failed",
     },
+    billingProfile: {
+      title: "Billing profile",
+      description:
+        "Your own details for invoices sent to clients — name, address, tax number, bank details.",
+      companyName: "Company name",
+      legalForm: "Legal form",
+      street: "Street & number",
+      zip: "Postal code",
+      city: "City",
+      steuernummer: "Tax number (Steuernummer)",
+      ownVatId: "VAT ID (USt-IdNr.)",
+      iban: "IBAN",
+      bic: "BIC",
+      kleinunternehmer: "Small business exemption (§ 19 UStG)",
+      kleinunternehmerHint: "Invoices then show no VAT.",
+      toasts: {
+        saved: "Billing profile saved",
+        saveFailed: "Save failed",
+      },
+    },
   },
   constants: {
     businessTypes: {
@@ -794,6 +841,12 @@ export const en: Dictionary = {
       ok: "OK",
       failed: "Failed",
       never_tested: "Never tested",
+    },
+    invoiceStatus: {
+      draft: "Draft",
+      sent: "Sent",
+      paid: "Paid",
+      void: "Void",
     },
     auditAction: {
       client_created: "Client created",

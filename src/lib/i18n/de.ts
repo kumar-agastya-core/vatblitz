@@ -168,6 +168,7 @@ export const de = {
       contacts: "Kontakte",
       runs: "Läufe",
       notes: "Notizen",
+      invoices: "Rechnungen",
     },
     contactsOpenSuffix: "offen",
     masterData: {
@@ -211,6 +212,32 @@ export const de = {
       listTitle: "Notizen ({{count}})",
       emptyTitle: "Noch keine Notizen",
       emptyDescription: "Notizen werden mit Zeitstempel und Verfasser gespeichert.",
+    },
+    invoices: {
+      generateTitle: "Rechnung erstellen",
+      periodStart: "Zeitraum von",
+      periodEnd: "Zeitraum bis",
+      amount: "Betrag (€)",
+      generateButton: "Rechnung erstellen",
+      listTitle: "Rechnungen ({{count}})",
+      emptyTitle: "Noch keine Rechnungen",
+      emptyDescription: "Erstelle die erste Rechnung oben.",
+      table: {
+        number: "Nummer",
+        period: "Zeitraum",
+        amount: "Betrag",
+        status: "Status",
+        actions: "Aktionen",
+      },
+      download: "Herunterladen",
+      markSent: "Als versendet markieren",
+      markPaid: "Als bezahlt markieren",
+      toasts: {
+        generated: "Rechnung erstellt",
+        generateFailed: "Rechnung konnte nicht erstellt werden",
+        downloadFailed: "Herunterladen fehlgeschlagen",
+        markFailed: "Aktion fehlgeschlagen",
+      },
     },
     connection: {
       title: "Lexware-Verbindung",
@@ -736,6 +763,26 @@ export const de = {
       saved: "Einstellungen gespeichert",
       saveFailed: "Speichern fehlgeschlagen",
     },
+    billingProfile: {
+      title: "Rechnungsprofil",
+      description:
+        "Deine eigenen Angaben für Rechnungen an Mandanten — Name, Adresse, Steuernummer, Bankverbindung.",
+      companyName: "Firmenname",
+      legalForm: "Rechtsform",
+      street: "Straße & Hausnummer",
+      zip: "PLZ",
+      city: "Ort",
+      steuernummer: "Steuernummer",
+      ownVatId: "USt-IdNr.",
+      iban: "IBAN",
+      bic: "BIC",
+      kleinunternehmer: "Kleinunternehmer-Regelung (§ 19 UStG)",
+      kleinunternehmerHint: "Rechnungen weisen dann keine Umsatzsteuer aus.",
+      toasts: {
+        saved: "Rechnungsprofil gespeichert",
+        saveFailed: "Speichern fehlgeschlagen",
+      },
+    },
   },
   constants: {
     businessTypes: {
@@ -799,6 +846,12 @@ export const de = {
       ok: "OK",
       failed: "Fehlgeschlagen",
       never_tested: "Nie getestet",
+    },
+    invoiceStatus: {
+      draft: "Entwurf",
+      sent: "Versendet",
+      paid: "Bezahlt",
+      void: "Storniert",
     },
     auditAction: {
       client_created: "Mandant erstellt",

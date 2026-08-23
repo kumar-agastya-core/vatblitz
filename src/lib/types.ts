@@ -16,6 +16,8 @@ export type AuditLogRow = Tables["audit_log"]["Row"];
 export type BusinessTypeTemplate = Tables["business_type_templates"]["Row"];
 export type AdminPreferences = Tables["admin_preferences"]["Row"];
 export type ClientNote = Tables["client_notes"]["Row"];
+export type BillingProfile = Tables["billing_profile"]["Row"];
+export type Invoice = Tables["invoices"]["Row"];
 
 export type ClientListRow = Client & {
   lastRunAt: string | null;

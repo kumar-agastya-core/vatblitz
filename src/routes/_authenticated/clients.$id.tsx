@@ -8,6 +8,7 @@ import { toast } from "sonner";
 import { EmptyState, PageHeader } from "@/components/page-header";
 import {
   ClientStatusBadge,
+  InvoiceStatusBadge,
   OutcomeBadge,
   RunStatusBadge,
   TierBadge,
@@ -59,8 +60,15 @@ import {
 import { APP_NAME, BUSINESS_TYPES, LEGAL_FORMS, SCHEDULES } from "@/lib/constants";
 import { replaceCredential, testCredentialNow } from "@/lib/credentials.functions";
 import { listExceptions } from "@/lib/exceptions.functions";
-import { formatDateTime, formatDuration, formatNumber } from "@/lib/format";
+import { formatDate, formatDateTime, formatDuration, formatEur, formatNumber } from "@/lib/format";
 import { useT } from "@/lib/i18n/use-translation";
+import {
+  generateInvoice,
+  getInvoiceDownloadUrl,
+  listInvoices,
+  markInvoiceAsPaid,
+  markInvoiceAsSent,
+} from "@/lib/billing.functions";
 import { addClientNote, listClientNotes } from "@/lib/notes.functions";
 import { listRunItems, listRuns, triggerRun } from "@/lib/runs.functions";
 
@@ -107,6 +115,11 @@ function ClientDetailPage() {
   const runReplaceCredential = useServerFn(replaceCredential);
   const fetchNotes = useServerFn(listClientNotes);
   const runAddNote = useServerFn(addClientNote);
+  const fetchInvoices = useServerFn(listInvoices);
+  const runGenerateInvoice = useServerFn(generateInvoice);
+  const runGetInvoiceUrl = useServerFn(getInvoiceDownloadUrl);
+  const runMarkSent = useServerFn(markInvoiceAsSent);
+  const runMarkPaid = useServerFn(markInvoiceAsPaid);
 
   const { data: detail, isLoading } = useQuery({
     queryKey: ["client", id],
@@ -140,6 +153,10 @@ function ClientDetailPage() {
     queryKey: ["client-notes", id],
     queryFn: () => fetchNotes({ data: { clientId: id } }),
   });
+  const { data: invoices } = useQuery({
+    queryKey: ["client-invoices", id],
+    queryFn: () => fetchInvoices({ data: { clientId: id } }),
+  });
 
   const invalidateAll = async () => {
     await Promise.all([
@@ -151,6 +168,7 @@ function ClientDetailPage() {
       queryClient.invalidateQueries({ queryKey: ["exceptions", id] }),
       queryClient.invalidateQueries({ queryKey: ["pending-contacts", id] }),
       queryClient.invalidateQueries({ queryKey: ["client-notes", id] }),
+      queryClient.invalidateQueries({ queryKey: ["client-invoices", id] }),
     ]);
   };
 
@@ -219,6 +237,26 @@ function ClientDetailPage() {
   const [vatInputs, setVatInputs] = useState<Record<string, string>>({});
   const [noteBody, setNoteBody] = useState("");
   const [noteBusy, setNoteBusy] = useState(false);
+  const monthStart = new Date();
+  monthStart.setDate(1);
+  const monthEnd = new Date(monthStart.getFullYear(), monthStart.getMonth() + 1, 0);
+  // Not `.toISOString().slice(0, 10)` — that converts to UTC, and a date
+  // built at local midnight rolls back a day in any timezone ahead of UTC
+  // (confirmed: in CEST, "Aug 31" silently became "Aug 30"). Build the
+  // YYYY-MM-DD string from local Y/M/D components instead.
+  const toLocalDateInput = (d: Date): string =>
+    `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+  const [invoicePeriodStart, setInvoicePeriodStart] = useState(toLocalDateInput(monthStart));
+  const [invoicePeriodEnd, setInvoicePeriodEnd] = useState(toLocalDateInput(monthEnd));
+  const [invoiceAmount, setInvoiceAmount] = useState("");
+  const [invoiceBusy, setInvoiceBusy] = useState(false);
+
+  useEffect(() => {
+    if (detail?.client.monthly_fee != null && !invoiceAmount) {
+      setInvoiceAmount(String(detail.client.monthly_fee));
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [detail]);
 
   const handleSaveSettings = async () => {
     if (!form) return;
@@ -339,6 +377,64 @@ function ClientDetailPage() {
     }
   };
 
+  const handleGenerateInvoice = async () => {
+    const amount = Number(invoiceAmount);
+    if (!Number.isFinite(amount) || amount <= 0) return;
+    setInvoiceBusy(true);
+    try {
+      await runGenerateInvoice({
+        data: {
+          clientId: id,
+          amount,
+          periodStart: invoicePeriodStart,
+          periodEnd: invoicePeriodEnd,
+        },
+      });
+      toast.success(t("clientDetail.invoices.toasts.generated"));
+      await invalidateAll();
+    } catch (error) {
+      toast.error(
+        error instanceof Error ? error.message : t("clientDetail.invoices.toasts.generateFailed"),
+      );
+    } finally {
+      setInvoiceBusy(false);
+    }
+  };
+
+  const handleDownloadInvoice = async (path: string | null) => {
+    if (!path) return;
+    try {
+      const { url } = await runGetInvoiceUrl({ data: { path } });
+      window.open(url, "_blank", "noopener,noreferrer");
+    } catch (error) {
+      toast.error(
+        error instanceof Error ? error.message : t("clientDetail.invoices.toasts.downloadFailed"),
+      );
+    }
+  };
+
+  const handleMarkSent = async (invoiceId: string) => {
+    try {
+      await runMarkSent({ data: { id: invoiceId } });
+      await invalidateAll();
+    } catch (error) {
+      toast.error(
+        error instanceof Error ? error.message : t("clientDetail.invoices.toasts.markFailed"),
+      );
+    }
+  };
+
+  const handleMarkPaid = async (invoiceId: string) => {
+    try {
+      await runMarkPaid({ data: { id: invoiceId } });
+      await invalidateAll();
+    } catch (error) {
+      toast.error(
+        error instanceof Error ? error.message : t("clientDetail.invoices.toasts.markFailed"),
+      );
+    }
+  };
+
   const handleTestConnection = async () => {
     setBusy(true);
     try {
@@ -445,6 +541,10 @@ function ClientDetailPage() {
           <TabsTrigger value="notes">
             {t("clientDetail.tabs.notes")}
             {(notes?.length ?? 0) > 0 ? ` (${notes!.length})` : ""}
+          </TabsTrigger>
+          <TabsTrigger value="invoices">
+            {t("clientDetail.tabs.invoices")}
+            {(invoices?.length ?? 0) > 0 ? ` (${invoices!.length})` : ""}
           </TabsTrigger>
         </TabsList>
 
@@ -1080,6 +1180,129 @@ function ClientDetailPage() {
                     </li>
                   ))}
                 </ul>
+              )}
+            </CardContent>
+          </Card>
+        </TabsContent>
+
+        <TabsContent value="invoices" className="mt-4 space-y-4">
+          <Card>
+            <CardHeader>
+              <CardTitle className="text-base">
+                {t("clientDetail.invoices.generateTitle")}
+              </CardTitle>
+            </CardHeader>
+            <CardContent className="space-y-4">
+              <div className="grid gap-4 sm:grid-cols-3">
+                <div className="space-y-2">
+                  <Label>{t("clientDetail.invoices.periodStart")}</Label>
+                  <Input
+                    type="date"
+                    value={invoicePeriodStart}
+                    onChange={(e) => setInvoicePeriodStart(e.target.value)}
+                  />
+                </div>
+                <div className="space-y-2">
+                  <Label>{t("clientDetail.invoices.periodEnd")}</Label>
+                  <Input
+                    type="date"
+                    value={invoicePeriodEnd}
+                    onChange={(e) => setInvoicePeriodEnd(e.target.value)}
+                  />
+                </div>
+                <div className="space-y-2">
+                  <Label>{t("clientDetail.invoices.amount")}</Label>
+                  <Input
+                    type="number"
+                    inputMode="decimal"
+                    min="0"
+                    step="0.01"
+                    value={invoiceAmount}
+                    onChange={(e) => setInvoiceAmount(e.target.value)}
+                  />
+                </div>
+              </div>
+              <Button
+                onClick={() => void handleGenerateInvoice()}
+                disabled={invoiceBusy || !invoiceAmount}
+              >
+                {invoiceBusy && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
+                {t("clientDetail.invoices.generateButton")}
+              </Button>
+            </CardContent>
+          </Card>
+
+          <Card>
+            <CardHeader>
+              <CardTitle className="text-base">
+                {t("clientDetail.invoices.listTitle", { count: invoices?.length ?? 0 })}
+              </CardTitle>
+            </CardHeader>
+            <CardContent className="p-0">
+              {(invoices ?? []).length === 0 ? (
+                <EmptyState
+                  title={t("clientDetail.invoices.emptyTitle")}
+                  description={t("clientDetail.invoices.emptyDescription")}
+                />
+              ) : (
+                <Table>
+                  <TableHeader>
+                    <TableRow>
+                      <TableHead>{t("clientDetail.invoices.table.number")}</TableHead>
+                      <TableHead>{t("clientDetail.invoices.table.period")}</TableHead>
+                      <TableHead className="text-right">
+                        {t("clientDetail.invoices.table.amount")}
+                      </TableHead>
+                      <TableHead>{t("clientDetail.invoices.table.status")}</TableHead>
+                      <TableHead className="text-right">
+                        {t("clientDetail.invoices.table.actions")}
+                      </TableHead>
+                    </TableRow>
+                  </TableHeader>
+                  <TableBody>
+                    {(invoices ?? []).map((inv) => (
+                      <TableRow key={inv.id}>
+                        <TableCell className="font-medium">{inv.invoice_number}</TableCell>
+                        <TableCell className="text-muted-foreground">
+                          {formatDate(inv.period_start)} – {formatDate(inv.period_end)}
+                        </TableCell>
+                        <TableCell className="text-right">{formatEur(inv.amount)}</TableCell>
+                        <TableCell>
+                          <InvoiceStatusBadge value={inv.status} />
+                        </TableCell>
+                        <TableCell className="text-right">
+                          <div className="flex justify-end gap-2">
+                            <Button
+                              variant="outline"
+                              size="sm"
+                              onClick={() => void handleDownloadInvoice(inv.pdf_storage_path)}
+                            >
+                              {t("clientDetail.invoices.download")}
+                            </Button>
+                            {inv.status === "draft" && (
+                              <Button
+                                variant="outline"
+                                size="sm"
+                                onClick={() => void handleMarkSent(inv.id)}
+                              >
+                                {t("clientDetail.invoices.markSent")}
+                              </Button>
+                            )}
+                            {inv.status === "sent" && (
+                              <Button
+                                variant="outline"
+                                size="sm"
+                                onClick={() => void handleMarkPaid(inv.id)}
+                              >
+                                {t("clientDetail.invoices.markPaid")}
+                              </Button>
+                            )}
+                          </div>
+                        </TableCell>
+                      </TableRow>
+                    ))}
+                  </TableBody>
+                </Table>
               )}
             </CardContent>
           </Card>

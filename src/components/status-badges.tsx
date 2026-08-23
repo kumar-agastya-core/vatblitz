@@ -84,6 +84,19 @@ export function VerifyStatusBadge({ value, className }: BadgeProps) {
   );
 }
 
+export function InvoiceStatusBadge({ value, className }: BadgeProps) {
+  const { t } = useT();
+  const tone =
+    value === "paid" ? "green" : value === "sent" ? "blue" : value === "void" ? "gray" : "amber";
+  return (
+    <ColoredBadge
+      label={value ? t(`constants.invoiceStatus.${value}`) : "–"}
+      tone={tone}
+      className={className}
+    />
+  );
+}
+
 export function TierBadge({ value, className }: BadgeProps) {
   const { t } = useT();
   const tone =
