@@ -1,6 +1,7 @@
 import { createServerFn } from "@tanstack/react-start";
 
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
+import { getAdminPreferencesRow } from "./data/admin";
 import { listClientsIdNameStatus, listCredentialStatuses } from "./data/clients";
 import { countOpenExceptionsWithClientIds } from "./data/exceptions";
 import { countBookedRunItemsToday, listFailedRunsSince, listRunsTokensToday } from "./data/runs";
@@ -15,7 +16,7 @@ export const getDashboardData = createServerFn({ method: "GET" })
     const todayIso = todayStart.toISOString();
     const last24h = new Date(Date.now() - 86_400_000).toISOString();
 
-    const [clientsRes, bookedRes, openExcRes, runsTodayRes, failedRunsRes, credsRes] =
+    const [clientsRes, bookedRes, openExcRes, runsTodayRes, failedRunsRes, credsRes, prefsRes] =
       await Promise.all([
         listClientsIdNameStatus(supabase),
         countBookedRunItemsToday(supabase, todayIso),
@@ -23,6 +24,7 @@ export const getDashboardData = createServerFn({ method: "GET" })
         listRunsTokensToday(supabase, todayIso),
         listFailedRunsSince(supabase, last24h),
         listCredentialStatuses(supabase),
+        getAdminPreferencesRow(supabase),
       ]);
 
     const clients = clientsRes.data ?? [];
@@ -59,6 +61,35 @@ export const getDashboardData = createServerFn({ method: "GET" })
           clientId: client.id,
           clientName: client.name,
           detail: `${openByClient.get(client.id)} offene Ausnahmen bei pausiertem Mandanten`,
+        });
+      }
+    }
+
+    // "Bei neuen Ausnahmen benachrichtigen" / the escalation threshold on
+    // Settings were stored but never actually acted on anywhere — this is
+    // the fix: surface clients whose oldest open exception has aged past
+    // the configured threshold, right here on the one screen an operator
+    // actually looks at.
+    const prefs = prefsRes.data;
+    if (prefs?.notify_on_exceptions !== false) {
+      const thresholdDays = prefs?.exception_age_threshold_days ?? 3;
+      const thresholdMs = thresholdDays * 86_400_000;
+      const now = Date.now();
+      const oldestByClient = new Map<string, { count: number; oldestAgeDays: number }>();
+      for (const e of openExceptions) {
+        const ageMs = now - new Date(e.created_at).getTime();
+        if (ageMs < thresholdMs) continue;
+        const entry = oldestByClient.get(e.client_id) ?? { count: 0, oldestAgeDays: 0 };
+        entry.count += 1;
+        entry.oldestAgeDays = Math.max(entry.oldestAgeDays, Math.floor(ageMs / 86_400_000));
+        oldestByClient.set(e.client_id, entry);
+      }
+      for (const [clientId, { count, oldestAgeDays }] of oldestByClient) {
+        attention.push({
+          kind: "aging_exception",
+          clientId,
+          clientName: clientNames.get(clientId) ?? "Unbekannt",
+          detail: `${count} Ausnahme(n) seit ${oldestAgeDays} Tagen offen (Schwellenwert: ${thresholdDays})`,
         });
       }
     }

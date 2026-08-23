@@ -66,7 +66,7 @@ export async function resolveExceptionsByReferenceId(supabase: DB, referenceId: 
 export async function countOpenExceptionsWithClientIds(supabase: DB) {
   return supabase
     .from("exceptions")
-    .select("id, client_id", { count: "exact" })
+    .select("id, client_id, created_at", { count: "exact" })
     .is("resolved_at", null);
 }
 

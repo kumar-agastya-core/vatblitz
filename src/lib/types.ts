@@ -91,7 +91,7 @@ export type DashboardData = {
   openExceptions: number;
   tokensToday: number;
   attention: Array<{
-    kind: "failed_run" | "credential_failed" | "paused_with_exceptions";
+    kind: "failed_run" | "credential_failed" | "paused_with_exceptions" | "aging_exception";
     clientId: string;
     clientName: string;
     detail: string;
