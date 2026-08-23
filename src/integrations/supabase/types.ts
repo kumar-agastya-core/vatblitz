@@ -73,6 +73,57 @@ export type Database = {
           },
         ]
       }
+      billing_profile: {
+        Row: {
+          bic: string | null
+          city: string | null
+          company_name: string | null
+          created_at: string
+          iban: string | null
+          id: string
+          kleinunternehmer: boolean
+          legal_form: string | null
+          own_vat_id: string | null
+          singleton: boolean
+          steuernummer: string | null
+          street: string | null
+          updated_at: string
+          zip: string | null
+        }
+        Insert: {
+          bic?: string | null
+          city?: string | null
+          company_name?: string | null
+          created_at?: string
+          iban?: string | null
+          id?: string
+          kleinunternehmer?: boolean
+          legal_form?: string | null
+          own_vat_id?: string | null
+          singleton?: boolean
+          steuernummer?: string | null
+          street?: string | null
+          updated_at?: string
+          zip?: string | null
+        }
+        Update: {
+          bic?: string | null
+          city?: string | null
+          company_name?: string | null
+          created_at?: string
+          iban?: string | null
+          id?: string
+          kleinunternehmer?: boolean
+          legal_form?: string | null
+          own_vat_id?: string | null
+          singleton?: boolean
+          steuernummer?: string | null
+          street?: string | null
+          updated_at?: string
+          zip?: string | null
+        }
+        Relationships: []
+      }
       business_type_templates: {
         Row: {
           business_type: string
@@ -126,6 +177,38 @@ export type Database = {
           },
         ]
       }
+      client_notes: {
+        Row: {
+          author: string
+          body: string
+          client_id: string
+          created_at: string
+          id: string
+        }
+        Insert: {
+          author: string
+          body: string
+          client_id: string
+          created_at?: string
+          id?: string
+        }
+        Update: {
+          author?: string
+          body?: string
+          client_id?: string
+          created_at?: string
+          id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "client_notes_client_id_fkey"
+            columns: ["client_id"]
+            isOneToOne: false
+            referencedRelation: "clients"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       client_profiles: {
         Row: {
           client_id: string
@@ -157,42 +240,57 @@ export type Database = {
       }
       clients: {
         Row: {
+          archived_at: string | null
           automation_schedule: string
           business_type: string | null
+          city: string | null
           created_at: string
           id: string
           legal_form: string | null
+          monthly_fee: number | null
           name: string
           own_ibans: string[]
           own_vat_id: string | null
           status: Database["public"]["Enums"]["client_status"]
+          street: string | null
           updated_at: string
+          zip: string | null
           zu_pruefen_category_id: string | null
         }
         Insert: {
+          archived_at?: string | null
           automation_schedule?: string
           business_type?: string | null
+          city?: string | null
           created_at?: string
           id?: string
           legal_form?: string | null
+          monthly_fee?: number | null
           name: string
           own_ibans?: string[]
           own_vat_id?: string | null
           status?: Database["public"]["Enums"]["client_status"]
+          street?: string | null
           updated_at?: string
+          zip?: string | null
           zu_pruefen_category_id?: string | null
         }
         Update: {
+          archived_at?: string | null
           automation_schedule?: string
           business_type?: string | null
+          city?: string | null
           created_at?: string
           id?: string
           legal_form?: string | null
+          monthly_fee?: number | null
           name?: string
           own_ibans?: string[]
           own_vat_id?: string | null
           status?: Database["public"]["Enums"]["client_status"]
+          street?: string | null
           updated_at?: string
+          zip?: string | null
           zu_pruefen_category_id?: string | null
         }
         Relationships: []
@@ -296,6 +394,56 @@ export type Database = {
         Relationships: [
           {
             foreignKeyName: "exceptions_client_id_fkey"
+            columns: ["client_id"]
+            isOneToOne: false
+            referencedRelation: "clients"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      invoices: {
+        Row: {
+          amount: number
+          client_id: string
+          created_at: string
+          id: string
+          invoice_number: string
+          paid_at: string | null
+          pdf_storage_path: string | null
+          period_end: string
+          period_start: string
+          sent_at: string | null
+          status: Database["public"]["Enums"]["invoice_status"]
+        }
+        Insert: {
+          amount: number
+          client_id: string
+          created_at?: string
+          id?: string
+          invoice_number: string
+          paid_at?: string | null
+          pdf_storage_path?: string | null
+          period_end: string
+          period_start: string
+          sent_at?: string | null
+          status?: Database["public"]["Enums"]["invoice_status"]
+        }
+        Update: {
+          amount?: number
+          client_id?: string
+          created_at?: string
+          id?: string
+          invoice_number?: string
+          paid_at?: string | null
+          pdf_storage_path?: string | null
+          period_end?: string
+          period_start?: string
+          sent_at?: string | null
+          status?: Database["public"]["Enums"]["invoice_status"]
+        }
+        Relationships: [
+          {
+            foreignKeyName: "invoices_client_id_fkey"
             columns: ["client_id"]
             isOneToOne: false
             referencedRelation: "clients"
@@ -496,6 +644,27 @@ export type Database = {
           },
         ]
       }
+      staff_roles: {
+        Row: {
+          created_at: string
+          id: string
+          role: Database["public"]["Enums"]["staff_role"]
+          user_id: string
+        }
+        Insert: {
+          created_at?: string
+          id?: string
+          role: Database["public"]["Enums"]["staff_role"]
+          user_id: string
+        }
+        Update: {
+          created_at?: string
+          id?: string
+          role?: Database["public"]["Enums"]["staff_role"]
+          user_id?: string
+        }
+        Relationships: []
+      }
       vendor_rules: {
         Row: {
           client_id: string | null
@@ -536,13 +705,23 @@ export type Database = {
       [_ in never]: never
     }
     Functions: {
-      [_ in never]: never
+      can_see_client: { Args: { _client_id: string }; Returns: boolean }
+      has_role: {
+        Args: {
+          _role: Database["public"]["Enums"]["staff_role"]
+          _user_id: string
+        }
+        Returns: boolean
+      }
+      is_staff: { Args: never; Returns: boolean }
+      next_invoice_number: { Args: never; Returns: string }
     }
     Enums: {
       classification_tier: "cache" | "filtered" | "wide"
       client_status: "onboarding" | "active" | "paused"
       contact_source: "synced_from_lexware" | "auto_created" | "manual"
       exception_type: "missing_vat_id" | "low_confidence" | "hard_failure"
+      invoice_status: "draft" | "sent" | "paid"
       pending_contact_status: "waiting" | "resolved"
       posting_category_type: "income" | "outgo"
       run_item_outcome:
@@ -553,6 +732,7 @@ export type Database = {
         | "failed_parse_error"
         | "failed_other"
       run_status: "running" | "completed" | "completed_with_errors" | "failed"
+      staff_role: "owner" | "staff"
       verify_status: "ok" | "failed" | "never_tested"
     }
     CompositeTypes: {
@@ -685,6 +865,7 @@ export const Constants = {
       client_status: ["onboarding", "active", "paused"],
       contact_source: ["synced_from_lexware", "auto_created", "manual"],
       exception_type: ["missing_vat_id", "low_confidence", "hard_failure"],
+      invoice_status: ["draft", "sent", "paid"],
       pending_contact_status: ["waiting", "resolved"],
       posting_category_type: ["income", "outgo"],
       run_item_outcome: [
@@ -696,6 +877,7 @@ export const Constants = {
         "failed_other",
       ],
       run_status: ["running", "completed", "completed_with_errors", "failed"],
+      staff_role: ["owner", "staff"],
       verify_status: ["ok", "failed", "never_tested"],
     },
   },
