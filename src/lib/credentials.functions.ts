@@ -4,6 +4,15 @@ import { createClient } from "@supabase/supabase-js";
 
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
 import { actorFromClaims, writeAudit } from "./audit.server";
+import {
+  getCredentialApiKeyEncrypted,
+  getFullCredentialForClient,
+  listAllCredentials,
+  listClientsIdNameStatusOrdered,
+  updateClientZuPruefenCategory,
+  updateCredentialVerification,
+  upsertCredential,
+} from "./data/clients";
 import { decryptSecret, encryptSecret, maskSecret } from "./crypto.server";
 import { testLexwareConnection } from "./lexware.server";
 import type { CredentialRow } from "./types";
@@ -13,8 +22,8 @@ export const listCredentials = createServerFn({ method: "GET" })
   .handler(async ({ context }): Promise<CredentialRow[]> => {
     const { supabase } = context;
     const [clientsRes, credsRes] = await Promise.all([
-      supabase.from("clients").select("id, name, status").order("name"),
-      supabase.from("client_lexware_credentials").select("*"),
+      listClientsIdNameStatusOrdered(supabase),
+      listAllCredentials(supabase),
     ]);
     if (clientsRes.error) throw new Error(clientsRes.error.message);
     const credByClient = new Map((credsRes.data ?? []).map((c) => [c.client_id, c]));
@@ -47,11 +56,7 @@ export const testCredentialNow = createServerFn({ method: "POST" })
   .inputValidator((input: unknown) => z.object({ clientId: z.string().uuid() }).parse(input))
   .handler(async ({ data, context }) => {
     const { supabase } = context;
-    const { data: cred } = await supabase
-      .from("client_lexware_credentials")
-      .select("*")
-      .eq("client_id", data.clientId)
-      .maybeSingle();
+    const { data: cred } = await getFullCredentialForClient(supabase, data.clientId);
     if (!cred) throw new Error("Keine Zugangsdaten hinterlegt");
     const apiKey = await decryptSecret(cred.lexware_api_key_encrypted);
     let status: "ok" | "failed" = "ok";
@@ -64,14 +69,11 @@ export const testCredentialNow = createServerFn({ method: "POST" })
       status = "failed";
       errorMessage = error instanceof Error ? error.message : "Unbekannter Fehler";
     }
-    await supabase
-      .from("client_lexware_credentials")
-      .update({
-        last_verified_at: new Date().toISOString(),
-        last_verify_status: status,
-        last_verify_error: errorMessage,
-      })
-      .eq("client_id", data.clientId);
+    await updateCredentialVerification(supabase, data.clientId, {
+      last_verified_at: new Date().toISOString(),
+      last_verify_status: status,
+      last_verify_error: errorMessage,
+    });
     await writeAudit(supabase, {
       actor: actorFromClaims(context.claims),
       action: "credential_tested",
@@ -101,11 +103,7 @@ export const revealCredential = createServerFn({ method: "POST" })
     });
     if (authError) throw new Error("Passwort falsch — Anzeige verweigert");
 
-    const { data: cred } = await context.supabase
-      .from("client_lexware_credentials")
-      .select("lexware_api_key_encrypted")
-      .eq("client_id", data.clientId)
-      .maybeSingle();
+    const { data: cred } = await getCredentialApiKeyEncrypted(context.supabase, data.clientId);
     if (!cred) throw new Error("Keine Zugangsdaten hinterlegt");
     const apiKey = await decryptSecret(cred.lexware_api_key_encrypted);
     await writeAudit(context.supabase, {
@@ -137,22 +135,16 @@ export const replaceCredential = createServerFn({ method: "POST" })
     if (status === "failed") throw new Error(`Verbindung fehlgeschlagen: ${errorMessage}`);
 
     const encrypted = await encryptSecret(data.apiKey);
-    const { error } = await supabase.from("client_lexware_credentials").upsert(
-      {
-        client_id: data.clientId,
-        lexware_api_key_encrypted: encrypted,
-        last_verified_at: new Date().toISOString(),
-        last_verify_status: "ok",
-        last_verify_error: null,
-      },
-      { onConflict: "client_id" },
-    );
+    const { error } = await upsertCredential(supabase, {
+      client_id: data.clientId,
+      lexware_api_key_encrypted: encrypted,
+      last_verified_at: new Date().toISOString(),
+      last_verify_status: "ok",
+      last_verify_error: null,
+    });
     if (error) throw new Error(error.message);
     if (zuPruefenCategoryId) {
-      await supabase
-        .from("clients")
-        .update({ zu_pruefen_category_id: zuPruefenCategoryId })
-        .eq("id", data.clientId);
+      await updateClientZuPruefenCategory(supabase, data.clientId, zuPruefenCategoryId);
     }
     await writeAudit(supabase, {
       actor: actorFromClaims(context.claims),
