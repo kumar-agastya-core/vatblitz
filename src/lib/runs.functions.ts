@@ -2,12 +2,19 @@ import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
 
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
-import type { Database } from "@/integrations/supabase/types";
 import { actorFromClaims, writeAudit } from "./audit.server";
+import { getClientIdNameStatusById, listClientsIdName } from "./data/clients";
+import { resolveExceptionsByReferenceId } from "./data/exceptions";
+import {
+  getRunItemForCategoryUpdate,
+  getRunItemSummaryById,
+  insertRun,
+  insertRunBare,
+  listRunItems as listRunItemsRows,
+  listRuns as listRunsRows,
+  updateRunItemCategoryFields,
+} from "./data/runs";
 import type { RunItemWithClient, RunWithClient } from "./types";
-
-type RunStatus = Database["public"]["Enums"]["run_status"];
-type RunItemOutcome = Database["public"]["Enums"]["run_item_outcome"];
 
 export const listRuns = createServerFn({ method: "GET" })
   .middleware([requireSupabaseAuth])
@@ -23,18 +30,9 @@ export const listRuns = createServerFn({ method: "GET" })
   )
   .handler(async ({ data, context }): Promise<RunWithClient[]> => {
     const { supabase } = context;
-    let query = supabase
-      .from("pipeline_runs")
-      .select("*")
-      .order("started_at", { ascending: false })
-      .limit(200);
-    if (data.clientId) query = query.eq("client_id", data.clientId);
-    if (data.status) query = query.eq("status", data.status as RunStatus);
-    if (data.from) query = query.gte("started_at", data.from);
-    if (data.to) query = query.lte("started_at", data.to);
     const [runsRes, clientsRes] = await Promise.all([
-      query,
-      supabase.from("clients").select("id, name"),
+      listRunsRows(supabase, data),
+      listClientsIdName(supabase),
     ]);
     if (runsRes.error) throw new Error(runsRes.error.message);
     const names = new Map((clientsRes.data ?? []).map((c) => [c.id, c.name]));
@@ -49,20 +47,12 @@ export const triggerRun = createServerFn({ method: "POST" })
   .inputValidator((input: unknown) => z.object({ clientId: z.string().uuid() }).parse(input))
   .handler(async ({ data, context }) => {
     const { supabase } = context;
-    const { data: client } = await supabase
-      .from("clients")
-      .select("id, name, status")
-      .eq("id", data.clientId)
-      .maybeSingle();
+    const { data: client } = await getClientIdNameStatusById(supabase, data.clientId);
     if (!client) throw new Error("Mandant nicht gefunden");
     if (client.status !== "active") {
       throw new Error("Nur aktive Mandanten können verarbeitet werden");
     }
-    const { data: run, error } = await supabase
-      .from("pipeline_runs")
-      .insert({ client_id: data.clientId, status: "running" })
-      .select()
-      .single();
+    const { data: run, error } = await insertRun(supabase, data.clientId);
     if (error) throw new Error(error.message);
     await writeAudit(supabase, {
       actor: actorFromClaims(context.claims),
@@ -86,17 +76,9 @@ export const listRunItems = createServerFn({ method: "GET" })
   )
   .handler(async ({ data, context }): Promise<RunItemWithClient[]> => {
     const { supabase } = context;
-    let query = supabase
-      .from("run_items")
-      .select("*")
-      .order("created_at", { ascending: false })
-      .limit(500);
-    if (data.runId) query = query.eq("run_id", data.runId);
-    if (data.clientId) query = query.eq("client_id", data.clientId);
-    if (data.outcome) query = query.eq("outcome", data.outcome as RunItemOutcome);
     const [itemsRes, clientsRes] = await Promise.all([
-      query,
-      supabase.from("clients").select("id, name"),
+      listRunItemsRows(supabase, data),
+      listClientsIdName(supabase),
     ]);
     if (itemsRes.error) throw new Error(itemsRes.error.message);
     const names = new Map((clientsRes.data ?? []).map((c) => [c.id, c.name]));
@@ -113,24 +95,13 @@ export const rebookItem = createServerFn({ method: "POST" })
   )
   .handler(async ({ data, context }) => {
     const { supabase } = context;
-    const { data: item } = await supabase
-      .from("run_items")
-      .select("id, client_id, vendor_name_extracted, category_name")
-      .eq("id", data.itemId)
-      .maybeSingle();
+    const { data: item } = await getRunItemSummaryById(supabase, data.itemId);
     if (!item) throw new Error("Beleg nicht gefunden");
 
-    const { error } = await supabase.from("pipeline_runs").insert({
-      client_id: item.client_id,
-      status: "running",
-    });
+    const { error } = await insertRunBare(supabase, item.client_id);
     if (error) throw new Error(error.message);
 
-    await supabase
-      .from("exceptions")
-      .update({ resolved_at: new Date().toISOString() })
-      .eq("reference_id", data.itemId)
-      .is("resolved_at", null);
+    await resolveExceptionsByReferenceId(supabase, data.itemId);
 
     await writeAudit(supabase, {
       actor: actorFromClaims(context.claims),
@@ -154,16 +125,12 @@ export const updateRunItemCategory = createServerFn({ method: "POST" })
   )
   .handler(async ({ data, context }) => {
     const { supabase } = context;
-    const { data: item } = await supabase
-      .from("run_items")
-      .select("client_id, vendor_name_extracted, category_name")
-      .eq("id", data.itemId)
-      .maybeSingle();
+    const { data: item } = await getRunItemForCategoryUpdate(supabase, data.itemId);
     if (!item) throw new Error("Beleg nicht gefunden");
-    const { error } = await supabase
-      .from("run_items")
-      .update({ category_id: data.categoryId, category_name: data.categoryName })
-      .eq("id", data.itemId);
+    const { error } = await updateRunItemCategoryFields(supabase, data.itemId, {
+      categoryId: data.categoryId,
+      categoryName: data.categoryName,
+    });
     if (error) throw new Error(error.message);
     await writeAudit(supabase, {
       actor: actorFromClaims(context.claims),

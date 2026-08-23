@@ -3,6 +3,14 @@ import { z } from "zod";
 
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
 import { actorFromClaims, writeAudit } from "./audit.server";
+import {
+  listAllEnabledCategoryIds,
+  listBusinessTypeTemplates,
+  listPostingCategories,
+  updateBusinessTypeTemplate,
+  upsertPostingCategories,
+} from "./data/categories";
+import { listCredentialsForSync } from "./data/clients";
 import { decryptSecret } from "./crypto.server";
 import { fetchLexwarePostingCategories } from "./lexware.server";
 
@@ -11,8 +19,8 @@ export const listCategories = createServerFn({ method: "GET" })
   .handler(async ({ context }) => {
     const { supabase } = context;
     const [catsRes, profilesRes] = await Promise.all([
-      supabase.from("posting_categories").select("*").order("group_name").order("name"),
-      supabase.from("client_profiles").select("enabled_category_ids"),
+      listPostingCategories(supabase),
+      listAllEnabledCategoryIds(supabase),
     ]);
     if (catsRes.error) throw new Error(catsRes.error.message);
     const usedBy = new Map<string, number>();
@@ -39,11 +47,7 @@ export const syncCategories = createServerFn({ method: "POST" })
   )
   .handler(async ({ data, context }) => {
     const { supabase } = context;
-    let credQuery = supabase
-      .from("client_lexware_credentials")
-      .select("client_id, lexware_api_key_encrypted, last_verify_status");
-    if (data.clientId) credQuery = credQuery.eq("client_id", data.clientId);
-    const { data: creds, error } = await credQuery;
+    const { data: creds, error } = await listCredentialsForSync(supabase, data.clientId);
     if (error) throw new Error(error.message);
     const usable =
       (creds ?? []).find((c) => c.last_verify_status === "ok") ?? (creds ?? [])[0];
@@ -55,7 +59,8 @@ export const syncCategories = createServerFn({ method: "POST" })
     const apiKey = await decryptSecret(usable.lexware_api_key_encrypted);
     const remote = await fetchLexwarePostingCategories(apiKey);
     if (remote.length > 0) {
-      const { error: upsertError } = await supabase.from("posting_categories").upsert(
+      const { error: upsertError } = await upsertPostingCategories(
+        supabase,
         remote.map((c) => ({
           id: c.id,
           name: c.name,
@@ -79,10 +84,7 @@ export const syncCategories = createServerFn({ method: "POST" })
 export const listTemplates = createServerFn({ method: "GET" })
   .middleware([requireSupabaseAuth])
   .handler(async ({ context }) => {
-    const { data, error } = await context.supabase
-      .from("business_type_templates")
-      .select("*")
-      .order("label");
+    const { data, error } = await listBusinessTypeTemplates(context.supabase);
     if (error) throw new Error(error.message);
     return data ?? [];
   });
@@ -98,10 +100,11 @@ export const updateTemplate = createServerFn({ method: "POST" })
       .parse(input),
   )
   .handler(async ({ data, context }) => {
-    const { error } = await context.supabase
-      .from("business_type_templates")
-      .update({ category_ids: data.categoryIds })
-      .eq("business_type", data.businessType);
+    const { error } = await updateBusinessTypeTemplate(
+      context.supabase,
+      data.businessType,
+      data.categoryIds,
+    );
     if (error) throw new Error(error.message);
     await writeAudit(context.supabase, {
       actor: actorFromClaims(context.claims),
