@@ -420,6 +420,24 @@ export type Database = {
           },
         ];
       };
+      staff_roles: {
+        Row: {
+          created_at: string;
+          role: Database["public"]["Enums"]["staff_role"];
+          user_id: string;
+        };
+        Insert: {
+          created_at?: string;
+          role?: Database["public"]["Enums"]["staff_role"];
+          user_id: string;
+        };
+        Update: {
+          created_at?: string;
+          role?: Database["public"]["Enums"]["staff_role"];
+          user_id?: string;
+        };
+        Relationships: [];
+      };
       posting_categories: {
         Row: {
           contact_required: boolean;
@@ -576,6 +594,7 @@ export type Database = {
         | "failed_parse_error"
         | "failed_other";
       run_status: "running" | "completed" | "completed_with_errors" | "failed";
+      staff_role: "owner" | "staff";
       verify_status: "ok" | "failed" | "never_tested";
     };
     CompositeTypes: {
@@ -713,6 +732,7 @@ export const Constants = {
         "failed_other",
       ],
       run_status: ["running", "completed", "completed_with_errors", "failed"],
+      staff_role: ["owner", "staff"],
       verify_status: ["ok", "failed", "never_tested"],
     },
   },

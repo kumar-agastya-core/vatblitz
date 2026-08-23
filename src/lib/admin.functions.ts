@@ -4,6 +4,7 @@ import { z } from "zod";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
 import { actorFromClaims, writeAudit } from "./audit.server";
 import { getAdminPreferencesRow, upsertAdminPreferences } from "./data/admin";
+import { insertStaffRole } from "./data/staff";
 
 export const getSetupStatus = createServerFn({ method: "GET" }).handler(async () => {
   const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
@@ -26,12 +27,20 @@ export const createAdminAccount = createServerFn({ method: "POST" })
     if (listError) throw new Error("Status konnte nicht geprüft werden");
     const existing = (list as unknown as { total?: number }).total ?? list?.users?.length ?? 0;
     if (existing > 0) throw new Error("Es existiert bereits ein Admin-Konto");
-    const { error } = await supabaseAdmin.auth.admin.createUser({
+    const { data: created, error } = await supabaseAdmin.auth.admin.createUser({
       email: data.email,
       password: data.password,
       email_confirm: true,
     });
     if (error) throw new Error(error.message);
+    // First-ever account becomes owner. Every account after this one is
+    // created by invite (no signup form anywhere in this app) and would be
+    // seeded as 'staff' by whatever invite flow creates it.
+    const { error: roleError } = await insertStaffRole(supabaseAdmin, {
+      user_id: created.user.id,
+      role: "owner",
+    });
+    if (roleError) throw new Error(roleError.message);
     return { ok: true };
   });
 
