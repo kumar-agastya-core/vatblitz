@@ -77,14 +77,20 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()(
     meta: [
       { charSet: "utf-8" },
       { name: "viewport", content: "width=device-width, initial-scale=1" },
-      { title: "Lovable App" },
-      { name: "description", content: "Lovable Generated Project" },
-      { name: "author", content: "Lovable" },
-      { property: "og:title", content: "Lovable App" },
-      { property: "og:description", content: "Lovable Generated Project" },
+      { title: "LexwareAI – Buchhaltungs-Automatisierung" },
+      {
+        name: "description",
+        content:
+          "LexwareAI automatisiert die wiederkehrende Lexware-Office-Buchhaltung: KI-gestützte Belegklassifizierung, Kontierungsregeln und GoBD-konforme Nachverfolgung für Steuerkanzleien.",
+      },
+      { property: "og:title", content: "LexwareAI – Buchhaltungs-Automatisierung" },
+      {
+        property: "og:description",
+        content:
+          "KI-gestützte Belegklassifizierung und automatische Buchung in Lexware Office – mit voller Kontrolle über Mandanten, Ausnahmen und KI-Kosten.",
+      },
       { property: "og:type", content: "website" },
       { name: "twitter:card", content: "summary_large_image" },
-      { name: "twitter:site", content: "@Lovable" },
     ],
     links: [
       {
