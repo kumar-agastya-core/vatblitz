@@ -37,16 +37,16 @@ import {
 import { Textarea } from "@/components/ui/textarea";
 import { listCategories } from "@/lib/categories.functions";
 import { listClients } from "@/lib/clients.functions";
-import { APP_NAME, EXCEPTION_TYPE_LABELS, type ExceptionType } from "@/lib/constants";
+import { APP_NAME, EXCEPTION_TYPE_LABELS } from "@/lib/constants";
 import {
   listExceptions,
-  resolveHardFailure,
+  markExceptionResolved,
   resolveLowConfidence,
   resolveMissingVat,
 } from "@/lib/exceptions.functions";
-import { formatDateTime, formatRelativeAge } from "@/lib/format";
+import { formatAge, formatDateTime } from "@/lib/format";
 import { rebookItem } from "@/lib/runs.functions";
-import type { ExceptionRow } from "@/lib/types";
+import type { ExceptionWithRefs } from "@/lib/types";
 
 export const Route = createFileRoute("/_authenticated/exceptions")({
   head: () => ({
@@ -60,8 +60,6 @@ export const Route = createFileRoute("/_authenticated/exceptions")({
   component: ExceptionsPage,
 });
 
-type ResolutionTarget = ExceptionRow & { clientName: string };
-
 function ExceptionsPage() {
   const queryClient = useQueryClient();
   const fetchExceptions = useServerFn(listExceptions);
@@ -69,30 +67,31 @@ function ExceptionsPage() {
   const fetchCategories = useServerFn(listCategories);
   const runResolveVat = useServerFn(resolveMissingVat);
   const runResolveConfidence = useServerFn(resolveLowConfidence);
-  const runResolveHard = useServerFn(resolveHardFailure);
+  const runMarkResolved = useServerFn(markExceptionResolved);
   const runRebook = useServerFn(rebookItem);
 
   const [statusFilter, setStatusFilter] = useState<string>("open");
   const [clientFilter, setClientFilter] = useState<string>("all");
   const [typeFilter, setTypeFilter] = useState<string>("all");
 
-  const [vatTarget, setVatTarget] = useState<ResolutionTarget | null>(null);
+  const [vatTarget, setVatTarget] = useState<ExceptionWithRefs | null>(null);
   const [vatInput, setVatInput] = useState("");
-  const [confidenceTarget, setConfidenceTarget] = useState<ResolutionTarget | null>(null);
+  const [confidenceTarget, setConfidenceTarget] = useState<ExceptionWithRefs | null>(null);
   const [categoryChoice, setCategoryChoice] = useState("");
-  const [hardTarget, setHardTarget] = useState<ResolutionTarget | null>(null);
+  const [hardTarget, setHardTarget] = useState<ExceptionWithRefs | null>(null);
   const [hardNote, setHardNote] = useState("");
   const [busy, setBusy] = useState(false);
 
-  const filters = {
-    status: statusFilter as "open" | "resolved" | "all",
+  const queryInput = {
     ...(clientFilter !== "all" ? { clientId: clientFilter } : {}),
     ...(typeFilter !== "all" ? { type: typeFilter } : {}),
+    includeResolved: statusFilter !== "open",
+    order: "oldest" as const,
   };
 
-  const { data: exceptions, isLoading } = useQuery({
-    queryKey: ["exceptions", filters],
-    queryFn: () => fetchExceptions({ data: filters }),
+  const { data: exceptionsRaw, isLoading } = useQuery({
+    queryKey: ["exceptions", queryInput],
+    queryFn: () => fetchExceptions({ data: queryInput }),
   });
   const { data: clients } = useQuery({
     queryKey: ["clients"],
@@ -102,6 +101,10 @@ function ExceptionsPage() {
     queryKey: ["all-categories"],
     queryFn: () => fetchCategories(),
   });
+
+  const exceptions = (exceptionsRaw ?? []).filter((ex) =>
+    statusFilter === "resolved" ? ex.resolved_at != null : true,
+  );
 
   const refresh = async () => {
     await queryClient.invalidateQueries({ queryKey: ["exceptions"] });
@@ -152,7 +155,7 @@ function ExceptionsPage() {
         await runRebook({ data: { itemId: hardTarget.reference_id } });
         toast.success("Neubuchung angestoßen");
       }
-      await runResolveHard({
+      await runMarkResolved({
         data: { exceptionId: hardTarget.id, note: hardNote || undefined },
       });
       toast.success("Ausnahme geschlossen");
@@ -166,7 +169,7 @@ function ExceptionsPage() {
     }
   };
 
-  const openResolution = (ex: ResolutionTarget) => {
+  const openResolution = (ex: ExceptionWithRefs) => {
     if (ex.type === "missing_vat_id") {
       setVatInput("");
       setVatTarget(ex);
@@ -227,7 +230,7 @@ function ExceptionsPage() {
 
       {isLoading ? (
         <Skeleton className="h-96 rounded-xl" />
-      ) : (exceptions ?? []).length === 0 ? (
+      ) : exceptions.length === 0 ? (
         <EmptyState
           title={statusFilter === "open" ? "Keine offenen Ausnahmen" : "Keine Ausnahmen"}
           description={
@@ -250,10 +253,10 @@ function ExceptionsPage() {
               </TableRow>
             </TableHeader>
             <TableBody>
-              {(exceptions ?? []).map((ex) => (
+              {exceptions.map((ex) => (
                 <TableRow key={ex.id}>
-                  <TableCell className="text-muted-foreground">
-                    {formatRelativeAge(ex.created_at)}
+                  <TableCell className="whitespace-nowrap text-muted-foreground">
+                    {formatAge(ex.created_at)}
                   </TableCell>
                   <TableCell>
                     <Link
@@ -269,6 +272,11 @@ function ExceptionsPage() {
                   </TableCell>
                   <TableCell className="max-w-md">
                     <span className="line-clamp-2 text-sm">{ex.summary}</span>
+                    {ex.pendingContact && (
+                      <p className="mt-1 text-xs text-muted-foreground">
+                        {ex.pendingContact.invoice_count_waiting} Beleg(e) warten auf diesen Kontakt
+                      </p>
+                    )}
                     {ex.resolved_by_note && (
                       <p className="mt-1 text-xs text-muted-foreground">
                         Notiz: {ex.resolved_by_note}
@@ -406,5 +414,3 @@ function ExceptionsPage() {
     </div>
   );
 }
-
-void (0 as unknown as ExceptionType);

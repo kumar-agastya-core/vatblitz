@@ -11,7 +11,7 @@ import {
   OutcomeBadge,
   RunStatusBadge,
   TierBadge,
-  VerifyBadge,
+  VerifyStatusBadge,
 } from "@/components/status-badges";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -45,22 +45,23 @@ import {
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import {
   deleteClient,
+  getCategoryProfile,
   getClientDetail,
-  getClientProfile,
-  getPendingContacts,
   importContacts,
+  listContacts,
+  listPendingContacts,
   resolvePendingContact,
-  updateClient,
-  updateClientProfile,
+  saveCategoryProfile,
+  setClientStatus,
+  updateClientSettings,
 } from "@/lib/clients.functions";
 import {
   APP_NAME,
   BUSINESS_TYPES,
   LEGAL_FORMS,
   SCHEDULES,
-  VERIFY_STATUS_LABELS,
 } from "@/lib/constants";
-import { getMaskedApiKey, rotateApiKey, testConnection } from "@/lib/credentials.functions";
+import { replaceCredential, testCredentialNow } from "@/lib/credentials.functions";
 import { listExceptions } from "@/lib/exceptions.functions";
 import { formatDateTime, formatDuration, formatNumber } from "@/lib/format";
 import { listRunItems, listRuns, triggerRun } from "@/lib/runs.functions";
@@ -83,20 +84,21 @@ function ClientDetailPage() {
   const queryClient = useQueryClient();
 
   const fetchDetail = useServerFn(getClientDetail);
-  const fetchProfile = useServerFn(getClientProfile);
-  const fetchMaskedKey = useServerFn(getMaskedApiKey);
+  const fetchProfile = useServerFn(getCategoryProfile);
+  const fetchContacts = useServerFn(listContacts);
   const fetchRuns = useServerFn(listRuns);
   const fetchItems = useServerFn(listRunItems);
   const fetchExceptions = useServerFn(listExceptions);
-  const fetchPending = useServerFn(getPendingContacts);
-  const runUpdateClient = useServerFn(updateClient);
-  const runUpdateProfile = useServerFn(updateClientProfile);
+  const fetchPending = useServerFn(listPendingContacts);
+  const runUpdateSettings = useServerFn(updateClientSettings);
+  const runSetStatus = useServerFn(setClientStatus);
+  const runSaveProfile = useServerFn(saveCategoryProfile);
   const runImportContacts = useServerFn(importContacts);
   const runResolvePending = useServerFn(resolvePendingContact);
   const runDelete = useServerFn(deleteClient);
   const runTrigger = useServerFn(triggerRun);
-  const runTestConnection = useServerFn(testConnection);
-  const runRotateKey = useServerFn(rotateApiKey);
+  const runTestConnection = useServerFn(testCredentialNow);
+  const runReplaceCredential = useServerFn(replaceCredential);
 
   const { data: detail, isLoading } = useQuery({
     queryKey: ["client", id],
@@ -104,40 +106,41 @@ function ClientDetailPage() {
   });
   const { data: profile } = useQuery({
     queryKey: ["client-profile", id],
-    queryFn: () => fetchProfile({ data: { id } }),
+    queryFn: () => fetchProfile({ data: { clientId: id } }),
   });
-  const { data: maskedKey } = useQuery({
-    queryKey: ["masked-key", id],
-    queryFn: () => fetchMaskedKey({ data: { id } }),
+  const { data: contacts } = useQuery({
+    queryKey: ["client-contacts", id],
+    queryFn: () => fetchContacts({ data: { clientId: id } }),
   });
   const { data: runs } = useQuery({
     queryKey: ["runs", id],
-    queryFn: () => fetchRuns({ data: { clientId: id, limit: 10 } }),
+    queryFn: () => fetchRuns({ data: { clientId: id } }),
   });
   const { data: items } = useQuery({
     queryKey: ["run-items", id],
-    queryFn: () => fetchItems({ data: { clientId: id, limit: 20 } }),
+    queryFn: () => fetchItems({ data: { clientId: id } }),
   });
   const { data: exceptions } = useQuery({
     queryKey: ["exceptions", id],
-    queryFn: () => fetchExceptions({ data: { clientId: id, status: "open" } }),
+    queryFn: () => fetchExceptions({ data: { clientId: id } }),
   });
   const { data: pending } = useQuery({
     queryKey: ["pending-contacts", id],
-    queryFn: () => fetchPending({ data: { id } }),
+    queryFn: () => fetchPending({ data: { clientId: id } }),
   });
 
   const invalidateAll = async () => {
-    await queryClient.invalidateQueries({ queryKey: ["client", id] });
-    await queryClient.invalidateQueries({ queryKey: ["client-profile", id] });
-    await queryClient.invalidateQueries({ queryKey: ["masked-key", id] });
-    await queryClient.invalidateQueries({ queryKey: ["runs", id] });
-    await queryClient.invalidateQueries({ queryKey: ["run-items", id] });
-    await queryClient.invalidateQueries({ queryKey: ["exceptions", id] });
-    await queryClient.invalidateQueries({ queryKey: ["pending-contacts", id] });
+    await Promise.all([
+      queryClient.invalidateQueries({ queryKey: ["client", id] }),
+      queryClient.invalidateQueries({ queryKey: ["client-profile", id] }),
+      queryClient.invalidateQueries({ queryKey: ["client-contacts", id] }),
+      queryClient.invalidateQueries({ queryKey: ["runs", id] }),
+      queryClient.invalidateQueries({ queryKey: ["run-items", id] }),
+      queryClient.invalidateQueries({ queryKey: ["exceptions", id] }),
+      queryClient.invalidateQueries({ queryKey: ["pending-contacts", id] }),
+    ]);
   };
 
-  // Settings form state
   const [form, setForm] = useState<{
     name: string;
     legalForm: string;
@@ -172,7 +175,7 @@ function ClientDetailPage() {
     if (!form) return;
     setBusy(true);
     try {
-      await runUpdateClient({
+      await runUpdateSettings({
         data: {
           id,
           name: form.name,
@@ -183,7 +186,8 @@ function ClientDetailPage() {
             .split(",")
             .map((s) => s.trim())
             .filter(Boolean),
-          automationSchedule: form.schedule,
+          schedule: form.schedule,
+          zuPruefenCategoryId: detail?.client.zu_pruefen_category_id ?? null,
         },
       });
       toast.success("Gespeichert");
@@ -197,12 +201,14 @@ function ClientDetailPage() {
 
   const handleToggleStatus = async () => {
     if (!detail) return;
-    const next = detail.client.status === "active" ? "paused" : "active";
+    const next = detail.client.status === "active" ? ("paused" as const) : ("active" as const);
     setBusy(true);
     try {
-      await runUpdateClient({ data: { id, status: next } });
+      await runSetStatus({ data: { id, status: next } });
       toast.success(next === "active" ? "Mandant aktiviert" : "Mandant pausiert");
       await invalidateAll();
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Statuswechsel fehlgeschlagen");
     } finally {
       setBusy(false);
     }
@@ -211,8 +217,8 @@ function ClientDetailPage() {
   const handleTriggerRun = async () => {
     setBusy(true);
     try {
-      const result = await runTrigger({ data: { id } });
-      toast.success(`Lauf gestartet (${result.runId.slice(0, 8)}…)`);
+      const result = await runTrigger({ data: { clientId: id } });
+      toast.success(`Lauf gestartet (${result.id.slice(0, 8)}…)`);
       await invalidateAll();
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "Lauf konnte nicht gestartet werden");
@@ -224,7 +230,7 @@ function ClientDetailPage() {
   const handleImportContacts = async () => {
     setBusy(true);
     try {
-      const result = await runImportContacts({ data: { id } });
+      const result = await runImportContacts({ data: { clientId: id } });
       toast.success(`${result.imported} Kontakte importiert`);
       await invalidateAll();
     } catch (error) {
@@ -238,7 +244,7 @@ function ClientDetailPage() {
     const vatId = (vatInputs[pendingId] ?? "").trim();
     if (!vatId) return;
     try {
-      await runResolvePending({ data: { id: pendingId, vatId } });
+      await runResolvePending({ data: { pendingContactId: pendingId, vatId } });
       toast.success("USt-IdNr. hinterlegt — Kontakt aufgelöst");
       await invalidateAll();
     } catch (error) {
@@ -249,7 +255,7 @@ function ClientDetailPage() {
   const handleTestConnection = async () => {
     setBusy(true);
     try {
-      const result = await runTestConnection({ data: { id } });
+      const result = await runTestConnection({ data: { clientId: id } });
       if (result.ok) {
         toast.success(result.companyName ? `Verbindung OK — ${result.companyName}` : "Verbindung OK");
       } else {
@@ -261,12 +267,12 @@ function ClientDetailPage() {
     }
   };
 
-  const handleRotateKey = async () => {
+  const handleReplaceKey = async () => {
     if (!newKey) return;
     setBusy(true);
     try {
-      await runRotateKey({ data: { id, apiKey: newKey } });
-      toast.success("API-Schlüssel aktualisiert");
+      await runReplaceCredential({ data: { clientId: id, apiKey: newKey } });
+      toast.success("API-Schlüssel aktualisiert und geprüft");
       setNewKey("");
       setKeyDialogOpen(false);
       await invalidateAll();
@@ -281,7 +287,7 @@ function ClientDetailPage() {
     if (!detail || deleteConfirm !== detail.client.name) return;
     setBusy(true);
     try {
-      await runDelete({ data: { id } });
+      await runDelete({ data: { id, confirmName: deleteConfirm } });
       toast.success("Mandant gelöscht");
       await navigate({ to: "/clients" });
     } catch (error) {
@@ -294,9 +300,11 @@ function ClientDetailPage() {
     return <div className="text-sm text-muted-foreground">Lade Mandant …</div>;
   }
 
-  const { client, credentials } = detail;
-  const enabledCategories = profile?.categories ?? [];
+  const { client, credential } = detail;
+  const profileCategories = profile?.categories ?? [];
   const enabledIds = profile?.enabledCategoryIds ?? [];
+  const contactRows = contacts ?? [];
+  const pendingRows = pending ?? [];
 
   return (
     <div>
@@ -323,7 +331,7 @@ function ClientDetailPage() {
             Kategorien{enabledIds.length > 0 ? ` (${enabledIds.length})` : ""}
           </TabsTrigger>
           <TabsTrigger value="contacts">
-            Kontakte{(pending?.length ?? 0) > 0 ? ` (${pending!.length} offen)` : ""}
+            Kontakte{pendingRows.length > 0 ? ` (${pendingRows.length} offen)` : ""}
           </TabsTrigger>
           <TabsTrigger value="runs">Läufe</TabsTrigger>
         </TabsList>
@@ -417,25 +425,27 @@ function ClientDetailPage() {
             </CardHeader>
             <CardContent className="space-y-3">
               <div className="flex flex-wrap items-center gap-3 text-sm">
-                <code className="rounded bg-muted px-2 py-1">{maskedKey ?? "Kein Schlüssel"}</code>
-                {credentials && (
-                  <>
-                    <VerifyBadge value={credentials.last_verify_status} />
-                    <span className="text-muted-foreground">
-                      {VERIFY_STATUS_LABELS[credentials.last_verify_status]}
-                      {credentials.last_verified_at
-                        ? ` · ${formatDateTime(credentials.last_verified_at)}`
-                        : ""}
-                    </span>
-                  </>
+                <code className="rounded bg-muted px-2 py-1">
+                  {credential?.maskedKey ?? "Kein Schlüssel hinterlegt"}
+                </code>
+                {credential && <VerifyStatusBadge value={credential.last_verify_status} />}
+                {credential?.last_verified_at && (
+                  <span className="text-muted-foreground">
+                    Geprüft {formatDateTime(credential.last_verified_at)}
+                  </span>
                 )}
               </div>
+              {credential?.last_verify_error && (
+                <p className="text-sm text-red-600 dark:text-red-400">
+                  {credential.last_verify_error}
+                </p>
+              )}
               <div className="flex gap-2">
                 <Button variant="outline" size="sm" onClick={() => void handleTestConnection()} disabled={busy}>
                   <RefreshCcw className="mr-2 h-4 w-4" /> Verbindung testen
                 </Button>
                 <Button variant="outline" size="sm" onClick={() => setKeyDialogOpen(true)}>
-                  API-Schlüssel rotieren
+                  API-Schlüssel ersetzen
                 </Button>
               </div>
             </CardContent>
@@ -458,11 +468,10 @@ function ClientDetailPage() {
 
         <TabsContent value="categories" className="mt-4">
           <CategoryEditor
-            clientId={id}
-            categories={enabledCategories}
+            categories={profileCategories}
             enabledIds={enabledIds}
             onSave={async (ids) => {
-              await runUpdateProfile({ data: { id, enabledCategoryIds: ids } });
+              await runSaveProfile({ data: { clientId: id, categoryIds: ids } });
               toast.success("Kategorien gespeichert");
               await invalidateAll();
             }}
@@ -470,15 +479,15 @@ function ClientDetailPage() {
         </TabsContent>
 
         <TabsContent value="contacts" className="mt-4 space-y-4">
-          {(pending?.length ?? 0) > 0 && (
+          {pendingRows.length > 0 && (
             <Card>
               <CardHeader>
                 <CardTitle className="text-base">
-                  Wartende Kontakte ({pending!.length})
+                  Wartende Kontakte ({pendingRows.length})
                 </CardTitle>
               </CardHeader>
               <CardContent className="space-y-3">
-                {pending!.map((p) => (
+                {pendingRows.map((p) => (
                   <div
                     key={p.id}
                     className="flex flex-wrap items-center gap-3 rounded-lg border border-border p-3"
@@ -514,15 +523,13 @@ function ClientDetailPage() {
 
           <Card>
             <CardHeader className="flex flex-row items-center justify-between space-y-0">
-              <CardTitle className="text-base">
-                Kontakte ({detail.contacts.length})
-              </CardTitle>
+              <CardTitle className="text-base">Kontakte ({contactRows.length})</CardTitle>
               <Button variant="outline" size="sm" onClick={() => void handleImportContacts()} disabled={busy}>
                 <RefreshCcw className="mr-2 h-4 w-4" /> Aus Lexware importieren
               </Button>
             </CardHeader>
             <CardContent className="p-0">
-              {detail.contacts.length === 0 ? (
+              {contactRows.length === 0 ? (
                 <EmptyState
                   title="Keine Kontakte"
                   description="Importiere Lieferanten-Kontakte aus Lexware."
@@ -538,7 +545,7 @@ function ClientDetailPage() {
                     </TableRow>
                   </TableHeader>
                   <TableBody>
-                    {detail.contacts.map((c) => (
+                    {contactRows.map((c) => (
                       <TableRow key={c.id}>
                         <TableCell className="font-medium">{c.name}</TableCell>
                         <TableCell>
@@ -589,7 +596,7 @@ function ClientDetailPage() {
                     </TableRow>
                   </TableHeader>
                   <TableBody>
-                    {(runs ?? []).map((run) => (
+                    {(runs ?? []).slice(0, 15).map((run) => (
                       <TableRow key={run.id}>
                         <TableCell className="text-muted-foreground">
                           {formatDateTime(run.started_at)}
@@ -631,7 +638,7 @@ function ClientDetailPage() {
                     </TableRow>
                   </TableHeader>
                   <TableBody>
-                    {(items ?? []).map((item) => (
+                    {(items ?? []).slice(0, 20).map((item) => (
                       <TableRow key={item.id}>
                         <TableCell className="text-muted-foreground">
                           {formatDateTime(item.created_at)}
@@ -666,9 +673,9 @@ function ClientDetailPage() {
       <Dialog open={keyDialogOpen} onOpenChange={setKeyDialogOpen}>
         <DialogContent>
           <DialogHeader>
-            <DialogTitle>API-Schlüssel rotieren</DialogTitle>
+            <DialogTitle>API-Schlüssel ersetzen</DialogTitle>
             <DialogDescription>
-              Der neue Schlüssel wird sofort verschlüsselt gespeichert. Der alte ist damit ungültig.
+              Der neue Schlüssel wird gegen Lexware geprüft, verschlüsselt gespeichert und ersetzt den alten.
             </DialogDescription>
           </DialogHeader>
           <div className="space-y-2">
@@ -684,8 +691,9 @@ function ClientDetailPage() {
             <Button variant="outline" onClick={() => setKeyDialogOpen(false)}>
               Abbrechen
             </Button>
-            <Button onClick={() => void handleRotateKey()} disabled={!newKey || busy}>
-              Speichern
+            <Button onClick={() => void handleReplaceKey()} disabled={!newKey || busy}>
+              {busy && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
+              Prüfen & speichern
             </Button>
           </DialogFooter>
         </DialogContent>
@@ -696,7 +704,7 @@ function ClientDetailPage() {
           <DialogHeader>
             <DialogTitle>Mandant endgültig löschen?</DialogTitle>
             <DialogDescription>
-              Tippe zur Bestätigung den Namen „{client.name}".
+              Tippe zur Bestätigung den Namen „{client.name}“.
             </DialogDescription>
           </DialogHeader>
           <Input value={deleteConfirm} onChange={(e) => setDeleteConfirm(e.target.value)} />
@@ -719,13 +727,11 @@ function ClientDetailPage() {
 }
 
 function CategoryEditor({
-  clientId: _clientId,
   categories,
   enabledIds,
   onSave,
 }: {
-  clientId: string;
-  categories: Array<{ id: string; name: string; group_name: string }>;
+  categories: Array<{ id: string; name: string; group_name: string; usageThisMonth?: number }>;
   enabledIds: string[];
   onSave: (ids: string[]) => Promise<void>;
 }) {
@@ -763,6 +769,11 @@ function CategoryEditor({
                 }
               />
               <span className="flex-1 text-sm">{cat.name}</span>
+              {(cat.usageThisMonth ?? 0) > 0 && (
+                <span className="text-xs text-muted-foreground">
+                  {cat.usageThisMonth}× diesen Monat
+                </span>
+              )}
               <Badge variant="outline" className="text-xs">
                 {cat.group_name}
               </Badge>
