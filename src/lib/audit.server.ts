@@ -1,6 +1,7 @@
 // Server-only: GoBD audit trail writer.
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Database, Json } from "@/integrations/supabase/types";
+import { insertAuditLogRow } from "./data/audit";
 
 export async function writeAudit(
   supabase: SupabaseClient<Database>,
@@ -11,11 +12,11 @@ export async function writeAudit(
     detail?: Record<string, unknown> | null;
   },
 ): Promise<void> {
-  const { error } = await supabase.from("audit_log").insert({
+  const { error } = await insertAuditLogRow(supabase, {
     actor: entry.actor,
     action: entry.action,
-    client_id: entry.clientId ?? null,
-    detail_json: (entry.detail ?? null) as Json,
+    clientId: entry.clientId ?? null,
+    detail: (entry.detail ?? null) as Json,
   });
   if (error) console.error("audit_log insert failed", error);
 }
