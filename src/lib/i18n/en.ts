@@ -167,6 +167,7 @@ export const en: Dictionary = {
       categories: "Categories",
       contacts: "Contacts",
       runs: "Runs",
+      notes: "Notes",
     },
     contactsOpenSuffix: "open",
     masterData: {
@@ -178,6 +179,17 @@ export const en: Dictionary = {
       ownVatId: "Own VAT ID (USt-IdNr.)",
       ownIbans: "Own IBANs (comma-separated)",
       selectPlaceholder: "Choose …",
+      monthlyFee: "Monthly fee (€)",
+      monthlyFeeHint: "For the margin view only — never billed anywhere, just compared.",
+    },
+    notes: {
+      addTitle: "Add an internal note",
+      placeholder: "Visible to you only — never to the client.",
+      save: "Save note",
+      addFailed: "Could not save the note",
+      listTitle: "Notes ({{count}})",
+      emptyTitle: "No notes yet",
+      emptyDescription: "Notes are saved with a timestamp and author.",
     },
     connection: {
       title: "Lexware connection",
@@ -636,6 +648,15 @@ export const en: Dictionary = {
       cacheRate: "Cache rate",
       avgCost: "Avg. cost/voucher",
       totalCost: "Total cost",
+    },
+    marginTitle: "Margin by client",
+    marginEmptyTitle: "No fees on file",
+    marginEmptyDescription: "Add a monthly fee under a client's master data to see margin here.",
+    marginTable: {
+      cost: "AI cost (period)",
+      fee: "Monthly fee",
+      margin: "Margin",
+      noFee: "No fee on file",
     },
   },
   audit: {

@@ -15,12 +15,15 @@ export type ExceptionRow = Tables["exceptions"]["Row"];
 export type AuditLogRow = Tables["audit_log"]["Row"];
 export type BusinessTypeTemplate = Tables["business_type_templates"]["Row"];
 export type AdminPreferences = Tables["admin_preferences"]["Row"];
+export type ClientNote = Tables["client_notes"]["Row"];
 
 export type ClientListRow = Client & {
   lastRunAt: string | null;
   bookedToday: number;
   openExceptions: number;
   cacheHitRate: number | null;
+  credentialStatus: string | null;
+  riskScore: number;
 };
 
 export type ClientDetail = {
@@ -62,6 +65,8 @@ export type AnalyticsData = {
     cacheRate: number | null;
     avgCost: number;
     totalCost: number;
+    monthlyFee: number | null;
+    marginPct: number | null;
   }>;
   totalVouchers: number;
   totalCost: number;

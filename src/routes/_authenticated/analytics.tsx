@@ -26,6 +26,7 @@ import { getAnalytics } from "@/lib/analytics.functions";
 import { APP_NAME } from "@/lib/constants";
 import { formatEur, formatNumber, formatPercent } from "@/lib/format";
 import { useT } from "@/lib/i18n/use-translation";
+import { cn } from "@/lib/utils";
 
 export const Route = createFileRoute("/_authenticated/analytics")({
   head: () => ({
@@ -201,6 +202,78 @@ function AnalyticsPage() {
                     ))}
                 </TableBody>
               </Table>
+            </CardContent>
+          </Card>
+
+          <Card className="mt-6">
+            <CardHeader>
+              <CardTitle className="text-base">{t("analytics.marginTitle")}</CardTitle>
+            </CardHeader>
+            <CardContent className="p-0">
+              {data.byClient.every((c) => c.monthlyFee == null) ? (
+                <EmptyState
+                  title={t("analytics.marginEmptyTitle")}
+                  description={t("analytics.marginEmptyDescription")}
+                />
+              ) : (
+                <Table>
+                  <TableHeader>
+                    <TableRow>
+                      <TableHead>{t("analytics.table.client")}</TableHead>
+                      <TableHead className="text-right">
+                        {t("analytics.marginTable.cost")}
+                      </TableHead>
+                      <TableHead className="text-right">{t("analytics.marginTable.fee")}</TableHead>
+                      <TableHead className="text-right">
+                        {t("analytics.marginTable.margin")}
+                      </TableHead>
+                    </TableRow>
+                  </TableHeader>
+                  <TableBody>
+                    {data.byClient
+                      .slice()
+                      .sort((a, b) => {
+                        if (a.marginPct == null && b.marginPct == null) return 0;
+                        if (a.marginPct == null) return 1;
+                        if (b.marginPct == null) return -1;
+                        return a.marginPct - b.marginPct;
+                      })
+                      .map((row) => (
+                        <TableRow key={row.clientId}>
+                          <TableCell>
+                            <Link
+                              to="/clients/$id"
+                              params={{ id: row.clientId }}
+                              className="font-medium text-primary hover:underline"
+                            >
+                              {row.clientName}
+                            </Link>
+                          </TableCell>
+                          <TableCell className="text-right">{formatEur(row.totalCost)}</TableCell>
+                          <TableCell className="text-right">
+                            {row.monthlyFee != null
+                              ? formatEur(row.monthlyFee)
+                              : t("analytics.marginTable.noFee")}
+                          </TableCell>
+                          <TableCell
+                            className={cn(
+                              "text-right font-medium",
+                              row.marginPct == null
+                                ? "text-muted-foreground"
+                                : row.marginPct < 50
+                                  ? "text-red-600 dark:text-red-400"
+                                  : row.marginPct < 70
+                                    ? "text-amber-600 dark:text-amber-400"
+                                    : "text-green-600 dark:text-green-400",
+                            )}
+                          >
+                            {row.marginPct != null ? `${row.marginPct} %` : "–"}
+                          </TableCell>
+                        </TableRow>
+                      ))}
+                  </TableBody>
+                </Table>
+              )}
             </CardContent>
           </Card>
         </>

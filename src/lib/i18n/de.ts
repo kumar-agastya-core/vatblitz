@@ -167,6 +167,7 @@ export const de = {
       categories: "Kategorien",
       contacts: "Kontakte",
       runs: "Läufe",
+      notes: "Notizen",
     },
     contactsOpenSuffix: "offen",
     masterData: {
@@ -178,6 +179,17 @@ export const de = {
       ownVatId: "Eigene USt-IdNr.",
       ownIbans: "Eigene IBANs (kommagetrennt)",
       selectPlaceholder: "Wählen …",
+      monthlyFee: "Monatliche Gebühr (€)",
+      monthlyFeeHint: "Für die Margen-Auswertung — wird nirgends abgerechnet, nur verglichen.",
+    },
+    notes: {
+      addTitle: "Interne Notiz hinzufügen",
+      placeholder: "Nur für dich sichtbar — nie für den Mandanten.",
+      save: "Notiz speichern",
+      addFailed: "Notiz konnte nicht gespeichert werden",
+      listTitle: "Notizen ({{count}})",
+      emptyTitle: "Noch keine Notizen",
+      emptyDescription: "Notizen werden mit Zeitstempel und Verfasser gespeichert.",
     },
     connection: {
       title: "Lexware-Verbindung",
@@ -640,6 +652,16 @@ export const de = {
       cacheRate: "Cache-Quote",
       avgCost: "Ø Kosten/Beleg",
       totalCost: "Kosten gesamt",
+    },
+    marginTitle: "Marge je Mandant",
+    marginEmptyTitle: "Keine Gebühren hinterlegt",
+    marginEmptyDescription:
+      "Trage im Mandanten unter Stammdaten eine monatliche Gebühr ein, um die Marge zu sehen.",
+    marginTable: {
+      cost: "KI-Kosten (Zeitraum)",
+      fee: "Monatliche Gebühr",
+      margin: "Marge",
+      noFee: "Keine Gebühr hinterlegt",
     },
   },
   audit: {

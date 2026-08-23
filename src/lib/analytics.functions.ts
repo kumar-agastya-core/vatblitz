@@ -19,10 +19,11 @@ export const getAnalytics = createServerFn({ method: "GET" })
         .gte("created_at", data.from)
         .lte("created_at", data.to)
         .limit(5000),
-      supabase.from("clients").select("id, name"),
+      supabase.from("clients").select("id, name, monthly_fee"),
     ]);
     if (itemsRes.error) throw new Error(itemsRes.error.message);
     const names = new Map((clientsRes.data ?? []).map((c) => [c.id, c.name]));
+    const fees = new Map((clientsRes.data ?? []).map((c) => [c.id, c.monthly_fee]));
 
     const dayMap = new Map<string, { cache: number; filtered: number; wide: number }>();
     const clientMap = new Map<
@@ -68,14 +69,22 @@ export const getAnalytics = createServerFn({ method: "GET" })
           v.wide * tierCost("wide"),
       }));
 
-    const byClient = Array.from(clientMap.entries()).map(([clientId, v]) => ({
-      clientId,
-      clientName: v.clientName,
-      vouchers: v.vouchers,
-      cacheRate: v.vouchers > 0 ? v.cheap / v.vouchers : null,
-      avgCost: v.vouchers > 0 ? v.cost / v.vouchers : 0,
-      totalCost: v.cost,
-    }));
+    const byClient = Array.from(clientMap.entries()).map(([clientId, v]) => {
+      const monthlyFee = fees.get(clientId) ?? null;
+      return {
+        clientId,
+        clientName: v.clientName,
+        vouchers: v.vouchers,
+        cacheRate: v.vouchers > 0 ? v.cheap / v.vouchers : null,
+        avgCost: v.vouchers > 0 ? v.cost / v.vouchers : 0,
+        totalCost: v.cost,
+        monthlyFee,
+        marginPct:
+          monthlyFee != null && monthlyFee > 0
+            ? Math.round(((monthlyFee - v.cost) / monthlyFee) * 100)
+            : null,
+      };
+    });
 
     return {
       daily,

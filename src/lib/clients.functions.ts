@@ -10,12 +10,7 @@ import {
   testLexwareConnection,
   type LexwareContact,
 } from "./lexware.server";
-import type {
-  ClientDetail,
-  ClientListRow,
-  Contact,
-  PendingContact,
-} from "./types";
+import type { ClientDetail, ClientListRow, Contact, PendingContact } from "./types";
 
 const lexwareContactSchema = z.object({
   id: z.string(),
@@ -62,7 +57,7 @@ export const listClients = createServerFn({ method: "GET" })
     todayStart.setHours(0, 0, 0, 0);
     const todayIso = todayStart.toISOString();
 
-    const [clientsRes, itemsRes, excRes, runsRes] = await Promise.all([
+    const [clientsRes, itemsRes, excRes, runsRes, credRes] = await Promise.all([
       supabase.from("clients").select("*").order("name"),
       supabase
         .from("run_items")
@@ -74,6 +69,7 @@ export const listClients = createServerFn({ method: "GET" })
         .select("client_id, started_at")
         .order("started_at", { ascending: false })
         .limit(1000),
+      supabase.from("client_lexware_credentials").select("client_id, last_verify_status"),
     ]);
     if (clientsRes.error) throw new Error(clientsRes.error.message);
 
@@ -96,18 +92,54 @@ export const listClients = createServerFn({ method: "GET" })
     for (const run of runsRes.data ?? []) {
       if (!lastRunBy.has(run.client_id)) lastRunBy.set(run.client_id, run.started_at);
     }
+    const credentialStatusBy = new Map<string, string>();
+    for (const cred of credRes.data ?? []) {
+      credentialStatusBy.set(cred.client_id, cred.last_verify_status);
+    }
 
-    return (clientsRes.data ?? []).map((c) => {
+    const rows = (clientsRes.data ?? []).map((c) => {
       const tiers = tierBy.get(c.id);
+      const openExceptions = openBy.get(c.id) ?? 0;
+      const credentialStatus = credentialStatusBy.get(c.id) ?? null;
       return {
         ...c,
         bookedToday: bookedBy.get(c.id) ?? 0,
-        openExceptions: openBy.get(c.id) ?? 0,
+        openExceptions,
         cacheHitRate: tiers && tiers.total > 0 ? tiers.cache / tiers.total : null,
         lastRunAt: lastRunBy.get(c.id) ?? null,
+        credentialStatus,
+        riskScore: clientRiskScore({
+          status: c.status,
+          openExceptions,
+          credentialFailed: credentialStatus === "failed",
+        }),
       };
     });
+
+    // Needs-attention clients float to the top: broken connection + open
+    // exceptions first, then broken connection alone, then open exceptions,
+    // then onboarding, then paused, then everything healthy. Ties break by
+    // most recently active.
+    return rows.sort((a, b) => {
+      const diff = a.riskScore - b.riskScore;
+      if (diff !== 0) return diff;
+      return (b.lastRunAt ?? "").localeCompare(a.lastRunAt ?? "");
+    });
   });
+
+function clientRiskScore(input: {
+  status: string;
+  openExceptions: number;
+  credentialFailed: boolean;
+}): number {
+  const { status, openExceptions, credentialFailed } = input;
+  if (credentialFailed && openExceptions > 0) return 0;
+  if (credentialFailed) return 1;
+  if (openExceptions > 0) return 2;
+  if (status === "onboarding") return 3;
+  if (status === "paused") return 4;
+  return 5;
+}
 
 export const getClientDetail = createServerFn({ method: "GET" })
   .middleware([requireSupabaseAuth])
@@ -125,7 +157,9 @@ export const getClientDetail = createServerFn({ method: "GET" })
     const [credRes, profileRes] = await Promise.all([
       supabase
         .from("client_lexware_credentials")
-        .select("id, lexware_api_key_encrypted, last_verified_at, last_verify_status, last_verify_error")
+        .select(
+          "id, lexware_api_key_encrypted, last_verified_at, last_verify_status, last_verify_error",
+        )
         .eq("client_id", data.id)
         .maybeSingle(),
       supabase.from("client_profiles").select("*").eq("client_id", data.id).maybeSingle(),
@@ -157,9 +191,7 @@ export const getClientDetail = createServerFn({ method: "GET" })
 
 export const testApiKey = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
-  .inputValidator((input: unknown) =>
-    z.object({ apiKey: z.string().min(8) }).parse(input),
-  )
+  .inputValidator((input: unknown) => z.object({ apiKey: z.string().min(8) }).parse(input))
   .handler(async ({ data }) => {
     try {
       return await testLexwareConnection(data.apiKey);
@@ -170,34 +202,30 @@ export const testApiKey = createServerFn({ method: "POST" })
 
 export const previewContactsImport = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
-  .inputValidator((input: unknown) =>
-    z.object({ apiKey: z.string().min(8) }).parse(input),
-  )
-  .handler(
-    async ({ data }): Promise<{ contacts: LexwareContact[]; duplicates: string[][] }> => {
-      const contacts = await fetchLexwareContacts(data.apiKey);
-      const byName = new Map<string, LexwareContact[]>();
-      for (const c of contacts) {
-        const key = c.name.trim().toLowerCase();
-        byName.set(key, [...(byName.get(key) ?? []), c]);
+  .inputValidator((input: unknown) => z.object({ apiKey: z.string().min(8) }).parse(input))
+  .handler(async ({ data }): Promise<{ contacts: LexwareContact[]; duplicates: string[][] }> => {
+    const contacts = await fetchLexwareContacts(data.apiKey);
+    const byName = new Map<string, LexwareContact[]>();
+    for (const c of contacts) {
+      const key = c.name.trim().toLowerCase();
+      byName.set(key, [...(byName.get(key) ?? []), c]);
+    }
+    const duplicates: string[][] = [];
+    const dupeIds = new Set<string>();
+    for (const group of byName.values()) {
+      if (group.length > 1) {
+        duplicates.push(group.map((g) => g.id));
+        for (const g of group) dupeIds.add(g.id);
       }
-      const duplicates: string[][] = [];
-      const dupeIds = new Set<string>();
-      for (const group of byName.values()) {
-        if (group.length > 1) {
-          duplicates.push(group.map((g) => g.id));
-          for (const g of group) dupeIds.add(g.id);
-        }
-      }
-      // Default: keep only the first entry of each duplicate group.
-      const filtered = contacts.filter((c) => {
-        if (!dupeIds.has(c.id)) return true;
-        const group = byName.get(c.name.trim().toLowerCase());
-        return group?.[0]?.id === c.id;
-      });
-      return { contacts: filtered, duplicates };
-    },
-  );
+    }
+    // Default: keep only the first entry of each duplicate group.
+    const filtered = contacts.filter((c) => {
+      if (!dupeIds.has(c.id)) return true;
+      const group = byName.get(c.name.trim().toLowerCase());
+      return group?.[0]?.id === c.id;
+    });
+    return { contacts: filtered, duplicates };
+  });
 
 export const createClient = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
@@ -214,6 +242,7 @@ export const createClient = createServerFn({ method: "POST" })
         categoryIds: z.array(z.string()).default([]),
         schedule: z.string().default("manual_only"),
         activate: z.boolean().default(false),
+        monthlyFee: z.number().nullable().optional(),
         contacts: z.array(lexwareContactSchema).default([]),
       })
       .parse(input),
@@ -232,19 +261,18 @@ export const createClient = createServerFn({ method: "POST" })
         status: data.activate ? "active" : "onboarding",
         automation_schedule: data.schedule,
         zu_pruefen_category_id: data.zuPruefenCategoryId ?? null,
+        monthly_fee: data.monthlyFee ?? null,
       })
       .select()
       .single();
     if (error) throw new Error(error.message);
 
-    const { error: credError } = await supabase
-      .from("client_lexware_credentials")
-      .insert({
-        client_id: client.id,
-        lexware_api_key_encrypted: encrypted,
-        last_verified_at: new Date().toISOString(),
-        last_verify_status: "ok",
-      });
+    const { error: credError } = await supabase.from("client_lexware_credentials").insert({
+      client_id: client.id,
+      lexware_api_key_encrypted: encrypted,
+      last_verified_at: new Date().toISOString(),
+      last_verify_status: "ok",
+    });
     if (credError) throw new Error(credError.message);
 
     const { error: profileError } = await supabase.from("client_profiles").insert({
@@ -254,11 +282,12 @@ export const createClient = createServerFn({ method: "POST" })
     if (profileError) throw new Error(profileError.message);
 
     if (data.contacts.length > 0) {
-      const { error: contactError } = await supabase
-        .from("contacts")
-        .upsert(data.contacts.map((c) => contactInsertRow(client.id, c)), {
+      const { error: contactError } = await supabase.from("contacts").upsert(
+        data.contacts.map((c) => contactInsertRow(client.id, c)),
+        {
           onConflict: "id",
-        });
+        },
+      );
       if (contactError) throw new Error(contactError.message);
     }
 
@@ -284,6 +313,7 @@ export const updateClientSettings = createServerFn({ method: "POST" })
         ownIbans: z.array(z.string()).default([]),
         schedule: z.string().default("manual_only"),
         zuPruefenCategoryId: z.string().nullable().optional(),
+        monthlyFee: z.number().nullable().optional(),
       })
       .parse(input),
   )
@@ -299,6 +329,7 @@ export const updateClientSettings = createServerFn({ method: "POST" })
         own_ibans: data.ownIbans,
         automation_schedule: data.schedule,
         zu_pruefen_category_id: data.zuPruefenCategoryId ?? null,
+        monthly_fee: data.monthlyFee ?? null,
       })
       .eq("id", data.id);
     if (error) throw new Error(error.message);
@@ -363,9 +394,7 @@ export const deleteClient = createServerFn({ method: "POST" })
 
 export const getCategoryProfile = createServerFn({ method: "GET" })
   .middleware([requireSupabaseAuth])
-  .inputValidator((input: unknown) =>
-    z.object({ clientId: z.string().uuid() }).parse(input),
-  )
+  .inputValidator((input: unknown) => z.object({ clientId: z.string().uuid() }).parse(input))
   .handler(async ({ data, context }) => {
     const { supabase } = context;
     const monthStart = new Date();
@@ -402,9 +431,7 @@ export const getCategoryProfile = createServerFn({ method: "GET" })
 export const saveCategoryProfile = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .inputValidator((input: unknown) =>
-    z
-      .object({ clientId: z.string().uuid(), categoryIds: z.array(z.string()) })
-      .parse(input),
+    z.object({ clientId: z.string().uuid(), categoryIds: z.array(z.string()) }).parse(input),
   )
   .handler(async ({ data, context }) => {
     const { supabase } = context;
@@ -428,9 +455,7 @@ export const saveCategoryProfile = createServerFn({ method: "POST" })
 
 export const getTemplateSuggestion = createServerFn({ method: "GET" })
   .middleware([requireSupabaseAuth])
-  .inputValidator((input: unknown) =>
-    z.object({ businessType: z.string().min(1) }).parse(input),
-  )
+  .inputValidator((input: unknown) => z.object({ businessType: z.string().min(1) }).parse(input))
   .handler(async ({ data, context }) => {
     const { data: tpl } = await context.supabase
       .from("business_type_templates")
@@ -442,9 +467,7 @@ export const getTemplateSuggestion = createServerFn({ method: "GET" })
 
 export const listContacts = createServerFn({ method: "GET" })
   .middleware([requireSupabaseAuth])
-  .inputValidator((input: unknown) =>
-    z.object({ clientId: z.string().uuid() }).parse(input),
-  )
+  .inputValidator((input: unknown) => z.object({ clientId: z.string().uuid() }).parse(input))
   .handler(async ({ data, context }): Promise<Contact[]> => {
     const { data: rows, error } = await context.supabase
       .from("contacts")
@@ -457,9 +480,7 @@ export const listContacts = createServerFn({ method: "GET" })
 
 export const listPendingContacts = createServerFn({ method: "GET" })
   .middleware([requireSupabaseAuth])
-  .inputValidator((input: unknown) =>
-    z.object({ clientId: z.string().uuid() }).parse(input),
-  )
+  .inputValidator((input: unknown) => z.object({ clientId: z.string().uuid() }).parse(input))
   .handler(async ({ data, context }): Promise<PendingContact[]> => {
     const { data: rows, error } = await context.supabase
       .from("pending_contacts")
@@ -473,9 +494,7 @@ export const listPendingContacts = createServerFn({ method: "GET" })
 
 export const importContacts = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
-  .inputValidator((input: unknown) =>
-    z.object({ clientId: z.string().uuid() }).parse(input),
-  )
+  .inputValidator((input: unknown) => z.object({ clientId: z.string().uuid() }).parse(input))
   .handler(async ({ data, context }) => {
     const { supabase } = context;
     const { data: cred } = await supabase
@@ -487,11 +506,12 @@ export const importContacts = createServerFn({ method: "POST" })
     const apiKey = await decryptSecret(cred.lexware_api_key_encrypted);
     const contacts = await fetchLexwareContacts(apiKey);
     if (contacts.length > 0) {
-      const { error } = await supabase
-        .from("contacts")
-        .upsert(contacts.map((c) => contactInsertRow(data.clientId, c)), {
+      const { error } = await supabase.from("contacts").upsert(
+        contacts.map((c) => contactInsertRow(data.clientId, c)),
+        {
           onConflict: "id",
-        });
+        },
+      );
       if (error) throw new Error(error.message);
     }
     await writeAudit(supabase, {
@@ -506,9 +526,7 @@ export const importContacts = createServerFn({ method: "POST" })
 export const resolvePendingContact = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .inputValidator((input: unknown) =>
-    z
-      .object({ pendingContactId: z.string().uuid(), vatId: z.string().min(4) })
-      .parse(input),
+    z.object({ pendingContactId: z.string().uuid(), vatId: z.string().min(4) }).parse(input),
   )
   .handler(async ({ data, context }) => {
     const { supabase } = context;

@@ -60,6 +60,7 @@ import { replaceCredential, testCredentialNow } from "@/lib/credentials.function
 import { listExceptions } from "@/lib/exceptions.functions";
 import { formatDateTime, formatDuration, formatNumber } from "@/lib/format";
 import { useT } from "@/lib/i18n/use-translation";
+import { addClientNote, listClientNotes } from "@/lib/notes.functions";
 import { listRunItems, listRuns, triggerRun } from "@/lib/runs.functions";
 
 export const Route = createFileRoute("/_authenticated/clients/$id")({
@@ -102,6 +103,8 @@ function ClientDetailPage() {
   const runTrigger = useServerFn(triggerRun);
   const runTestConnection = useServerFn(testCredentialNow);
   const runReplaceCredential = useServerFn(replaceCredential);
+  const fetchNotes = useServerFn(listClientNotes);
+  const runAddNote = useServerFn(addClientNote);
 
   const { data: detail, isLoading } = useQuery({
     queryKey: ["client", id],
@@ -131,6 +134,10 @@ function ClientDetailPage() {
     queryKey: ["pending-contacts", id],
     queryFn: () => fetchPending({ data: { clientId: id } }),
   });
+  const { data: notes } = useQuery({
+    queryKey: ["client-notes", id],
+    queryFn: () => fetchNotes({ data: { clientId: id } }),
+  });
 
   const invalidateAll = async () => {
     await Promise.all([
@@ -141,6 +148,7 @@ function ClientDetailPage() {
       queryClient.invalidateQueries({ queryKey: ["run-items", id] }),
       queryClient.invalidateQueries({ queryKey: ["exceptions", id] }),
       queryClient.invalidateQueries({ queryKey: ["pending-contacts", id] }),
+      queryClient.invalidateQueries({ queryKey: ["client-notes", id] }),
     ]);
   };
 
@@ -151,6 +159,7 @@ function ClientDetailPage() {
     ownVatId: string;
     ownIbans: string;
     schedule: string;
+    monthlyFee: string;
   } | null>(null);
 
   useEffect(() => {
@@ -162,6 +171,7 @@ function ClientDetailPage() {
         ownVatId: detail.client.own_vat_id ?? "",
         ownIbans: detail.client.own_ibans.join(", "),
         schedule: detail.client.automation_schedule,
+        monthlyFee: detail.client.monthly_fee != null ? String(detail.client.monthly_fee) : "",
       });
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -173,6 +183,8 @@ function ClientDetailPage() {
   const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
   const [deleteConfirm, setDeleteConfirm] = useState("");
   const [vatInputs, setVatInputs] = useState<Record<string, string>>({});
+  const [noteBody, setNoteBody] = useState("");
+  const [noteBusy, setNoteBusy] = useState(false);
 
   const handleSaveSettings = async () => {
     if (!form) return;
@@ -191,6 +203,7 @@ function ClientDetailPage() {
             .filter(Boolean),
           schedule: form.schedule,
           zuPruefenCategoryId: detail?.client.zu_pruefen_category_id ?? null,
+          monthlyFee: form.monthlyFee.trim() ? Number(form.monthlyFee.trim()) : null,
         },
       });
       toast.success(t("clientDetail.toasts.saved"));
@@ -256,6 +269,21 @@ function ClientDetailPage() {
       await invalidateAll();
     } catch (error) {
       toast.error(error instanceof Error ? error.message : t("clientDetail.toasts.resolveFailed"));
+    }
+  };
+
+  const handleAddNote = async () => {
+    const body = noteBody.trim();
+    if (!body) return;
+    setNoteBusy(true);
+    try {
+      await runAddNote({ data: { clientId: id, body } });
+      setNoteBody("");
+      await invalidateAll();
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : t("clientDetail.notes.addFailed"));
+    } finally {
+      setNoteBusy(false);
     }
   };
 
@@ -349,6 +377,10 @@ function ClientDetailPage() {
               : ""}
           </TabsTrigger>
           <TabsTrigger value="runs">{t("clientDetail.tabs.runs")}</TabsTrigger>
+          <TabsTrigger value="notes">
+            {t("clientDetail.tabs.notes")}
+            {(notes?.length ?? 0) > 0 ? ` (${notes!.length})` : ""}
+          </TabsTrigger>
         </TabsList>
 
         <TabsContent value="settings" className="mt-4 space-y-4">
@@ -433,6 +465,21 @@ function ClientDetailPage() {
                       value={form.ownIbans}
                       onChange={(e) => setForm({ ...form, ownIbans: e.target.value })}
                     />
+                  </div>
+                  <div className="space-y-2">
+                    <Label>{t("clientDetail.masterData.monthlyFee")}</Label>
+                    <Input
+                      type="number"
+                      inputMode="decimal"
+                      min="0"
+                      step="0.01"
+                      placeholder="0,00"
+                      value={form.monthlyFee}
+                      onChange={(e) => setForm({ ...form, monthlyFee: e.target.value })}
+                    />
+                    <p className="text-xs text-muted-foreground">
+                      {t("clientDetail.masterData.monthlyFeeHint")}
+                    </p>
                   </div>
                 </div>
                 <Button onClick={() => void handleSaveSettings()} disabled={busy}>
@@ -736,6 +783,58 @@ function ClientDetailPage() {
               </a>
             </p>
           )}
+        </TabsContent>
+
+        <TabsContent value="notes" className="mt-4 space-y-4">
+          <Card>
+            <CardHeader>
+              <CardTitle className="text-base">{t("clientDetail.notes.addTitle")}</CardTitle>
+            </CardHeader>
+            <CardContent className="space-y-3">
+              <textarea
+                value={noteBody}
+                onChange={(e) => setNoteBody(e.target.value)}
+                rows={3}
+                placeholder={t("clientDetail.notes.placeholder")}
+                className="flex w-full resize-y rounded-md border border-input bg-transparent px-3 py-2 text-sm shadow-sm outline-none placeholder:text-muted-foreground focus-visible:ring-1 focus-visible:ring-ring"
+              />
+              <Button
+                size="sm"
+                onClick={() => void handleAddNote()}
+                disabled={noteBusy || !noteBody.trim()}
+              >
+                {noteBusy && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
+                {t("clientDetail.notes.save")}
+              </Button>
+            </CardContent>
+          </Card>
+
+          <Card>
+            <CardHeader>
+              <CardTitle className="text-base">
+                {t("clientDetail.notes.listTitle", { count: notes?.length ?? 0 })}
+              </CardTitle>
+            </CardHeader>
+            <CardContent className="p-0">
+              {(notes ?? []).length === 0 ? (
+                <EmptyState
+                  title={t("clientDetail.notes.emptyTitle")}
+                  description={t("clientDetail.notes.emptyDescription")}
+                />
+              ) : (
+                <ul className="divide-y divide-border">
+                  {(notes ?? []).map((n) => (
+                    <li key={n.id} className="px-6 py-4">
+                      <p className="text-sm">{n.body}</p>
+                      <p className="mt-1 text-xs text-muted-foreground">
+                        {n.author} · {formatDateTime(n.created_at)}
+                      </p>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </CardContent>
+          </Card>
         </TabsContent>
       </Tabs>
 
