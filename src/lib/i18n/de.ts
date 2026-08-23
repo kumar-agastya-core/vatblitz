@@ -93,7 +93,7 @@ export const de = {
   auth: {
     meta: {
       title: "Anmelden",
-      description: "Anmeldung zum LexwareAI Admin-Panel.",
+      description: "Anmeldung zum VatBlitz Admin-Panel.",
     },
     adminSuffix: "Admin",
     descriptionLoading: "Lade …",

@@ -95,7 +95,7 @@ export const en: Dictionary = {
   auth: {
     meta: {
       title: "Sign in",
-      description: "Sign in to the LexwareAI admin panel.",
+      description: "Sign in to the VatBlitz admin panel.",
     },
     adminSuffix: "Admin",
     descriptionLoading: "Loading …",

@@ -18,9 +18,9 @@ export const Route = createFileRoute("/auth")({
   head: () => ({
     meta: [
       { title: `Anmelden — ${APP_NAME}` },
-      { name: "description", content: "Anmeldung zum LexwareAI Admin-Panel." },
+      { name: "description", content: "Anmeldung zum VatBlitz Admin-Panel." },
       { property: "og:title", content: `Anmelden — ${APP_NAME}` },
-      { property: "og:description", content: "Anmeldung zum LexwareAI Admin-Panel." },
+      { property: "og:description", content: "Anmeldung zum VatBlitz Admin-Panel." },
     ],
   }),
   component: AuthPage,

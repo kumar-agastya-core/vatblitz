@@ -79,13 +79,13 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()(
     meta: [
       { charSet: "utf-8" },
       { name: "viewport", content: "width=device-width, initial-scale=1" },
-      { title: "LexwareAI – Buchhaltungs-Automatisierung" },
+      { title: "VatBlitz Admin – Buchhaltungs-Automatisierung" },
       {
         name: "description",
         content:
-          "LexwareAI automatisiert die wiederkehrende Lexware-Office-Buchhaltung: KI-gestützte Belegklassifizierung, Kontierungsregeln und GoBD-konforme Nachverfolgung für Steuerkanzleien.",
+          "VatBlitz Admin steuert die automatisierte Lexware-Office-Buchhaltung: KI-gestützte Belegklassifizierung, Kontierungsregeln und GoBD-konforme Nachverfolgung für Mandanten.",
       },
-      { property: "og:title", content: "LexwareAI – Buchhaltungs-Automatisierung" },
+      { property: "og:title", content: "VatBlitz Admin – Buchhaltungs-Automatisierung" },
       {
         property: "og:description",
         content:
@@ -95,6 +95,12 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()(
       { name: "twitter:card", content: "summary_large_image" },
     ],
     links: [
+      { rel: "preconnect", href: "https://fonts.googleapis.com" },
+      { rel: "preconnect", href: "https://fonts.gstatic.com", crossOrigin: "anonymous" },
+      {
+        rel: "stylesheet",
+        href: "https://fonts.googleapis.com/css2?family=Inter+Tight:ital,wght@0,100..900;1,100..900&display=swap",
+      },
       {
         rel: "stylesheet",
         href: appCss,

@@ -1,4 +1,4 @@
-export const APP_NAME = "LexwareAI";
+export const APP_NAME = "VatBlitz";
 
 export const LEGAL_FORMS = [
   "GmbH",
