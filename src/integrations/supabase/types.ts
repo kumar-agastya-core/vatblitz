@@ -242,16 +242,28 @@ export type Database = {
         Row: {
           archived_at: string | null
           automation_schedule: string
+          billing_email: string | null
           business_type: string | null
           city: string | null
+          contact_email: string | null
+          contact_name: string | null
+          contact_phone: string | null
           created_at: string
+          dauerfristverlaengerung: boolean
+          engagement_started_at: string | null
+          filing_frequency: string | null
           id: string
+          last_filing_at: string | null
           legal_form: string | null
           monthly_fee: number | null
           name: string
+          next_vat_deadline: string | null
           own_ibans: string[]
           own_vat_id: string | null
           status: Database["public"]["Enums"]["client_status"]
+          steuerberater_email: string | null
+          steuerberater_name: string | null
+          steuernummer: string | null
           street: string | null
           updated_at: string
           zip: string | null
@@ -260,16 +272,28 @@ export type Database = {
         Insert: {
           archived_at?: string | null
           automation_schedule?: string
+          billing_email?: string | null
           business_type?: string | null
           city?: string | null
+          contact_email?: string | null
+          contact_name?: string | null
+          contact_phone?: string | null
           created_at?: string
+          dauerfristverlaengerung?: boolean
+          engagement_started_at?: string | null
+          filing_frequency?: string | null
           id?: string
+          last_filing_at?: string | null
           legal_form?: string | null
           monthly_fee?: number | null
           name: string
+          next_vat_deadline?: string | null
           own_ibans?: string[]
           own_vat_id?: string | null
           status?: Database["public"]["Enums"]["client_status"]
+          steuerberater_email?: string | null
+          steuerberater_name?: string | null
+          steuernummer?: string | null
           street?: string | null
           updated_at?: string
           zip?: string | null
@@ -278,16 +302,28 @@ export type Database = {
         Update: {
           archived_at?: string | null
           automation_schedule?: string
+          billing_email?: string | null
           business_type?: string | null
           city?: string | null
+          contact_email?: string | null
+          contact_name?: string | null
+          contact_phone?: string | null
           created_at?: string
+          dauerfristverlaengerung?: boolean
+          engagement_started_at?: string | null
+          filing_frequency?: string | null
           id?: string
+          last_filing_at?: string | null
           legal_form?: string | null
           monthly_fee?: number | null
           name?: string
+          next_vat_deadline?: string | null
           own_ibans?: string[]
           own_vat_id?: string | null
           status?: Database["public"]["Enums"]["client_status"]
+          steuerberater_email?: string | null
+          steuerberater_name?: string | null
+          steuernummer?: string | null
           street?: string | null
           updated_at?: string
           zip?: string | null
