@@ -221,8 +221,11 @@ export const de = {
     },
     dangerZone: {
       title: "Gefahrenzone",
-      description: "Löscht den Mandanten inkl. aller Läufe, Ausnahmen und Zugangsdaten.",
-      deleteButton: "Mandant löschen",
+      description:
+        "Archivieren blendet den Mandanten aus der Liste aus — Läufe, Belege und Ausnahmen bleiben erhalten (GoBD-Aufbewahrungspflicht).",
+      deleteButton: "Mandant archivieren",
+      purgeButton: "Endgültig löschen (nur Owner)",
+      purgeHint: "Löscht wirklich alles, unwiderruflich — nur für berechtigte Löschanfragen.",
     },
     pendingContacts: {
       title: "Wartende Kontakte ({{count}})",
@@ -287,8 +290,14 @@ export const de = {
         confirm: "Prüfen & speichern",
       },
       delete: {
-        title: "Mandant endgültig löschen?",
-        description: "Tippe zur Bestätigung den Namen „{{name}}“.",
+        title: "Mandant archivieren?",
+        description: "Tippe zur Bestätigung den Namen „{{name}}“. Daten bleiben erhalten.",
+        confirm: "Archivieren",
+      },
+      purge: {
+        title: "Mandant unwiderruflich löschen?",
+        description:
+          "Tippe zur Bestätigung den Namen „{{name}}“. Löscht Läufe, Belege, Ausnahmen und Zugangsdaten dauerhaft — kann nicht rückgängig gemacht werden.",
         confirm: "Endgültig löschen",
       },
     },
@@ -309,8 +318,10 @@ export const de = {
       connectionFailed: "Verbindung fehlgeschlagen",
       keyUpdated: "API-Schlüssel aktualisiert und geprüft",
       keyFailed: "Schlüssel fehlgeschlagen",
-      clientDeleted: "Mandant gelöscht",
-      deleteFailed: "Löschen fehlgeschlagen",
+      clientDeleted: "Mandant archiviert",
+      deleteFailed: "Archivieren fehlgeschlagen",
+      clientPurged: "Mandant endgültig gelöscht",
+      purgeFailed: "Löschen fehlgeschlagen",
       categoriesSaved: "Kategorien gespeichert",
     },
   },

@@ -14,6 +14,13 @@ type ClientProfileInsert = Database["public"]["Tables"]["client_profiles"]["Inse
 
 // ---- clients ---------------------------------------------------------
 
+// NOTE: does not yet filter out archived clients (`.is("archived_at", null)`)
+// — the archived_at column is added by this same migration, and filtering
+// on a column that doesn't exist yet errors PostgREST's query entirely,
+// silently breaking this list with no error surfaced anywhere (confirmed
+// live before merging). Add that filter in a follow-up once the migration
+// is confirmed published, not bundled into the same window as the column
+// being created.
 export async function listClientRows(supabase: DB) {
   return supabase.from("clients").select("*").order("name");
 }
@@ -49,7 +56,15 @@ export async function getClientNameById(supabase: DB, id: string) {
   return supabase.from("clients").select("name").eq("id", id).maybeSingle();
 }
 
-export async function deleteClientRow(supabase: DB, id: string) {
+/** Soft delete — the default "delete" action from the UI. Reversible by an
+ * operator with direct DB access; there is no UI to un-archive yet. */
+export async function archiveClient(supabase: DB, id: string) {
+  return supabase.from("clients").update({ archived_at: new Date().toISOString() }).eq("id", id);
+}
+
+/** Real, irreversible delete — owner-only, a separate and rarer action from
+ * archiving. Cascades to every table with a client_id foreign key. */
+export async function purgeClientRow(supabase: DB, id: string) {
   return supabase.from("clients").delete().eq("id", id);
 }
 

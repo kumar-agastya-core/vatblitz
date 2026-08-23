@@ -221,8 +221,11 @@ export const en: Dictionary = {
     },
     dangerZone: {
       title: "Danger zone",
-      description: "Deletes the client including all runs, exceptions, and credentials.",
-      deleteButton: "Delete client",
+      description:
+        "Archiving hides the client from the list — runs, vouchers, and exceptions are kept (GoBD retention requirement).",
+      deleteButton: "Archive client",
+      purgeButton: "Delete permanently (owner only)",
+      purgeHint: "Deletes everything, irreversibly — only for a legitimate erasure request.",
     },
     pendingContacts: {
       title: "Pending contacts ({{count}})",
@@ -287,8 +290,14 @@ export const en: Dictionary = {
         confirm: "Verify & save",
       },
       delete: {
+        title: "Archive client?",
+        description: "Type the name “{{name}}” to confirm. Data is kept.",
+        confirm: "Archive",
+      },
+      purge: {
         title: "Permanently delete client?",
-        description: "Type the name “{{name}}” to confirm.",
+        description:
+          "Type the name “{{name}}” to confirm. Permanently deletes runs, vouchers, exceptions, and credentials — cannot be undone.",
         confirm: "Delete permanently",
       },
     },
@@ -309,8 +318,10 @@ export const en: Dictionary = {
       connectionFailed: "Connection failed",
       keyUpdated: "API key updated and verified",
       keyFailed: "Key update failed",
-      clientDeleted: "Client deleted",
-      deleteFailed: "Delete failed",
+      clientDeleted: "Client archived",
+      deleteFailed: "Archiving failed",
+      clientPurged: "Client permanently deleted",
+      purgeFailed: "Delete failed",
       categoriesSaved: "Categories saved",
     },
   },

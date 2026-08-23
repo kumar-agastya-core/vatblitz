@@ -151,6 +151,8 @@ export type Database = {
       };
       clients: {
         Row: {
+          archived_at: string | null;
+          assigned_staff_id: string | null;
           automation_schedule: string;
           billing_email: string | null;
           business_type: string | null;
@@ -180,6 +182,8 @@ export type Database = {
           zu_pruefen_category_id: string | null;
         };
         Insert: {
+          archived_at?: string | null;
+          assigned_staff_id?: string | null;
           automation_schedule?: string;
           billing_email?: string | null;
           business_type?: string | null;
@@ -209,6 +213,8 @@ export type Database = {
           zu_pruefen_category_id?: string | null;
         };
         Update: {
+          archived_at?: string | null;
+          assigned_staff_id?: string | null;
           automation_schedule?: string;
           billing_email?: string | null;
           business_type?: string | null;

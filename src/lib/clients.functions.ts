@@ -4,7 +4,7 @@ import { z } from "zod";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
 import { actorFromClaims, writeAudit } from "./audit.server";
 import {
-  deleteClientRow,
+  archiveClient,
   getClientById,
   getClientDetailCredential,
   getClientNameById,
@@ -15,9 +15,11 @@ import {
   insertClientProfile,
   listClientRows,
   listCredentialStatuses,
+  purgeClientRow,
   updateClient,
   updateClientStatus,
 } from "./data/clients";
+import { requireOwner } from "./staff.server";
 import {
   getBusinessTypeTemplateCategoryIds,
   getEnabledCategoryIds,
@@ -400,6 +402,9 @@ export const setClientStatus = createServerFn({ method: "POST" })
     return { ok: true };
   });
 
+// The default "delete" action from the UI is a soft delete — GoBD requires
+// 10-year retention of bookkeeping records, so a client's booking history
+// can't just disappear the moment they leave, even at their own request.
 export const deleteClient = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .inputValidator((input: unknown) =>
@@ -412,12 +417,38 @@ export const deleteClient = createServerFn({ method: "POST" })
     if (client.name.trim().toLowerCase() !== data.confirmName.trim().toLowerCase()) {
       throw new Error("Der eingegebene Name stimmt nicht mit dem Mandanten überein");
     }
-    const { error } = await deleteClientRow(supabase, data.id);
+    const { error } = await archiveClient(supabase, data.id);
     if (error) throw new Error(error.message);
     await writeAudit(supabase, {
       actor: actorFromClaims(context.claims),
-      action: "client_deleted",
+      action: "client_archived",
       clientId: data.id,
+      detail: { name: client.name },
+    });
+    return { ok: true };
+  });
+
+// Real, irreversible delete. Owner-only, and a separate, rarer action from
+// archiving — for genuine GDPR erasure requests, not routine offboarding.
+export const purgeClient = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
+  .inputValidator((input: unknown) =>
+    z.object({ id: z.string().uuid(), confirmName: z.string().min(1) }).parse(input),
+  )
+  .handler(async ({ data, context }) => {
+    const { supabase, userId } = context;
+    await requireOwner(supabase, userId);
+    const { data: client } = await getClientNameById(supabase, data.id);
+    if (!client) throw new Error("Mandant nicht gefunden");
+    if (client.name.trim().toLowerCase() !== data.confirmName.trim().toLowerCase()) {
+      throw new Error("Der eingegebene Name stimmt nicht mit dem Mandanten überein");
+    }
+    const { error } = await purgeClientRow(supabase, data.id);
+    if (error) throw new Error(error.message);
+    await writeAudit(supabase, {
+      actor: actorFromClaims(context.claims),
+      action: "client_purged",
+      clientId: null,
       detail: { name: client.name },
     });
     return { ok: true };

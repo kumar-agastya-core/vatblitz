@@ -50,6 +50,7 @@ import {
   importContacts,
   listContacts,
   listPendingContacts,
+  purgeClient,
   resolvePendingContact,
   saveCategoryProfile,
   setClientStatus,
@@ -100,6 +101,7 @@ function ClientDetailPage() {
   const runImportContacts = useServerFn(importContacts);
   const runResolvePending = useServerFn(resolvePendingContact);
   const runDelete = useServerFn(deleteClient);
+  const runPurge = useServerFn(purgeClient);
   const runTrigger = useServerFn(triggerRun);
   const runTestConnection = useServerFn(testCredentialNow);
   const runReplaceCredential = useServerFn(replaceCredential);
@@ -212,6 +214,8 @@ function ClientDetailPage() {
   const [keyDialogOpen, setKeyDialogOpen] = useState(false);
   const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
   const [deleteConfirm, setDeleteConfirm] = useState("");
+  const [purgeDialogOpen, setPurgeDialogOpen] = useState(false);
+  const [purgeConfirm, setPurgeConfirm] = useState("");
   const [vatInputs, setVatInputs] = useState<Record<string, string>>({});
   const [noteBody, setNoteBody] = useState("");
   const [noteBusy, setNoteBusy] = useState(false);
@@ -379,6 +383,19 @@ function ClientDetailPage() {
       await navigate({ to: "/clients" });
     } catch (error) {
       toast.error(error instanceof Error ? error.message : t("clientDetail.toasts.deleteFailed"));
+      setBusy(false);
+    }
+  };
+
+  const handlePurge = async () => {
+    if (!detail || purgeConfirm !== detail.client.name) return;
+    setBusy(true);
+    try {
+      await runPurge({ data: { id, confirmName: purgeConfirm } });
+      toast.success(t("clientDetail.toasts.clientPurged"));
+      await navigate({ to: "/clients" });
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : t("clientDetail.toasts.purgeFailed"));
       setBusy(false);
     }
   };
@@ -761,6 +778,19 @@ function ClientDetailPage() {
               <Button variant="destructive" size="sm" onClick={() => setDeleteDialogOpen(true)}>
                 <Trash2 className="mr-2 h-4 w-4" /> {t("clientDetail.dangerZone.deleteButton")}
               </Button>
+              <div className="mt-4 border-t border-border pt-4">
+                <p className="mb-3 text-sm text-muted-foreground">
+                  {t("clientDetail.dangerZone.purgeHint")}
+                </p>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  className="border-destructive/40 text-destructive hover:bg-destructive/10"
+                  onClick={() => setPurgeDialogOpen(true)}
+                >
+                  <Trash2 className="mr-2 h-4 w-4" /> {t("clientDetail.dangerZone.purgeButton")}
+                </Button>
+              </div>
             </CardContent>
           </Card>
         </TabsContent>
@@ -1104,6 +1134,30 @@ function ClientDetailPage() {
               onClick={() => void handleDelete()}
             >
               {t("clientDetail.dialogs.delete.confirm")}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={purgeDialogOpen} onOpenChange={setPurgeDialogOpen}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>{t("clientDetail.dialogs.purge.title")}</DialogTitle>
+            <DialogDescription>
+              {t("clientDetail.dialogs.purge.description", { name: client.name })}
+            </DialogDescription>
+          </DialogHeader>
+          <Input value={purgeConfirm} onChange={(e) => setPurgeConfirm(e.target.value)} />
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setPurgeDialogOpen(false)}>
+              {t("common.cancel")}
+            </Button>
+            <Button
+              variant="destructive"
+              disabled={purgeConfirm !== client.name || busy}
+              onClick={() => void handlePurge()}
+            >
+              {t("clientDetail.dialogs.purge.confirm")}
             </Button>
           </DialogFooter>
         </DialogContent>
