@@ -318,7 +318,7 @@ function NewClientWizard() {
                   <p className="mt-1">
                     {testResult.zuPruefenCategory
                       ? `„Zu prüfen"-Kategorie gefunden: ${testResult.zuPruefenCategory.name}`
-                      : "Keine „Zu prüfen"-Kategorie gefunden — bitte in Lexware anlegen."}
+                      : "Keine „Zu prüfen“-Kategorie gefunden — bitte in Lexware anlegen."}
                   </p>
                 </div>
               )}
