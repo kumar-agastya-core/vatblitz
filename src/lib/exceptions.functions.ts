@@ -2,13 +2,26 @@ import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
 
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
-import type { Database } from "@/integrations/supabase/types";
 import { actorFromClaims, writeAudit } from "./audit.server";
+import { getCredentialApiKeyEncrypted, listClientsIdName } from "./data/clients";
+import {
+  getPendingContactById,
+  getPendingContactsByIds,
+  resolvePendingContactRow,
+  upsertContact,
+} from "./data/contacts";
+import {
+  getExceptionById,
+  getExceptionSummaryById,
+  listExceptions as listExceptionsRows,
+  markExceptionResolvedById,
+  resolveExceptionWithNote,
+} from "./data/exceptions";
+import { getPostingCategoryById } from "./data/categories";
+import { getRunItemsByIds, updateRunItemCategoryFields } from "./data/runs";
 import { decryptSecret } from "./crypto.server";
 import { createLexwareVendorContact } from "./lexware.server";
 import type { ExceptionWithRefs, PendingContact, RunItem } from "./types";
-
-type ExceptionType = Database["public"]["Enums"]["exception_type"];
 
 export const listExceptions = createServerFn({ method: "GET" })
   .middleware([requireSupabaseAuth])
@@ -24,17 +37,9 @@ export const listExceptions = createServerFn({ method: "GET" })
   )
   .handler(async ({ data, context }): Promise<ExceptionWithRefs[]> => {
     const { supabase } = context;
-    let query = supabase
-      .from("exceptions")
-      .select("*")
-      .order("created_at", { ascending: data.order === "oldest" })
-      .limit(500);
-    if (!data.includeResolved) query = query.is("resolved_at", null);
-    if (data.clientId) query = query.eq("client_id", data.clientId);
-    if (data.type) query = query.eq("type", data.type as ExceptionType);
     const [excRes, clientsRes] = await Promise.all([
-      query,
-      supabase.from("clients").select("id, name"),
+      listExceptionsRows(supabase, data),
+      listClientsIdName(supabase),
     ]);
     if (excRes.error) throw new Error(excRes.error.message);
     const names = new Map((clientsRes.data ?? []).map((c) => [c.id, c.name]));
@@ -49,10 +54,10 @@ export const listExceptions = createServerFn({ method: "GET" })
 
     const [pendingRes, itemsRes] = await Promise.all([
       pendingIds.length > 0
-        ? supabase.from("pending_contacts").select("*").in("id", pendingIds)
+        ? getPendingContactsByIds(supabase, pendingIds)
         : Promise.resolve({ data: [] as PendingContact[], error: null }),
       itemIds.length > 0
-        ? supabase.from("run_items").select("*").in("id", itemIds)
+        ? getRunItemsByIds(supabase, itemIds)
         : Promise.resolve({ data: [] as RunItem[], error: null }),
     ]);
 
@@ -85,27 +90,15 @@ export const resolveMissingVat = createServerFn({ method: "POST" })
   )
   .handler(async ({ data, context }) => {
     const { supabase } = context;
-    const { data: exception } = await supabase
-      .from("exceptions")
-      .select("*")
-      .eq("id", data.exceptionId)
-      .maybeSingle();
+    const { data: exception } = await getExceptionById(supabase, data.exceptionId);
     if (!exception) throw new Error("Ausnahme nicht gefunden");
     if (exception.type !== "missing_vat_id" || !exception.reference_id) {
       throw new Error("Diese Ausnahme verweist nicht auf einen fehlenden Kontakt");
     }
-    const { data: pending } = await supabase
-      .from("pending_contacts")
-      .select("*")
-      .eq("id", exception.reference_id)
-      .maybeSingle();
+    const { data: pending } = await getPendingContactById(supabase, exception.reference_id);
     if (!pending) throw new Error("Kontakt-Eintrag nicht gefunden");
 
-    const { data: cred } = await supabase
-      .from("client_lexware_credentials")
-      .select("lexware_api_key_encrypted")
-      .eq("client_id", exception.client_id)
-      .maybeSingle();
+    const { data: cred } = await getCredentialApiKeyEncrypted(supabase, exception.client_id);
     if (!cred) throw new Error("Keine Lexware-Zugangsdaten für diesen Mandanten");
 
     const apiKey = await decryptSecret(cred.lexware_api_key_encrypted);
@@ -114,31 +107,22 @@ export const resolveMissingVat = createServerFn({ method: "POST" })
       vatId: data.vatId,
     });
 
-    await supabase.from("contacts").upsert(
-      {
-        id: created.id,
-        client_id: exception.client_id,
-        name: pending.vendor_name_extracted,
-        vat_id: data.vatId,
-        role_customer: false,
-        role_vendor: true,
-        source: "auto_created",
-        last_synced_at: new Date().toISOString(),
-      },
-      { onConflict: "id" },
-    );
-    await supabase
-      .from("pending_contacts")
-      .update({
-        status: "resolved",
-        resolved_vat_id: data.vatId,
-        resolved_contact_id: created.id,
-      })
-      .eq("id", pending.id);
-    await supabase
-      .from("exceptions")
-      .update({ resolved_at: new Date().toISOString() })
-      .eq("id", exception.id);
+    await upsertContact(supabase, {
+      id: created.id,
+      client_id: exception.client_id,
+      name: pending.vendor_name_extracted,
+      vat_id: data.vatId,
+      role_customer: false,
+      role_vendor: true,
+      source: "auto_created",
+      last_synced_at: new Date().toISOString(),
+    });
+    await resolvePendingContactRow(supabase, pending.id, {
+      status: "resolved",
+      resolved_vat_id: data.vatId,
+      resolved_contact_id: created.id,
+    });
+    await markExceptionResolvedById(supabase, exception.id);
     await writeAudit(supabase, {
       actor: actorFromClaims(context.claims),
       action: "pending_contact_resolved",
@@ -157,29 +141,18 @@ export const resolveLowConfidence = createServerFn({ method: "POST" })
   )
   .handler(async ({ data, context }) => {
     const { supabase } = context;
-    const { data: exception } = await supabase
-      .from("exceptions")
-      .select("*")
-      .eq("id", data.exceptionId)
-      .maybeSingle();
+    const { data: exception } = await getExceptionById(supabase, data.exceptionId);
     if (!exception) throw new Error("Ausnahme nicht gefunden");
-    const { data: category } = await supabase
-      .from("posting_categories")
-      .select("id, name")
-      .eq("id", data.categoryId)
-      .maybeSingle();
+    const { data: category } = await getPostingCategoryById(supabase, data.categoryId);
     if (!category) throw new Error("Kategorie nicht gefunden");
 
     if (exception.reference_id) {
-      await supabase
-        .from("run_items")
-        .update({ category_id: category.id, category_name: category.name })
-        .eq("id", exception.reference_id);
+      await updateRunItemCategoryFields(supabase, exception.reference_id, {
+        categoryId: category.id,
+        categoryName: category.name,
+      });
     }
-    await supabase
-      .from("exceptions")
-      .update({ resolved_at: new Date().toISOString() })
-      .eq("id", exception.id);
+    await markExceptionResolvedById(supabase, exception.id);
     await writeAudit(supabase, {
       actor: actorFromClaims(context.claims),
       action: "exception_resolved",
@@ -198,19 +171,13 @@ export const markExceptionResolved = createServerFn({ method: "POST" })
   )
   .handler(async ({ data, context }) => {
     const { supabase } = context;
-    const { data: exception } = await supabase
-      .from("exceptions")
-      .select("id, client_id, type")
-      .eq("id", data.exceptionId)
-      .maybeSingle();
+    const { data: exception } = await getExceptionSummaryById(supabase, data.exceptionId);
     if (!exception) throw new Error("Ausnahme nicht gefunden");
-    const { error } = await supabase
-      .from("exceptions")
-      .update({
-        resolved_at: new Date().toISOString(),
-        resolved_by_note: data.note ?? null,
-      })
-      .eq("id", data.exceptionId);
+    const { error } = await resolveExceptionWithNote(
+      supabase,
+      data.exceptionId,
+      data.note ?? null,
+    );
     if (error) throw new Error(error.message);
     await writeAudit(supabase, {
       actor: actorFromClaims(context.claims),
