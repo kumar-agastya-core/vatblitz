@@ -8,8 +8,8 @@ type ExceptionType = Database["public"]["Enums"]["exception_type"];
 export async function listExceptions(
   supabase: DB,
   filters: {
-    clientId?: string;
-    type?: string;
+    clientId?: string | undefined;
+    type?: string | undefined;
     order: "oldest" | "newest";
     includeResolved: boolean;
   },
@@ -34,10 +34,7 @@ export async function getExceptionSummaryById(supabase: DB, id: string) {
 }
 
 export async function markExceptionResolvedById(supabase: DB, id: string) {
-  return supabase
-    .from("exceptions")
-    .update({ resolved_at: new Date().toISOString() })
-    .eq("id", id);
+  return supabase.from("exceptions").update({ resolved_at: new Date().toISOString() }).eq("id", id);
 }
 
 export async function resolveExceptionWithNote(supabase: DB, id: string, note: string | null) {

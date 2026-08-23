@@ -70,13 +70,8 @@ export const listExceptions = createServerFn({ method: "GET" })
         ...e,
         clientName: names.get(e.client_id) ?? "Unbekannt",
         pendingContact:
-          isPendingRef && e.reference_id
-            ? (pendingBy.get(e.reference_id) ?? null)
-            : null,
-        runItem:
-          !isPendingRef && e.reference_id
-            ? (itemBy.get(e.reference_id) ?? null)
-            : null,
+          isPendingRef && e.reference_id ? (pendingBy.get(e.reference_id) ?? null) : null,
+        runItem: !isPendingRef && e.reference_id ? (itemBy.get(e.reference_id) ?? null) : null,
       };
     });
   });
@@ -84,9 +79,7 @@ export const listExceptions = createServerFn({ method: "GET" })
 export const resolveMissingVat = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .inputValidator((input: unknown) =>
-    z
-      .object({ exceptionId: z.string().uuid(), vatId: z.string().min(4) })
-      .parse(input),
+    z.object({ exceptionId: z.string().uuid(), vatId: z.string().min(4) }).parse(input),
   )
   .handler(async ({ data, context }) => {
     const { supabase } = context;
@@ -135,9 +128,7 @@ export const resolveMissingVat = createServerFn({ method: "POST" })
 export const resolveLowConfidence = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .inputValidator((input: unknown) =>
-    z
-      .object({ exceptionId: z.string().uuid(), categoryId: z.string().min(1) })
-      .parse(input),
+    z.object({ exceptionId: z.string().uuid(), categoryId: z.string().min(1) }).parse(input),
   )
   .handler(async ({ data, context }) => {
     const { supabase } = context;
@@ -165,19 +156,13 @@ export const resolveLowConfidence = createServerFn({ method: "POST" })
 export const markExceptionResolved = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .inputValidator((input: unknown) =>
-    z
-      .object({ exceptionId: z.string().uuid(), note: z.string().optional() })
-      .parse(input),
+    z.object({ exceptionId: z.string().uuid(), note: z.string().optional() }).parse(input),
   )
   .handler(async ({ data, context }) => {
     const { supabase } = context;
     const { data: exception } = await getExceptionSummaryById(supabase, data.exceptionId);
     if (!exception) throw new Error("Ausnahme nicht gefunden");
-    const { error } = await resolveExceptionWithNote(
-      supabase,
-      data.exceptionId,
-      data.note ?? null,
-    );
+    const { error } = await resolveExceptionWithNote(supabase, data.exceptionId, data.note ?? null);
     if (error) throw new Error(error.message);
     await writeAudit(supabase, {
       actor: actorFromClaims(context.claims),

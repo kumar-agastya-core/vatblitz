@@ -10,7 +10,12 @@ type RunItemOutcome = Database["public"]["Enums"]["run_item_outcome"];
 
 export async function listRuns(
   supabase: DB,
-  filters: { clientId?: string; status?: string; from?: string; to?: string },
+  filters: {
+    clientId?: string | undefined;
+    status?: string | undefined;
+    from?: string | undefined;
+    to?: string | undefined;
+  },
 ) {
   let query = supabase
     .from("pipeline_runs")
@@ -62,7 +67,11 @@ export async function listRecentRunsForLastRun(supabase: DB) {
 
 export async function listRunItems(
   supabase: DB,
-  filters: { runId?: string; clientId?: string; outcome?: string },
+  filters: {
+    runId?: string | undefined;
+    clientId?: string | undefined;
+    outcome?: string | undefined;
+  },
 ) {
   let query = supabase
     .from("run_items")

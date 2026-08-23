@@ -8,10 +8,8 @@ import type { Client } from "@/lib/types";
 type DB = SupabaseClient<Database>;
 type ClientInsert = Database["public"]["Tables"]["clients"]["Insert"];
 type ClientUpdate = Database["public"]["Tables"]["clients"]["Update"];
-type ClientCredentialInsert =
-  Database["public"]["Tables"]["client_lexware_credentials"]["Insert"];
-type ClientCredentialUpdate =
-  Database["public"]["Tables"]["client_lexware_credentials"]["Update"];
+type ClientCredentialInsert = Database["public"]["Tables"]["client_lexware_credentials"]["Insert"];
+type ClientCredentialUpdate = Database["public"]["Tables"]["client_lexware_credentials"]["Update"];
 type ClientProfileInsert = Database["public"]["Tables"]["client_profiles"]["Insert"];
 
 // ---- clients ---------------------------------------------------------
@@ -125,9 +123,7 @@ export async function updateCredentialVerification(
 }
 
 export async function upsertCredential(supabase: DB, row: ClientCredentialInsert) {
-  return supabase
-    .from("client_lexware_credentials")
-    .upsert(row, { onConflict: "client_id" });
+  return supabase.from("client_lexware_credentials").upsert(row, { onConflict: "client_id" });
 }
 
 /** Used by category sync: all creds, or scoped to one client. */

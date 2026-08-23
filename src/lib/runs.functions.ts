@@ -90,9 +90,7 @@ export const listRunItems = createServerFn({ method: "GET" })
 
 export const rebookItem = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
-  .inputValidator((input: unknown) =>
-    z.object({ itemId: z.string().uuid() }).parse(input),
-  )
+  .inputValidator((input: unknown) => z.object({ itemId: z.string().uuid() }).parse(input))
   .handler(async ({ data, context }) => {
     const { supabase } = context;
     const { data: item } = await getRunItemSummaryById(supabase, data.itemId);

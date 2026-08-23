@@ -18,7 +18,12 @@ export async function insertAuditLogRow(
 
 export async function listAuditLogRows(
   supabase: DB,
-  filters: { from?: string; to?: string; action?: string; clientId?: string },
+  filters: {
+    from?: string | undefined;
+    to?: string | undefined;
+    action?: string | undefined;
+    clientId?: string | undefined;
+  },
 ) {
   let query = supabase
     .from("audit_log")

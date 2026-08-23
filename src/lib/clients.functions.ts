@@ -3,6 +3,40 @@ import { z } from "zod";
 
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
 import { actorFromClaims, writeAudit } from "./audit.server";
+import {
+  deleteClientRow,
+  getClientById,
+  getClientDetailCredential,
+  getClientNameById,
+  getClientProfile,
+  getCredentialApiKeyEncrypted,
+  insertClient,
+  insertClientCredential,
+  insertClientProfile,
+  listClientRows,
+  listCredentialStatuses,
+  updateClient,
+  updateClientStatus,
+} from "./data/clients";
+import {
+  getBusinessTypeTemplateCategoryIds,
+  getEnabledCategoryIds,
+  listPostingCategories,
+  upsertClientProfileCategories,
+} from "./data/categories";
+import {
+  getPendingContactById,
+  listContactsForClient,
+  listWaitingPendingContacts,
+  resolvePendingContactRow,
+  upsertContact,
+  upsertContacts,
+} from "./data/contacts";
+import {
+  resolveMissingVatExceptionsByReference,
+  listOpenExceptionClientIds,
+} from "./data/exceptions";
+import { listRecentRunsForLastRun, listRunItemCategoryUsage, listRunItemsToday } from "./data/runs";
 import { decryptSecret, encryptSecret, maskSecret } from "./crypto.server";
 import {
   createLexwareVendorContact,
@@ -58,18 +92,11 @@ export const listClients = createServerFn({ method: "GET" })
     const todayIso = todayStart.toISOString();
 
     const [clientsRes, itemsRes, excRes, runsRes, credRes] = await Promise.all([
-      supabase.from("clients").select("*").order("name"),
-      supabase
-        .from("run_items")
-        .select("client_id, outcome, classification_tier")
-        .gte("created_at", todayIso),
-      supabase.from("exceptions").select("client_id").is("resolved_at", null),
-      supabase
-        .from("pipeline_runs")
-        .select("client_id, started_at")
-        .order("started_at", { ascending: false })
-        .limit(1000),
-      supabase.from("client_lexware_credentials").select("client_id, last_verify_status"),
+      listClientRows(supabase),
+      listRunItemsToday(supabase, todayIso),
+      listOpenExceptionClientIds(supabase),
+      listRecentRunsForLastRun(supabase),
+      listCredentialStatuses(supabase),
     ]);
     if (clientsRes.error) throw new Error(clientsRes.error.message);
 
@@ -146,23 +173,13 @@ export const getClientDetail = createServerFn({ method: "GET" })
   .inputValidator((input: unknown) => z.object({ id: z.string().uuid() }).parse(input))
   .handler(async ({ data, context }): Promise<ClientDetail> => {
     const { supabase } = context;
-    const { data: client, error } = await supabase
-      .from("clients")
-      .select("*")
-      .eq("id", data.id)
-      .maybeSingle();
+    const { data: client, error } = await getClientById(supabase, data.id);
     if (error) throw new Error(error.message);
     if (!client) throw new Error("Mandant nicht gefunden");
 
     const [credRes, profileRes] = await Promise.all([
-      supabase
-        .from("client_lexware_credentials")
-        .select(
-          "id, lexware_api_key_encrypted, last_verified_at, last_verify_status, last_verify_error",
-        )
-        .eq("client_id", data.id)
-        .maybeSingle(),
-      supabase.from("client_profiles").select("*").eq("client_id", data.id).maybeSingle(),
+      getClientDetailCredential(supabase, data.id),
+      getClientProfile(supabase, data.id),
     ]);
 
     let maskedKey: string | null = null;
@@ -250,24 +267,20 @@ export const createClient = createServerFn({ method: "POST" })
   .handler(async ({ data, context }) => {
     const { supabase } = context;
     const encrypted = await encryptSecret(data.apiKey);
-    const { data: client, error } = await supabase
-      .from("clients")
-      .insert({
-        name: data.name,
-        legal_form: data.legalForm || null,
-        business_type: data.businessType || null,
-        own_vat_id: data.ownVatId || null,
-        own_ibans: data.ownIbans,
-        status: data.activate ? "active" : "onboarding",
-        automation_schedule: data.schedule,
-        zu_pruefen_category_id: data.zuPruefenCategoryId ?? null,
-        monthly_fee: data.monthlyFee ?? null,
-      })
-      .select()
-      .single();
+    const { data: client, error } = await insertClient(supabase, {
+      name: data.name,
+      legal_form: data.legalForm || null,
+      business_type: data.businessType || null,
+      own_vat_id: data.ownVatId || null,
+      own_ibans: data.ownIbans,
+      status: data.activate ? "active" : "onboarding",
+      automation_schedule: data.schedule,
+      zu_pruefen_category_id: data.zuPruefenCategoryId ?? null,
+      monthly_fee: data.monthlyFee ?? null,
+    });
     if (error) throw new Error(error.message);
 
-    const { error: credError } = await supabase.from("client_lexware_credentials").insert({
+    const { error: credError } = await insertClientCredential(supabase, {
       client_id: client.id,
       lexware_api_key_encrypted: encrypted,
       last_verified_at: new Date().toISOString(),
@@ -275,18 +288,16 @@ export const createClient = createServerFn({ method: "POST" })
     });
     if (credError) throw new Error(credError.message);
 
-    const { error: profileError } = await supabase.from("client_profiles").insert({
+    const { error: profileError } = await insertClientProfile(supabase, {
       client_id: client.id,
       enabled_category_ids: data.categoryIds,
     });
     if (profileError) throw new Error(profileError.message);
 
     if (data.contacts.length > 0) {
-      const { error: contactError } = await supabase.from("contacts").upsert(
+      const { error: contactError } = await upsertContacts(
+        supabase,
         data.contacts.map((c) => contactInsertRow(client.id, c)),
-        {
-          onConflict: "id",
-        },
       );
       if (contactError) throw new Error(contactError.message);
     }
@@ -319,19 +330,16 @@ export const updateClientSettings = createServerFn({ method: "POST" })
   )
   .handler(async ({ data, context }) => {
     const { supabase } = context;
-    const { error } = await supabase
-      .from("clients")
-      .update({
-        name: data.name,
-        legal_form: data.legalForm || null,
-        business_type: data.businessType || null,
-        own_vat_id: data.ownVatId || null,
-        own_ibans: data.ownIbans,
-        automation_schedule: data.schedule,
-        zu_pruefen_category_id: data.zuPruefenCategoryId ?? null,
-        monthly_fee: data.monthlyFee ?? null,
-      })
-      .eq("id", data.id);
+    const { error } = await updateClient(supabase, data.id, {
+      name: data.name,
+      legal_form: data.legalForm || null,
+      business_type: data.businessType || null,
+      own_vat_id: data.ownVatId || null,
+      own_ibans: data.ownIbans,
+      automation_schedule: data.schedule,
+      zu_pruefen_category_id: data.zuPruefenCategoryId ?? null,
+      monthly_fee: data.monthlyFee ?? null,
+    });
     if (error) throw new Error(error.message);
     await writeAudit(supabase, {
       actor: actorFromClaims(context.claims),
@@ -351,10 +359,7 @@ export const setClientStatus = createServerFn({ method: "POST" })
   )
   .handler(async ({ data, context }) => {
     const { supabase } = context;
-    const { error } = await supabase
-      .from("clients")
-      .update({ status: data.status })
-      .eq("id", data.id);
+    const { error } = await updateClientStatus(supabase, data.id, data.status);
     if (error) throw new Error(error.message);
     await writeAudit(supabase, {
       actor: actorFromClaims(context.claims),
@@ -372,16 +377,12 @@ export const deleteClient = createServerFn({ method: "POST" })
   )
   .handler(async ({ data, context }) => {
     const { supabase } = context;
-    const { data: client } = await supabase
-      .from("clients")
-      .select("name")
-      .eq("id", data.id)
-      .maybeSingle();
+    const { data: client } = await getClientNameById(supabase, data.id);
     if (!client) throw new Error("Mandant nicht gefunden");
     if (client.name.trim().toLowerCase() !== data.confirmName.trim().toLowerCase()) {
       throw new Error("Der eingegebene Name stimmt nicht mit dem Mandanten überein");
     }
-    const { error } = await supabase.from("clients").delete().eq("id", data.id);
+    const { error } = await deleteClientRow(supabase, data.id);
     if (error) throw new Error(error.message);
     await writeAudit(supabase, {
       actor: actorFromClaims(context.claims),
@@ -401,18 +402,9 @@ export const getCategoryProfile = createServerFn({ method: "GET" })
     monthStart.setDate(1);
     monthStart.setHours(0, 0, 0, 0);
     const [profileRes, catsRes, itemsRes] = await Promise.all([
-      supabase
-        .from("client_profiles")
-        .select("enabled_category_ids")
-        .eq("client_id", data.clientId)
-        .maybeSingle(),
-      supabase.from("posting_categories").select("*").order("group_name").order("name"),
-      supabase
-        .from("run_items")
-        .select("category_id")
-        .eq("client_id", data.clientId)
-        .gte("created_at", monthStart.toISOString())
-        .not("category_id", "is", null),
+      getEnabledCategoryIds(supabase, data.clientId),
+      listPostingCategories(supabase),
+      listRunItemCategoryUsage(supabase, data.clientId, monthStart.toISOString()),
     ]);
     if (catsRes.error) throw new Error(catsRes.error.message);
     const usage = new Map<string, number>();
@@ -435,13 +427,10 @@ export const saveCategoryProfile = createServerFn({ method: "POST" })
   )
   .handler(async ({ data, context }) => {
     const { supabase } = context;
-    const { error } = await supabase.from("client_profiles").upsert(
-      {
-        client_id: data.clientId,
-        enabled_category_ids: data.categoryIds,
-        updated_at: new Date().toISOString(),
-      },
-      { onConflict: "client_id" },
+    const { error } = await upsertClientProfileCategories(
+      supabase,
+      data.clientId,
+      data.categoryIds,
     );
     if (error) throw new Error(error.message);
     await writeAudit(supabase, {
@@ -457,11 +446,10 @@ export const getTemplateSuggestion = createServerFn({ method: "GET" })
   .middleware([requireSupabaseAuth])
   .inputValidator((input: unknown) => z.object({ businessType: z.string().min(1) }).parse(input))
   .handler(async ({ data, context }) => {
-    const { data: tpl } = await context.supabase
-      .from("business_type_templates")
-      .select("category_ids")
-      .eq("business_type", data.businessType)
-      .maybeSingle();
+    const { data: tpl } = await getBusinessTypeTemplateCategoryIds(
+      context.supabase,
+      data.businessType,
+    );
     return { categoryIds: tpl?.category_ids ?? [] };
   });
 
@@ -469,11 +457,7 @@ export const listContacts = createServerFn({ method: "GET" })
   .middleware([requireSupabaseAuth])
   .inputValidator((input: unknown) => z.object({ clientId: z.string().uuid() }).parse(input))
   .handler(async ({ data, context }): Promise<Contact[]> => {
-    const { data: rows, error } = await context.supabase
-      .from("contacts")
-      .select("*")
-      .eq("client_id", data.clientId)
-      .order("name");
+    const { data: rows, error } = await listContactsForClient(context.supabase, data.clientId);
     if (error) throw new Error(error.message);
     return rows ?? [];
   });
@@ -482,12 +466,7 @@ export const listPendingContacts = createServerFn({ method: "GET" })
   .middleware([requireSupabaseAuth])
   .inputValidator((input: unknown) => z.object({ clientId: z.string().uuid() }).parse(input))
   .handler(async ({ data, context }): Promise<PendingContact[]> => {
-    const { data: rows, error } = await context.supabase
-      .from("pending_contacts")
-      .select("*")
-      .eq("client_id", data.clientId)
-      .eq("status", "waiting")
-      .order("first_seen_at", { ascending: false });
+    const { data: rows, error } = await listWaitingPendingContacts(context.supabase, data.clientId);
     if (error) throw new Error(error.message);
     return rows ?? [];
   });
@@ -497,20 +476,14 @@ export const importContacts = createServerFn({ method: "POST" })
   .inputValidator((input: unknown) => z.object({ clientId: z.string().uuid() }).parse(input))
   .handler(async ({ data, context }) => {
     const { supabase } = context;
-    const { data: cred } = await supabase
-      .from("client_lexware_credentials")
-      .select("lexware_api_key_encrypted")
-      .eq("client_id", data.clientId)
-      .maybeSingle();
+    const { data: cred } = await getCredentialApiKeyEncrypted(supabase, data.clientId);
     if (!cred) throw new Error("Keine Zugangsdaten hinterlegt");
     const apiKey = await decryptSecret(cred.lexware_api_key_encrypted);
     const contacts = await fetchLexwareContacts(apiKey);
     if (contacts.length > 0) {
-      const { error } = await supabase.from("contacts").upsert(
+      const { error } = await upsertContacts(
+        supabase,
         contacts.map((c) => contactInsertRow(data.clientId, c)),
-        {
-          onConflict: "id",
-        },
       );
       if (error) throw new Error(error.message);
     }
@@ -530,18 +503,10 @@ export const resolvePendingContact = createServerFn({ method: "POST" })
   )
   .handler(async ({ data, context }) => {
     const { supabase } = context;
-    const { data: pending } = await supabase
-      .from("pending_contacts")
-      .select("*")
-      .eq("id", data.pendingContactId)
-      .maybeSingle();
+    const { data: pending } = await getPendingContactById(supabase, data.pendingContactId);
     if (!pending) throw new Error("Eintrag nicht gefunden");
 
-    const { data: cred } = await supabase
-      .from("client_lexware_credentials")
-      .select("lexware_api_key_encrypted")
-      .eq("client_id", pending.client_id)
-      .maybeSingle();
+    const { data: cred } = await getCredentialApiKeyEncrypted(supabase, pending.client_id);
     if (!cred) throw new Error("Keine Lexware-Zugangsdaten für diesen Mandanten");
 
     const apiKey = await decryptSecret(cred.lexware_api_key_encrypted);
@@ -550,33 +515,22 @@ export const resolvePendingContact = createServerFn({ method: "POST" })
       vatId: data.vatId,
     });
 
-    await supabase.from("contacts").upsert(
-      {
-        id: created.id,
-        client_id: pending.client_id,
-        name: pending.vendor_name_extracted,
-        vat_id: data.vatId,
-        role_customer: false,
-        role_vendor: true,
-        source: "auto_created",
-        last_synced_at: new Date().toISOString(),
-      },
-      { onConflict: "id" },
-    );
-    await supabase
-      .from("pending_contacts")
-      .update({
-        status: "resolved",
-        resolved_vat_id: data.vatId,
-        resolved_contact_id: created.id,
-      })
-      .eq("id", pending.id);
-    await supabase
-      .from("exceptions")
-      .update({ resolved_at: new Date().toISOString() })
-      .eq("type", "missing_vat_id")
-      .eq("reference_id", pending.id)
-      .is("resolved_at", null);
+    await upsertContact(supabase, {
+      id: created.id,
+      client_id: pending.client_id,
+      name: pending.vendor_name_extracted,
+      vat_id: data.vatId,
+      role_customer: false,
+      role_vendor: true,
+      source: "auto_created",
+      last_synced_at: new Date().toISOString(),
+    });
+    await resolvePendingContactRow(supabase, pending.id, {
+      status: "resolved",
+      resolved_vat_id: data.vatId,
+      resolved_contact_id: created.id,
+    });
+    await resolveMissingVatExceptionsByReference(supabase, pending.id);
 
     await writeAudit(supabase, {
       actor: actorFromClaims(context.claims),

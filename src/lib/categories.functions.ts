@@ -49,8 +49,7 @@ export const syncCategories = createServerFn({ method: "POST" })
     const { supabase } = context;
     const { data: creds, error } = await listCredentialsForSync(supabase, data.clientId);
     if (error) throw new Error(error.message);
-    const usable =
-      (creds ?? []).find((c) => c.last_verify_status === "ok") ?? (creds ?? [])[0];
+    const usable = (creds ?? []).find((c) => c.last_verify_status === "ok") ?? (creds ?? [])[0];
     if (!usable) {
       throw new Error(
         "Keine Lexware-Verbindung vorhanden — lege zuerst einen Mandanten mit API-Schlüssel an",

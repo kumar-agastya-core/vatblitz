@@ -15,9 +15,7 @@ export const getSetupStatus = createServerFn({ method: "GET" }).handler(async ()
 
 export const createAdminAccount = createServerFn({ method: "POST" })
   .inputValidator((input: unknown) =>
-    z
-      .object({ email: z.string().email(), password: z.string().min(8) })
-      .parse(input),
+    z.object({ email: z.string().email(), password: z.string().min(8) }).parse(input),
   )
   .handler(async ({ data }) => {
     const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
@@ -26,8 +24,7 @@ export const createAdminAccount = createServerFn({ method: "POST" })
       perPage: 1,
     });
     if (listError) throw new Error("Status konnte nicht geprüft werden");
-    const existing =
-      (list as unknown as { total?: number }).total ?? list?.users?.length ?? 0;
+    const existing = (list as unknown as { total?: number }).total ?? list?.users?.length ?? 0;
     if (existing > 0) throw new Error("Es existiert bereits ein Admin-Konto");
     const { error } = await supabaseAdmin.auth.admin.createUser({
       email: data.email,
