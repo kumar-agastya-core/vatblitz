@@ -59,78 +59,87 @@
   --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
   --color-sidebar-border: var(--sidebar-border);
   --color-sidebar-ring: var(--sidebar-ring);
-  --font-sans: "Inter Tight", ui-sans-serif, system-ui, sans-serif;
+  --font-sans: "Plus Jakarta Sans", ui-sans-serif, system-ui, sans-serif;
+  --shadow-card: 0px 5px 20px rgba(0, 0, 0, 0.06);
 }
 
+/*
+ * PlainAdmin re-skin (Sep 2026): tokens below are ported from
+ * plain-free-bootstrap-admin-template's _variables.scss (hex -> oklch),
+ * not the original shadcn defaults. Primary #365CF5, ink #1A2142, white
+ * card/sidebar surfaces, its success/danger/warning hues. Every shadcn
+ * primitive (button, card, badge, input …) reads these same variables,
+ * so this one file re-themes the whole app — no per-page rewrites needed.
+ */
 :root {
   --radius: 0.625rem;
-  --background: oklch(98.5% 0.001 286.376);
-  --foreground: oklch(16.1% 0.008 285.42);
+  --background: oklch(98.3% 0.005 286.3);
+  --foreground: oklch(26% 0.062 272.4);
   --card: oklch(1 0 0);
-  --card-foreground: oklch(16.1% 0.008 285.42);
+  --card-foreground: oklch(26% 0.062 272.4);
   --popover: oklch(1 0 0);
-  --popover-foreground: oklch(16.1% 0.008 285.42);
-  --primary: oklch(54.9% 0.247 290.985);
-  --primary-foreground: oklch(0.984 0.003 247.858);
-  --secondary: oklch(0.968 0.007 247.896);
-  --secondary-foreground: oklch(16.1% 0.008 285.42);
-  --muted: oklch(0.968 0.007 247.896);
-  --muted-foreground: oklch(56.3% 0.017 285.847);
-  --accent: oklch(95.6% 0.025 301.076);
-  --accent-foreground: oklch(50.5% 0.25 288.73);
-  --destructive: oklch(0.577 0.245 27.325);
-  --destructive-foreground: oklch(0.984 0.003 247.858);
-  --border: oklch(92.7% 0.008 286.241);
-  --input: oklch(92.7% 0.008 286.241);
-  --ring: oklch(54.9% 0.247 290.985);
-  --chart-1: oklch(54.9% 0.247 290.985);
-  --chart-2: oklch(0.696 0.17 162.48);
-  --chart-3: oklch(0.769 0.188 70.08);
-  --chart-4: oklch(66.7% 0.22 21.942);
-  --chart-5: oklch(0.645 0.246 16.439);
+  --popover-foreground: oklch(26% 0.062 272.4);
+  --primary: oklch(54.7% 0.232 267.1);
+  --primary-foreground: oklch(1 0 0);
+  --secondary: oklch(92% 0.015 260.7);
+  --secondary-foreground: oklch(26% 0.062 272.4);
+  --muted: oklch(95.2% 0 89.9);
+  --muted-foreground: oklch(50.8% 0.036 269.4);
+  --accent: oklch(96% 0.019 266);
+  --accent-foreground: oklch(54.7% 0.232 267.1);
+  --destructive: oklch(67.5% 0.203 24.4);
+  --destructive-foreground: oklch(1 0 0);
+  --border: oklch(92% 0.015 260.7);
+  --input: oklch(92% 0.015 260.7);
+  --ring: oklch(54.7% 0.232 267.1);
+  --chart-1: oklch(54.7% 0.232 267.1);
+  --chart-2: oklch(69.6% 0.149 162.5);
+  --chart-3: oklch(84.9% 0.174 91.6);
+  --chart-4: oklch(67.5% 0.203 24.4);
+  --chart-5: oklch(77.6% 0.182 126.8);
   --sidebar: oklch(1 0 0);
-  --sidebar-foreground: oklch(39.4% 0.017 285.607);
-  --sidebar-primary: oklch(54.9% 0.247 290.985);
-  --sidebar-primary-foreground: oklch(0.984 0.003 247.858);
-  --sidebar-accent: oklch(95.6% 0.025 301.076);
-  --sidebar-accent-foreground: oklch(50.5% 0.25 288.73);
-  --sidebar-border: oklch(92.7% 0.008 286.241);
-  --sidebar-ring: oklch(54.9% 0.247 290.985);
+  --sidebar-foreground: oklch(50.8% 0.036 269.4);
+  --sidebar-primary: oklch(54.7% 0.232 267.1);
+  --sidebar-primary-foreground: oklch(1 0 0);
+  --sidebar-accent: oklch(96% 0.019 266);
+  --sidebar-accent-foreground: oklch(54.7% 0.232 267.1);
+  --sidebar-border: oklch(92% 0.015 260.7);
+  --sidebar-ring: oklch(54.7% 0.232 267.1);
 }
 
 .dark {
-  --background: oklch(0.164 0.02 285.42);
-  --foreground: oklch(0.93 0.008 285.5);
-  --card: oklch(0.2 0.025 285.42);
-  --card-foreground: oklch(0.93 0.008 285.5);
-  --popover: oklch(0.2 0.025 285.42);
-  --popover-foreground: oklch(0.93 0.008 285.5);
-  --primary: oklch(0.72 0.19 290.985);
-  --primary-foreground: oklch(0.164 0.02 285.42);
-  --secondary: oklch(0.27 0.025 285.6);
-  --secondary-foreground: oklch(0.93 0.008 285.5);
-  --muted: oklch(0.27 0.025 285.6);
-  --muted-foreground: oklch(0.71 0.02 285.85);
-  --accent: oklch(0.32 0.08 290.985);
-  --accent-foreground: oklch(0.87 0.06 291);
-  --destructive: oklch(0.704 0.191 22.216);
-  --destructive-foreground: oklch(0.984 0.003 247.858);
+  --background: oklch(18.9% 0.074 271.5);
+  --foreground: oklch(0.93 0.015 269);
+  --card: oklch(26% 0.062 272.4);
+  --card-foreground: oklch(0.93 0.015 269);
+  --popover: oklch(26% 0.062 272.4);
+  --popover-foreground: oklch(0.93 0.015 269);
+  --primary: oklch(66.7% 0.176 269.9);
+  --primary-foreground: oklch(18.9% 0.074 271.5);
+  --secondary: oklch(33.1% 0.031 269.5);
+  --secondary-foreground: oklch(0.93 0.015 269);
+  --muted: oklch(33.1% 0.031 269.5);
+  --muted-foreground: oklch(72.4% 0.056 273.4);
+  --accent: oklch(29.9% 0.034 267.9);
+  --accent-foreground: oklch(66.7% 0.176 269.9);
+  --destructive: oklch(67.5% 0.203 24.4);
+  --destructive-foreground: oklch(18.9% 0.074 271.5);
   --border: oklch(1 0 0 / 10%);
   --input: oklch(1 0 0 / 15%);
-  --ring: oklch(0.72 0.19 290.985);
-  --chart-1: oklch(0.72 0.19 290.985);
-  --chart-2: oklch(0.696 0.17 162.48);
-  --chart-3: oklch(0.769 0.188 70.08);
-  --chart-4: oklch(0.667 0.22 21.942);
-  --chart-5: oklch(0.645 0.246 16.439);
-  --sidebar: oklch(0.2 0.025 285.42);
-  --sidebar-foreground: oklch(0.81 0.015 285.6);
-  --sidebar-primary: oklch(0.72 0.19 290.985);
-  --sidebar-primary-foreground: oklch(0.164 0.02 285.42);
-  --sidebar-accent: oklch(0.32 0.08 290.985);
-  --sidebar-accent-foreground: oklch(0.87 0.06 291);
+  --ring: oklch(66.7% 0.176 269.9);
+  --chart-1: oklch(66.7% 0.176 269.9);
+  --chart-2: oklch(69.6% 0.149 162.5);
+  --chart-3: oklch(84.9% 0.174 91.6);
+  --chart-4: oklch(67.5% 0.203 24.4);
+  --chart-5: oklch(77.6% 0.182 126.8);
+  --sidebar: oklch(26% 0.062 272.4);
+  --sidebar-foreground: oklch(72.4% 0.056 273.4);
+  --sidebar-primary: oklch(66.7% 0.176 269.9);
+  --sidebar-primary-foreground: oklch(18.9% 0.074 271.5);
+  --sidebar-accent: oklch(29.9% 0.034 267.9);
+  --sidebar-accent-foreground: oklch(66.7% 0.176 269.9);
   --sidebar-border: oklch(1 0 0 / 10%);
-  --sidebar-ring: oklch(0.72 0.19 290.985);
+  --sidebar-ring: oklch(66.7% 0.176 269.9);
 }
 
 @layer base {
@@ -141,5 +150,13 @@
   body {
     background-color: var(--color-background);
     color: var(--color-foreground);
+  }
+}
+
+/* PlainAdmin-style card shadow — applied via a utility class rather than
+ * baked into the shadcn Card primitive, so pages can opt in/out per card. */
+@layer utilities {
+  .shadow-plain {
+    box-shadow: var(--shadow-card);
   }
 }
