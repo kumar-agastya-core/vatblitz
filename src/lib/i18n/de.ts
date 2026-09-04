@@ -160,6 +160,12 @@ export const de = {
     },
     loading: "Lade Mandant …",
     startRun: "Lauf starten",
+    pendingVouchers: {
+      label: "Belege ausstehend",
+      unavailable: "Belege: nicht verfügbar",
+      tooltipError: "Beleg-Anzahl konnte nicht abgerufen werden: {{error}}",
+      tooltipOk: "Automatisch alle 30 Sekunden aktualisiert",
+    },
     pause: "Pausieren",
     activate: "Aktivieren",
     tabs: {

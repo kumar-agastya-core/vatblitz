@@ -10,7 +10,7 @@ function throttle(): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, REQUEST_DELAY_MS));
 }
 
-type LexwareListResponse<T> = { content?: T[]; totalPages?: number } | T[];
+type LexwareListResponse<T> = { content?: T[]; totalPages?: number; totalElements?: number } | T[];
 
 function extractContent<T>(payload: LexwareListResponse<T>): { items: T[]; totalPages: number } {
   if (Array.isArray(payload)) return { items: payload, totalPages: 1 };
@@ -250,6 +250,19 @@ export async function fetchUncheckedVouchers(apiKey: string): Promise<LexwareVou
     if (page >= totalPages || items.length === 0) break;
   }
   return all;
+}
+
+/** Cheap count-only variant of fetchUncheckedVouchers — one request,
+ * size=1, reads totalElements instead of paginating through everything.
+ * Used for the client detail page's live "bills uploaded" badge, which
+ * polls every 30s and shouldn't pull full voucher data each time. */
+export async function fetchUncheckedVoucherCount(apiKey: string): Promise<number> {
+  const payload = await lexwareFetch<{ totalElements?: number } | unknown[]>(
+    apiKey,
+    "/voucherlist?voucherType=any&voucherStatus=unchecked&page=0&size=1",
+  );
+  if (Array.isArray(payload)) return payload.length;
+  return payload.totalElements ?? 0;
 }
 
 export type LexwareVoucherFile = { id: string };

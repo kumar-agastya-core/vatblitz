@@ -1,7 +1,7 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useServerFn } from "@tanstack/react-start";
-import { Loader2, Play, RefreshCcw, Trash2 } from "lucide-react";
+import { FileText, Loader2, Play, RefreshCcw, Trash2 } from "lucide-react";
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
 
@@ -78,6 +78,7 @@ import {
   updateRunItemCategory,
 } from "@/lib/runs.functions";
 import type { RunItemWithClient } from "@/lib/types";
+import { getPendingVoucherCount } from "@/lib/voucher-count.functions";
 
 export const Route = createFileRoute("/_authenticated/clients/$id")({
   head: () => ({
@@ -133,6 +134,16 @@ function ClientDetailPage() {
   const { data: detail, isLoading } = useQuery({
     queryKey: ["client", id],
     queryFn: () => fetchDetail({ data: { id } }),
+  });
+
+  const fetchPendingVoucherCount = useServerFn(getPendingVoucherCount);
+  // Only worth polling once a Lexware credential exists — otherwise every
+  // 30s we'd just re-confirm "no key configured".
+  const { data: pendingVoucherCount } = useQuery({
+    queryKey: ["pending-voucher-count", id],
+    queryFn: () => fetchPendingVoucherCount({ data: { clientId: id } }),
+    enabled: Boolean(detail?.credential),
+    refetchInterval: 30_000,
   });
   const { data: profile } = useQuery({
     queryKey: ["client-profile", id],
@@ -568,6 +579,26 @@ function ClientDetailPage() {
         description={`${client.legal_form ?? "—"} · ${client.business_type ? t(`constants.businessTypes.${client.business_type}`) : "—"}`}
         actions={
           <div className="flex items-center gap-2">
+            {credential ? (
+              <Badge
+                variant="outline"
+                className="gap-1"
+                title={
+                  pendingVoucherCount?.error
+                    ? t("clientDetail.pendingVouchers.tooltipError", {
+                        error: pendingVoucherCount.error,
+                      })
+                    : t("clientDetail.pendingVouchers.tooltipOk")
+                }
+              >
+                <FileText className="h-3 w-3" />
+                {pendingVoucherCount?.count != null
+                  ? `${pendingVoucherCount.count} ${t("clientDetail.pendingVouchers.label")}`
+                  : pendingVoucherCount?.error
+                    ? t("clientDetail.pendingVouchers.unavailable")
+                    : "…"}
+              </Badge>
+            ) : null}
             <ClientStatusBadge value={client.status} />
             <Button variant="outline" onClick={() => void handleTriggerRun()} disabled={busy}>
               <Play className="mr-2 h-4 w-4" /> {t("clientDetail.startRun")}

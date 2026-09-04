@@ -160,6 +160,12 @@ export const en: Dictionary = {
     },
     loading: "Loading client …",
     startRun: "Start run",
+    pendingVouchers: {
+      label: "Bills pending",
+      unavailable: "Bills: unavailable",
+      tooltipError: "Could not fetch bill count: {{error}}",
+      tooltipOk: "Refreshes automatically every 30 seconds",
+    },
     pause: "Pause",
     activate: "Activate",
     tabs: {
