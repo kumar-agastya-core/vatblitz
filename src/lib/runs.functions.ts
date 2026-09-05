@@ -11,6 +11,7 @@ import {
   insertRun,
   insertRunBare,
   listRunItems as listRunItemsRows,
+  listRunLogs as listRunLogsRows,
   listRuns as listRunsRows,
   updateRunItemCategoryFields,
 } from "./data/runs";
@@ -124,6 +125,19 @@ export const listRunItems = createServerFn({ method: "GET" })
       ...item,
       clientName: names.get(item.client_id) ?? "Unbekannt",
     }));
+  });
+
+/** Step-by-step debug log of one run, for the client Debug tab. Polled
+ * every 2s while the run is "running" — inserts commit live during the
+ * inline pipeline execution, so this shows real-time progress. */
+export const listRunLogs = createServerFn({ method: "GET" })
+  .middleware([requireSupabaseAuth])
+  .inputValidator((input: unknown) => z.object({ runId: z.string().uuid() }).parse(input))
+  .handler(async ({ data, context }) => {
+    const { supabase } = context;
+    const { data: rows, error } = await listRunLogsRows(supabase, data.runId);
+    if (error) throw new Error(error.message);
+    return rows ?? [];
   });
 
 export const rebookItem = createServerFn({ method: "POST" })

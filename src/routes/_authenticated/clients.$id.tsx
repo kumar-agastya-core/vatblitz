@@ -6,6 +6,7 @@ import { useEffect, useState } from "react";
 import { toast } from "sonner";
 
 import { EmptyState, PageHeader } from "@/components/page-header";
+import { RunDebugLog } from "@/components/run-debug-log";
 import {
   ClientStatusBadge,
   InvoiceStatusBadge,
@@ -165,6 +166,10 @@ function ClientDetailPage() {
   const { data: runs } = useQuery({
     queryKey: ["runs", id],
     queryFn: () => fetchRuns({ data: { clientId: id } }),
+    // While a run is in flight (inline in the trigger request), keep the run
+    // list fresh so the Debug tab sees the status flip without a manual reload.
+    refetchInterval: (query) =>
+      (query.state.data ?? []).some((r) => r.status === "running") ? 5_000 : false,
   });
   const { data: items } = useQuery({
     queryKey: ["run-items", id],
@@ -636,6 +641,7 @@ function ClientDetailPage() {
               : ""}
           </TabsTrigger>
           <TabsTrigger value="runs">{t("clientDetail.tabs.runs")}</TabsTrigger>
+          <TabsTrigger value="debug">{t("clientDetail.tabs.debug")}</TabsTrigger>
           <TabsTrigger value="notes">
             {t("clientDetail.tabs.notes")}
             {(notes?.length ?? 0) > 0 ? ` (${notes!.length})` : ""}
@@ -1264,6 +1270,10 @@ function ClientDetailPage() {
               </a>
             </p>
           )}
+        </TabsContent>
+
+        <TabsContent value="debug" className="mt-4">
+          <RunDebugLog runs={runs ?? []} />
         </TabsContent>
 
         <TabsContent value="notes" className="mt-4 space-y-4">

@@ -41,33 +41,78 @@ export type ContactCandidate = {
   role_vendor: boolean | null;
 };
 
-/** Priority: VAT ID exact → IBAN exact → fuzzy name (score ≥ 60). Returns
- * the matched contact id, or null (caller must NOT auto-create — mirrors
- * the Python pipeline's "skip, retry next run" behaviour). */
-export function lookupContact(
+export type ContactLookupDebug = {
+  contactId: string | null;
+  /** Which rung of the ladder matched — null when nothing did. */
+  method: "vat_id" | "iban" | "fuzzy_name" | null;
+  /** Normalised inputs actually compared (after self-exclusion), for the debug log. */
+  normalizedVat: string;
+  normalizedIban: string;
+  normalizedName: string;
+  /** True when the extracted VAT/IBAN was discarded because it matched the client's own. */
+  vatWasOwn: boolean;
+  ibanWasOwn: boolean;
+  /** Best fuzzy-name score seen (threshold 60) and which contact scored it. */
+  bestNameScore: number;
+  bestNameContactId: string | null;
+  candidateCount: number;
+};
+
+/** Priority: VAT ID exact → IBAN exact → fuzzy name (score ≥ 60). Never
+ * auto-creates — mirrors the Python pipeline's "skip, retry next run"
+ * behaviour. Returns the full trace of the decision so the pipeline's
+ * debug log can show exactly why a vendor did or didn't match. */
+export function lookupContactDebug(
   inv: { vendorName: string | null; iban: string | null; vatId: string | null },
   contacts: ContactCandidate[],
   ownVat: string,
   ownIbans: Set<string>,
-): string | null {
+): ContactLookupDebug {
   let invVat = normVat(inv.vatId);
   let invIban = (inv.iban ?? "").replace(/\s/g, "").toUpperCase();
   const invName = normName(inv.vendorName);
 
-  if (invVat && invVat === normVat(ownVat)) invVat = "";
-  if (invIban && ownIbans.has(invIban)) invIban = "";
+  const vatWasOwn = Boolean(invVat && invVat === normVat(ownVat));
+  if (vatWasOwn) invVat = "";
+  const ibanWasOwn = Boolean(invIban && ownIbans.has(invIban));
+  if (ibanWasOwn) invIban = "";
+
+  const base = {
+    normalizedVat: invVat,
+    normalizedIban: invIban,
+    normalizedName: invName,
+    vatWasOwn,
+    ibanWasOwn,
+    candidateCount: contacts.length,
+  };
 
   if (invVat) {
     const hit = contacts.find((c) => normVat(c.vat_id) === invVat);
-    if (hit) return hit.id;
+    if (hit) {
+      return {
+        ...base,
+        contactId: hit.id,
+        method: "vat_id",
+        bestNameScore: 0,
+        bestNameContactId: null,
+      };
+    }
   }
   if (invIban) {
     const hit = contacts.find((c) => (c.iban ?? "").replace(/\s/g, "").toUpperCase() === invIban);
-    if (hit) return hit.id;
+    if (hit) {
+      return {
+        ...base,
+        contactId: hit.id,
+        method: "iban",
+        bestNameScore: 0,
+        bestNameContactId: null,
+      };
+    }
   }
+  let bestId: string | null = null;
+  let bestScore = 0;
   if (invName) {
-    let bestId: string | null = null;
-    let bestScore = 0;
     for (const c of contacts) {
       if (!c.role_vendor) continue;
       const n = normName(c.name);
@@ -87,7 +132,31 @@ export function lookupContact(
         bestId = c.id;
       }
     }
-    if (bestId && bestScore >= 60) return bestId;
+    if (bestId && bestScore >= 60) {
+      return {
+        ...base,
+        contactId: bestId,
+        method: "fuzzy_name",
+        bestNameScore: bestScore,
+        bestNameContactId: bestId,
+      };
+    }
   }
-  return null;
+  return {
+    ...base,
+    contactId: null,
+    method: null,
+    bestNameScore: bestScore,
+    bestNameContactId: bestId,
+  };
+}
+
+/** Backwards-compatible wrapper — just the matched id (or null). */
+export function lookupContact(
+  inv: { vendorName: string | null; iban: string | null; vatId: string | null },
+  contacts: ContactCandidate[],
+  ownVat: string,
+  ownIbans: Set<string>,
+): string | null {
+  return lookupContactDebug(inv, contacts, ownVat, ownIbans).contactId;
 }

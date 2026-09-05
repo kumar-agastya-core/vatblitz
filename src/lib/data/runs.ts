@@ -63,6 +63,19 @@ export async function listRecentRunsForLastRun(supabase: DB) {
     .limit(1000);
 }
 
+// ---- pipeline_run_logs ---------------------------------------------------
+
+/** Full step-by-step debug log of one run, in write order. 2000-row cap is
+ * far above any realistic run (~15 rows per voucher). */
+export async function listRunLogs(supabase: DB, runId: string) {
+  return supabase
+    .from("pipeline_run_logs")
+    .select("*")
+    .eq("run_id", runId)
+    .order("seq", { ascending: true })
+    .limit(2000);
+}
+
 // ---- run_items -----------------------------------------------------------
 
 export async function listRunItems(

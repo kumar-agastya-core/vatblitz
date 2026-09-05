@@ -188,6 +188,33 @@ export const de = {
       runs: "Läufe",
       notes: "Notizen",
       invoices: "Rechnungen",
+      debug: "Debug",
+    },
+    debug: {
+      title: "Pipeline-Protokoll",
+      description:
+        "Jeder Schritt jedes Laufs, in Echtzeit — zum Nachvollziehen, wo genau ein Beleg fehlschlägt.",
+      selectRun: "Lauf wählen",
+      runOptionLabel: "{{date}} — {{status}}",
+      noRuns: "Noch keine Läufe",
+      noRunsDescription:
+        "Starte einen Lauf über „Jetzt ausführen“ — das Protokoll erscheint hier live.",
+      noLogs: "Keine Protokolleinträge für diesen Lauf",
+      noLogsDescription:
+        "Dieser Lauf ist vor der Einführung des Protokolls gelaufen, oder die Datenbank-Migration ist noch nicht veröffentlicht.",
+      live: "Live — aktualisiert alle 2 s",
+      filterAll: "Alle",
+      filterWarnings: "Warnungen",
+      filterErrors: "Fehler",
+      searchPlaceholder: "Suchen (Lieferant, Schritt, Meldung …)",
+      colTime: "Zeit",
+      colStep: "Schritt",
+      colVoucher: "Beleg",
+      colMessage: "Meldung",
+      showDetail: "Details anzeigen",
+      entryCount: "{{shown}} von {{total}} Einträgen",
+      errorCount: "{{count}} Fehler",
+      warnCount: "{{count}} Warnungen",
     },
     contactsOpenSuffix: "offen",
     masterData: {

@@ -16,6 +16,10 @@
 //   7. PUT the voucher (unchecked → open). 403 → locked, treated as skipped.
 //   8. Upload the PDF into client-documents storage, report everything
 //      through the same applyPipelineReport the external webhook uses.
+//
+// Every step writes a `pipeline_run_logs` row (see pipeline-log.server.ts)
+// with the full decision data — visible live in the client's Debug tab and
+// mirrored to the console for `wrangler tail`.
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Database } from "@/integrations/supabase/types";
 
@@ -38,7 +42,8 @@ import {
 } from "@/lib/anthropic.server";
 import { buildPrompt, SYSTEM_PROMPT, stripFences } from "@/lib/pipeline-prompt.server";
 import { mathCheck, buildUpdatePayload, type InvoiceData } from "@/lib/pipeline-tax.server";
-import { lookupContact } from "@/lib/pipeline-contacts.server";
+import { lookupContactDebug } from "@/lib/pipeline-contacts.server";
+import { createRunLogger, errorDetail } from "@/lib/pipeline-log.server";
 import { applyPipelineReport, type ReportPayload } from "@/lib/pipeline-report-apply.server";
 import {
   clientDocumentPath,
@@ -47,20 +52,6 @@ import {
 } from "@/lib/storage.server";
 
 type DB = SupabaseClient<Database>;
-
-// Structured, prefixed console logging — visible live via `wrangler tail`
-// or the Cloudflare dashboard's real-time logs. This is the only trace of
-// a run's progress while it's still in flight (the DB only gets the final
-// report at the end), so every meaningful step logs here.
-function makeLogger(runId: string, clientId: string) {
-  const prefix = `[pipeline ${runId.slice(0, 8)} client=${clientId.slice(0, 8)}]`;
-  return {
-    info: (msg: string, extra?: Record<string, unknown>) =>
-      console.log(prefix, msg, extra ? JSON.stringify(extra) : ""),
-    error: (msg: string, extra?: Record<string, unknown>) =>
-      console.error(prefix, msg, extra ? JSON.stringify(extra) : ""),
-  };
-}
 
 // Base64-encode without Buffer — Uint8Array can be huge (multi-page PDFs),
 // so chunk to stay well under call-stack/argument-count limits.
@@ -146,8 +137,8 @@ export async function runPipelineForClient(
   clientId: string,
   runId: string,
 ): Promise<OrchestratorResult> {
-  const log = makeLogger(runId, clientId);
-  log.info("run started");
+  const log = createRunLogger(supabase, runId, clientId);
+  log.info("setup", "Lauf gestartet");
 
   const startedAt = new Date().toISOString();
   const items: ReportPayload["items"] = [];
@@ -160,36 +151,55 @@ export async function runPipelineForClient(
   let pdfsSkipped = 0;
   let pdfsFailed = 0;
 
-  const fail = async (summary: string): Promise<OrchestratorResult> => {
-    log.error("run failed (setup)", { summary });
+  const fail = async (
+    summary: string,
+    detail?: Record<string, unknown>,
+  ): Promise<OrchestratorResult> => {
+    log.error("setup", `Lauf fehlgeschlagen: ${summary}`, detail);
     exceptions.push({ type: "hard_failure", summary });
-    await applyPipelineReport({
-      clientId,
-      runId,
-      status: "failed",
-      startedAt,
-      finishedAt: new Date().toISOString(),
-      stats: {
-        pdfsFound: 0,
-        pdfsBooked,
-        pdfsSkipped,
-        pdfsFailed,
-        tokensUsedTotal,
-        tokensInputTotal,
-        tokensOutputTotal,
-      },
-      items,
-      pendingContacts,
-      exceptions,
-    });
+    try {
+      await applyPipelineReport({
+        clientId,
+        runId,
+        status: "failed",
+        startedAt,
+        finishedAt: new Date().toISOString(),
+        stats: {
+          pdfsFound: 0,
+          pdfsBooked,
+          pdfsSkipped,
+          pdfsFailed,
+          tokensUsedTotal,
+          tokensInputTotal,
+          tokensOutputTotal,
+        },
+        items,
+        pendingContacts,
+        exceptions,
+      });
+    } catch (e) {
+      log.error("report", "Fehler-Report konnte nicht gespeichert werden", errorDetail(e));
+    }
+    await log.flush();
     return { status: "failed", pdfsFound: 0, pdfsBooked, pdfsSkipped, pdfsFailed };
   };
 
   const anthropicKey = await resolveAnthropicApiKey(supabase);
   if (!anthropicKey) return fail("Kein Claude API-Schlüssel hinterlegt (Einstellungen)");
+  log.info("setup", "Claude API-Schlüssel gefunden");
 
   const { data: client, error: clientErr } = await getClientById(supabase, clientId);
-  if (clientErr || !client) return fail(`Mandant nicht gefunden: ${clientErr?.message ?? ""}`);
+  if (clientErr || !client) {
+    return fail(`Mandant nicht gefunden: ${clientErr?.message ?? ""}`, {
+      dbError: clientErr?.message ?? null,
+    });
+  }
+  log.info("setup", `Mandant geladen: ${client.name}`, {
+    clientName: client.name,
+    status: client.status,
+    ownVatId: client.own_vat_id,
+    ownIbansCount: (client.own_ibans ?? []).length,
+  });
 
   const { data: credRow } = await getCredentialApiKeyEncrypted(supabase, clientId);
   if (!credRow?.lexware_api_key_encrypted) return fail("Kein Lexware-API-Schlüssel hinterlegt");
@@ -197,9 +207,11 @@ export async function runPipelineForClient(
   let apiKey: string;
   try {
     apiKey = await decryptSecret(credRow.lexware_api_key_encrypted);
+    log.info("setup", "Lexware-Schlüssel entschlüsselt");
   } catch (e) {
     return fail(
       `API-Schlüssel konnte nicht entschlüsselt werden: ${e instanceof Error ? e.message : String(e)}`,
+      errorDetail(e),
     );
   }
 
@@ -221,13 +233,18 @@ export async function runPipelineForClient(
     (c) => c.type === "outgo" && (enabledIds.size === 0 || enabledIds.has(c.id)),
   );
   if (outgoCategories.length === 0) {
-    return fail("Keine aktivierten Ausgaben-Kategorien für diesen Mandanten");
+    return fail("Keine aktivierten Ausgaben-Kategorien für diesen Mandanten", {
+      totalCategories: (allCategories ?? []).length,
+      enabledIdsCount: enabledIds.size,
+    });
   }
 
   // ── Vendor rules: global (client_id null) + this client's own ───────────
   const { data: allRules } = await listVendorRules(supabase);
-  const vendorRulesText = (allRules ?? [])
-    .filter((r) => r.client_id === null || r.client_id === clientId)
+  const applicableRules = (allRules ?? []).filter(
+    (r) => r.client_id === null || r.client_id === clientId,
+  );
+  const vendorRulesText = applicableRules
     .map((r) => `${r.vendor_match}: ${r.rule_text}`)
     .join("\n");
 
@@ -244,25 +261,46 @@ export async function runPipelineForClient(
   const validCategoryIds = new Set(outgoCategories.map((c) => c.id));
   validCategoryIds.add(zuPruefenId);
 
+  log.info("setup", "Konfiguration geladen", {
+    claudeModel,
+    enabledOutgoCategories: outgoCategories.length,
+    totalCategories: (allCategories ?? []).length,
+    vendorRules: applicableRules.length,
+    contacts: (contacts ?? []).length,
+    zuPruefenCategoryId: zuPruefenId,
+    promptChars: prompt.length,
+    systemPromptChars: system.length,
+  });
+
   // ── Fetch unchecked vouchers ──────────────────────────────────────────
   let vouchers;
   try {
     vouchers = await fetchUncheckedVouchers(apiKey);
-    log.info("unchecked vouchers fetched", { count: vouchers.length });
+    log.info("fetch_vouchers", `${vouchers.length} offene Belege gefunden`, {
+      count: vouchers.length,
+      voucherIds: vouchers.slice(0, 50).map((v) => v.id),
+    });
   } catch (e) {
     return fail(
       `Beleg-Liste konnte nicht geladen werden: ${e instanceof Error ? e.message : String(e)}`,
+      errorDetail(e),
     );
   }
 
   for (const voucher of vouchers) {
-    const vlog = (msg: string, extra?: Record<string, unknown>) =>
-      log.info(`voucher ${voucher.id.slice(0, 8)}: ${msg}`, extra);
+    const vlog = log.forVoucher(voucher.id);
     try {
-      vlog("step 1/8 fetching voucher detail");
+      vlog.info("voucher_detail", "Schritt 1/8: Beleg-Details laden");
       const detail = await getVoucherDetail(apiKey, voucher.id);
+      vlog.info("voucher_detail", `Beleg-Details geladen (${detail.files.length} Datei(en))`, {
+        filesCount: detail.files.length,
+        fileIds: detail.files.map((f) => f.id),
+      });
       if (detail.files.length === 0) {
-        vlog("no attached file — failed_other");
+        vlog.error(
+          "voucher_detail",
+          "Beleg hat keine angehängte Datei — übersprungen (failed_other)",
+        );
         items.push({
           voucherId: voucher.id,
           outcome: "failed_other",
@@ -275,12 +313,15 @@ export async function runPipelineForClient(
         continue;
       }
 
-      vlog("step 2/8 downloading PDF");
+      vlog.info("download", "Schritt 2/8: PDF herunterladen");
       const pdfBytes = await downloadVoucherFile(apiKey, detail.files[0]!.id);
       const pdfBase64 = bytesToBase64(pdfBytes);
-      vlog("PDF downloaded", { bytes: pdfBytes.length });
+      vlog.info("download", `PDF heruntergeladen (${pdfBytes.length} Bytes)`, {
+        bytes: pdfBytes.length,
+        fileId: detail.files[0]!.id,
+      });
 
-      vlog("step 3/8 calling Claude (extract + classify)", { model: claudeModel });
+      vlog.info("claude", `Schritt 3/8: Claude aufrufen (${claudeModel})`, { model: claudeModel });
       const { text, tokensUsed, inputTokens, outputTokens } = await callClaudeWithPdf({
         apiKey: anthropicKey,
         model: claudeModel,
@@ -291,16 +332,26 @@ export async function runPipelineForClient(
       tokensUsedTotal += tokensUsed;
       tokensInputTotal += inputTokens;
       tokensOutputTotal += outputTokens;
-      vlog("Claude responded", { tokensUsed, inputTokens, outputTokens });
+      vlog.info(
+        "claude",
+        `Claude-Antwort erhalten (${inputTokens} in / ${outputTokens} out Tokens)`,
+        {
+          tokensUsed,
+          inputTokens,
+          outputTokens,
+          rawResponse: text,
+        },
+      );
 
       let parsed: ClaudeExtractedJson;
       try {
         const cleaned = stripFences(text);
         const json: unknown = JSON.parse(cleaned);
         parsed = (Array.isArray(json) ? json[0] : json) as ClaudeExtractedJson;
-      } catch {
-        vlog("Claude response was not valid JSON — failed_parse_error", {
-          preview: text.slice(0, 200),
+      } catch (e) {
+        vlog.error("parse", "Claude-Antwort war kein gültiges JSON — failed_parse_error", {
+          rawResponse: text,
+          ...errorDetail(e),
         });
         items.push({
           voucherId: voucher.id,
@@ -316,16 +367,26 @@ export async function runPipelineForClient(
       }
 
       const inv = parseClaudeInvoice(parsed);
-      vlog("step 4/8 extracted", {
-        vendor: inv.vendorName,
+      vlog.info("parse", `Schritt 4/8: Extrahiert — ${inv.vendorName ?? "unbekannter Lieferant"}`, {
+        vendorName: inv.vendorName,
+        vatId: inv.vatId,
+        iban: inv.iban,
+        taxNumber: inv.taxNumber,
         invoiceNumber: inv.invoiceNumber,
+        invoiceDate: inv.invoiceDate,
+        dueDate: inv.dueDate,
         totalGross: inv.totalGross,
+        totalTax: inv.totalTax,
+        taxItems: inv.taxItems,
+        taxType: inv.taxType,
+        categorySuggestion: inv.categorySuggestion,
       });
 
       const rawCategoryId = (parsed.category_id ?? "").trim().replace(/^"|"$/g, "");
+      const categoryWasValid = validCategoryIds.has(rawCategoryId);
       let categoryId: string;
       let categoryName: string;
-      if (validCategoryIds.has(rawCategoryId)) {
+      if (categoryWasValid) {
         const match = outgoCategories.find((c) => c.id === rawCategoryId);
         categoryId = rawCategoryId;
         categoryName = match?.name ?? "Zu prüfen";
@@ -333,19 +394,52 @@ export async function runPipelineForClient(
         categoryId = zuPruefenId;
         categoryName = "Zu prüfen";
       }
-      vlog("step 5/8 category selected", { categoryId, categoryName });
+      if (!categoryWasValid && rawCategoryId) {
+        vlog.warn(
+          "category",
+          `Schritt 5/8: Claude wählte unbekannte Kategorie-ID — auf "Zu prüfen" gesetzt`,
+          {
+            claudeCategoryId: rawCategoryId,
+            claudeCategoryName: parsed.category_name ?? null,
+            appliedCategoryId: categoryId,
+            appliedCategoryName: categoryName,
+          },
+        );
+      } else {
+        vlog.info("category", `Schritt 5/8: Kategorie gewählt — ${categoryName}`, {
+          claudeCategoryId: rawCategoryId || null,
+          claudeCategoryName: parsed.category_name ?? null,
+          categoryWasValid,
+          appliedCategoryId: categoryId,
+          appliedCategoryName: categoryName,
+        });
+      }
 
       // ── Contact lookup — DB only, no auto-creation ──────────────────
-      const contactId = lookupContact(
+      const lookup = lookupContactDebug(
         { vendorName: inv.vendorName, iban: inv.iban, vatId: inv.vatId },
         contacts ?? [],
         client.own_vat_id ?? "",
         ownIbans,
       );
-      vlog("step 6/8 contact lookup", { contactId });
+      const contactId = lookup.contactId;
+      const matchedContact = contactId ? (contacts ?? []).find((c) => c.id === contactId) : null;
+      vlog.info(
+        "contact",
+        contactId
+          ? `Schritt 6/8: Kontakt gefunden via ${lookup.method} — ${matchedContact?.name ?? contactId}`
+          : "Schritt 6/8: Kein passender Kontakt gefunden",
+        {
+          ...lookup,
+          matchedContactName: matchedContact?.name ?? null,
+        },
+      );
 
       if (!contactId) {
-        vlog("no matching contact — skipped_pending_contact");
+        vlog.warn("contact", "Übersprungen — wartet auf Kontakt (skipped_pending_contact)", {
+          vendorName: inv.vendorName,
+          hint: "Kontakt in Lexware anlegen oder Kontakte synchronisieren, dann erneut ausführen",
+        });
         items.push({
           voucherId: voucher.id,
           vendorName: inv.vendorName ?? undefined,
@@ -372,7 +466,9 @@ export async function runPipelineForClient(
       }
 
       if (!inv.invoiceNumber) {
-        vlog("no invoice number extracted — failed_other");
+        vlog.error("parse", "Keine Rechnungsnummer extrahiert — failed_other", {
+          vendorName: inv.vendorName,
+        });
         items.push({
           voucherId: voucher.id,
           vendorName: inv.vendorName ?? undefined,
@@ -402,10 +498,25 @@ export async function runPipelineForClient(
           net: Math.abs(t.net),
           tax: Math.abs(t.tax),
         }));
+        vlog.info("math", "Gutschrift erkannt — Beträge auf positiv gedreht", {
+          totalGross: inv.totalGross,
+        });
       }
 
       const { ok: mathOk, reason: mathReason } = mathCheck(inv);
-      vlog("step 7/8 math check", { ok: mathOk, reason: mathReason });
+      (mathOk ? vlog.info : vlog.warn)(
+        "math",
+        mathOk
+          ? "Schritt 7/8: Rechenprüfung OK"
+          : `Schritt 7/8: Rechenprüfung fehlgeschlagen — ${mathReason}`,
+        {
+          ok: mathOk,
+          reason: mathReason,
+          totalGross: inv.totalGross,
+          totalTax: inv.totalTax,
+          taxItems: inv.taxItems,
+        },
+      );
 
       const payload = buildUpdatePayload({
         inv,
@@ -418,12 +529,16 @@ export async function runPipelineForClient(
         zuPruefenCategoryId: zuPruefenId,
       });
 
-      vlog("step 8/8 PUT to Lexware (unchecked -> open)");
+      vlog.info("book", "Schritt 8/8: PUT an Lexware (unchecked → open)", {
+        payload: payload as unknown as Record<string, unknown>,
+      });
       try {
         await updateVoucherFull(apiKey, voucher.id, payload);
       } catch (e) {
         if (e instanceof LexwareVoucherLockedError) {
-          vlog("voucher locked (403) — failed_locked", { message: e.message });
+          vlog.warn("book", "Beleg in Lexware gesperrt (403) — failed_locked", {
+            message: e.message,
+          });
           items.push({
             voucherId: voucher.id,
             vendorName: inv.vendorName ?? undefined,
@@ -439,9 +554,10 @@ export async function runPipelineForClient(
           pdfsSkipped++;
           continue;
         }
+        vlog.error("book", "PUT an Lexware fehlgeschlagen", errorDetail(e));
         throw e;
       }
-      vlog("PUT succeeded — booked");
+      vlog.info("book", "PUT erfolgreich — gebucht ✓");
 
       // Upload PDF into client-documents storage; best-effort signed URL.
       let pdfUrl: string | undefined;
@@ -450,12 +566,17 @@ export async function runPipelineForClient(
         await uploadClientDocument(supabase, path, pdfBytes, "application/pdf");
         const { data: signed } = await getSignedDocumentUrl(supabase, path);
         pdfUrl = signed?.signedUrl;
-        vlog("PDF uploaded to storage", { hasSignedUrl: Boolean(pdfUrl) });
+        vlog.info("storage", "PDF im Dokumentenspeicher abgelegt", {
+          path,
+          hasSignedUrl: Boolean(pdfUrl),
+        });
       } catch (e) {
         // Storage upload is best-effort — the voucher is already booked in Lexware.
-        vlog("PDF storage upload failed (non-fatal, voucher already booked)", {
-          error: e instanceof Error ? e.message : String(e),
-        });
+        vlog.warn(
+          "storage",
+          "PDF-Speicherung fehlgeschlagen (nicht kritisch, Beleg bereits gebucht)",
+          errorDetail(e),
+        );
       }
 
       items.push({
@@ -475,7 +596,7 @@ export async function runPipelineForClient(
       });
       pdfsBooked++;
     } catch (e) {
-      vlog("unhandled error — failed_other", { error: e instanceof Error ? e.message : String(e) });
+      vlog.error("book", "Unbehandelter Fehler bei diesem Beleg — failed_other", errorDetail(e));
       items.push({
         voucherId: voucher.id,
         outcome: "failed_other",
@@ -490,27 +611,42 @@ export async function runPipelineForClient(
 
   const status: OrchestratorResult["status"] =
     pdfsFailed > 0 ? "completed_with_errors" : "completed";
-  log.info("run finished", { status, pdfsBooked, pdfsSkipped, pdfsFailed, tokensUsedTotal });
-
-  await applyPipelineReport({
-    clientId,
-    runId,
+  log.info("report", `Lauf beendet: ${status}`, {
     status,
-    startedAt,
-    finishedAt: new Date().toISOString(),
-    stats: {
-      pdfsFound: vouchers.length,
-      pdfsBooked,
-      pdfsSkipped,
-      pdfsFailed,
-      tokensUsedTotal,
-      tokensInputTotal,
-      tokensOutputTotal,
-    },
-    items,
-    pendingContacts,
-    exceptions,
+    pdfsFound: vouchers.length,
+    pdfsBooked,
+    pdfsSkipped,
+    pdfsFailed,
+    tokensUsedTotal,
+    tokensInputTotal,
+    tokensOutputTotal,
   });
+
+  try {
+    await applyPipelineReport({
+      clientId,
+      runId,
+      status,
+      startedAt,
+      finishedAt: new Date().toISOString(),
+      stats: {
+        pdfsFound: vouchers.length,
+        pdfsBooked,
+        pdfsSkipped,
+        pdfsFailed,
+        tokensUsedTotal,
+        tokensInputTotal,
+        tokensOutputTotal,
+      },
+      items,
+      pendingContacts,
+      exceptions,
+    });
+    log.info("report", "Ergebnis-Report gespeichert");
+  } catch (e) {
+    log.error("report", "Ergebnis-Report konnte nicht gespeichert werden", errorDetail(e));
+  }
+  await log.flush();
 
   return { status, pdfsFound: vouchers.length, pdfsBooked, pdfsSkipped, pdfsFailed };
 }
