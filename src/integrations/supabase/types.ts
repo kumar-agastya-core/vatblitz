@@ -40,18 +40,21 @@ export type Database = {
       }
       ai_model_pricing: {
         Row: {
+          created_at: string
           input_usd_per_million: number
           model: string
           output_usd_per_million: number
           updated_at: string
         }
         Insert: {
-          input_usd_per_million: number
+          created_at?: string
+          input_usd_per_million?: number
           model: string
-          output_usd_per_million: number
+          output_usd_per_million?: number
           updated_at?: string
         }
         Update: {
+          created_at?: string
           input_usd_per_million?: number
           model?: string
           output_usd_per_million?: number
