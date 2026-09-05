@@ -38,27 +38,6 @@ export type Database = {
         }
         Relationships: []
       }
-      ai_model_pricing: {
-        Row: {
-          input_usd_per_million: number
-          model: string
-          output_usd_per_million: number
-          updated_at: string
-        }
-        Insert: {
-          input_usd_per_million: number
-          model: string
-          output_usd_per_million: number
-          updated_at?: string
-        }
-        Update: {
-          input_usd_per_million?: number
-          model?: string
-          output_usd_per_million?: number
-          updated_at?: string
-        }
-        Relationships: []
-      }
       audit_log: {
         Row: {
           action: string
@@ -266,7 +245,6 @@ export type Database = {
           billing_email: string | null
           business_type: string | null
           city: string | null
-          claude_model: string | null
           contact_email: string | null
           contact_name: string | null
           contact_phone: string | null
@@ -297,7 +275,6 @@ export type Database = {
           billing_email?: string | null
           business_type?: string | null
           city?: string | null
-          claude_model?: string | null
           contact_email?: string | null
           contact_name?: string | null
           contact_phone?: string | null
@@ -328,7 +305,6 @@ export type Database = {
           billing_email?: string | null
           business_type?: string | null
           city?: string | null
-          claude_model?: string | null
           contact_email?: string | null
           contact_name?: string | null
           contact_phone?: string | null
@@ -563,8 +539,6 @@ export type Database = {
           pdfs_skipped: number
           started_at: string
           status: Database["public"]["Enums"]["run_status"]
-          tokens_input_total: number
-          tokens_output_total: number
           tokens_used_total: number
         }
         Insert: {
@@ -577,8 +551,6 @@ export type Database = {
           pdfs_skipped?: number
           started_at?: string
           status?: Database["public"]["Enums"]["run_status"]
-          tokens_input_total?: number
-          tokens_output_total?: number
           tokens_used_total?: number
         }
         Update: {
@@ -591,8 +563,6 @@ export type Database = {
           pdfs_skipped?: number
           started_at?: string
           status?: Database["public"]["Enums"]["run_status"]
-          tokens_input_total?: number
-          tokens_output_total?: number
           tokens_used_total?: number
         }
         Relationships: [
@@ -646,10 +616,7 @@ export type Database = {
           created_at: string
           error_detail: string | null
           id: string
-          input_tokens: number
-          model_used: string | null
           outcome: Database["public"]["Enums"]["run_item_outcome"]
-          output_tokens: number
           pdf_url: string | null
           run_id: string
           tax_type: string | null
@@ -668,10 +635,7 @@ export type Database = {
           created_at?: string
           error_detail?: string | null
           id?: string
-          input_tokens?: number
-          model_used?: string | null
           outcome?: Database["public"]["Enums"]["run_item_outcome"]
-          output_tokens?: number
           pdf_url?: string | null
           run_id: string
           tax_type?: string | null
@@ -690,10 +654,7 @@ export type Database = {
           created_at?: string
           error_detail?: string | null
           id?: string
-          input_tokens?: number
-          model_used?: string | null
           outcome?: Database["public"]["Enums"]["run_item_outcome"]
-          output_tokens?: number
           pdf_url?: string | null
           run_id?: string
           tax_type?: string | null
