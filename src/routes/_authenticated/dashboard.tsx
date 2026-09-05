@@ -5,7 +5,7 @@ import { AlertTriangle, Building2, Coins, FileCheck2, PlayCircle } from "lucide-
 
 import { ClientStatusBadge } from "@/components/status-badges";
 import { EmptyState, PageHeader } from "@/components/page-header";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Card, CardContent } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
 import {
   Table,
@@ -40,26 +40,43 @@ export const Route = createFileRoute("/_authenticated/dashboard")({
   component: DashboardPage,
 });
 
+// Matches PlainAdmin's own "icon-card" composition (assets/scss/cards/_cards.scss):
+// a 46px rounded colored icon badge (bg at 10% opacity, solid icon color) to
+// the left of a stacked label/value/trend column — not the generic
+// icon-in-header-corner card this replaced.
+const KPI_TONES = {
+  primary: "bg-primary/10 text-primary",
+  success: "bg-success/10 text-success",
+  orange: "bg-orange/10 text-orange",
+  purple: "bg-purple/10 text-purple",
+} as const;
+
 function KpiCard({
   title,
   value,
   sub,
   icon: Icon,
+  tone,
 }: {
   title: string;
   value: string;
   sub?: string;
   icon: typeof Building2;
+  tone: keyof typeof KPI_TONES;
 }) {
   return (
     <Card>
-      <CardHeader className="flex flex-row items-center justify-between pb-2">
-        <CardTitle className="text-sm font-medium text-muted-foreground">{title}</CardTitle>
-        <Icon className="h-4 w-4 text-muted-foreground" />
-      </CardHeader>
-      <CardContent>
-        <div className="text-2xl font-semibold">{value}</div>
-        {sub ? <p className="mt-1 text-xs text-muted-foreground">{sub}</p> : null}
+      <CardContent className="flex items-center gap-5 p-6">
+        <div
+          className={`flex h-[46px] w-[46px] shrink-0 items-center justify-center rounded-[10px] ${KPI_TONES[tone]}`}
+        >
+          <Icon className="h-5 w-5" />
+        </div>
+        <div className="min-w-0">
+          <p className="text-sm text-muted-foreground">{title}</p>
+          <p className="mt-1 text-xl font-bold">{value}</p>
+          {sub ? <p className="mt-1 text-xs text-muted-foreground">{sub}</p> : null}
+        </div>
       </CardContent>
     </Card>
   );
@@ -105,24 +122,28 @@ function DashboardPage() {
           value={`${data.activeClients} / ${data.totalClients}`}
           sub={t("dashboard.kpi.activeClientsSub")}
           icon={Building2}
+          tone="primary"
         />
         <KpiCard
           title={t("dashboard.kpi.bookedToday")}
           value={formatNumber(data.bookedToday)}
           sub={t("dashboard.kpi.bookedTodaySub")}
           icon={FileCheck2}
+          tone="success"
         />
         <KpiCard
           title={t("dashboard.kpi.openExceptions")}
           value={formatNumber(data.openExceptions)}
           sub={t("dashboard.kpi.openExceptionsSub")}
           icon={AlertTriangle}
+          tone="orange"
         />
         <KpiCard
           title={t("dashboard.kpi.tokensToday")}
           value={formatNumber(data.tokensToday)}
           sub={`≈ ${formatEur(tokensToEur(data.tokensToday))}`}
           icon={Coins}
+          tone="purple"
         />
       </div>
 
