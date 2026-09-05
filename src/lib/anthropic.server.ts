@@ -2,8 +2,11 @@
 // same Workers-compat guarantee as lexware.server.ts's lexwareFetch, and
 // avoids adding a dependency for one call site).
 
-const ANTHROPIC_API_BASE = "https://api.anthropic.com/v1/messages";
+const ANTHROPIC_API_ROOT = "https://api.anthropic.com/v1";
+const ANTHROPIC_API_BASE = `${ANTHROPIC_API_ROOT}/messages`;
 const ANTHROPIC_VERSION = "2023-06-01";
+
+export const DEFAULT_CLAUDE_MODEL = "claude-haiku-4-5-20251001";
 
 // Mirrors processor.py's _CLAUDE_MIN_GAP — Anthropic rate limits are per-key,
 // not per-request-type, so throttle every call from this process the same way.
@@ -30,7 +33,7 @@ export async function callClaudeWithPdf(opts: {
   pdfBase64: string;
   maxTokens?: number;
 }): Promise<ClaudeExtractResult> {
-  const model = opts.model ?? "claude-haiku-4-5-20251001";
+  const model = opts.model ?? DEFAULT_CLAUDE_MODEL;
   let wait = 60_000;
 
   for (let attempt = 0; attempt < 4; attempt++) {
@@ -86,4 +89,35 @@ export async function callClaudeWithPdf(opts: {
     return { text, tokensUsed };
   }
   throw new Error("Claude retry loop exhausted");
+}
+
+export type ClaudeModel = {
+  id: string;
+  displayName: string;
+  createdAt: string | null;
+};
+
+/** GET /v1/models — lists the models this API key actually has access to,
+ * so a client's model picker only ever offers real, callable options
+ * instead of a hardcoded guess that could drift from what Anthropic
+ * currently exposes. Same auth as the Messages API. */
+export async function listAvailableModels(apiKey: string): Promise<ClaudeModel[]> {
+  const res = await fetch(`${ANTHROPIC_API_ROOT}/models?limit=1000`, {
+    headers: {
+      "x-api-key": apiKey,
+      "anthropic-version": ANTHROPIC_VERSION,
+    },
+  });
+  if (!res.ok) {
+    const body = await res.text().catch(() => "");
+    throw new Error(`Claude API-Fehler ${res.status}: ${body.slice(0, 200)}`);
+  }
+  const data = (await res.json()) as {
+    data?: Array<{ id: string; display_name?: string; created_at?: string }>;
+  };
+  return (data.data ?? []).map((m) => ({
+    id: m.id,
+    displayName: m.display_name ?? m.id,
+    createdAt: m.created_at ?? null,
+  }));
 }

@@ -79,6 +79,7 @@ import {
 } from "@/lib/runs.functions";
 import type { RunItemWithClient } from "@/lib/types";
 import { getPendingVoucherCount } from "@/lib/voucher-count.functions";
+import { listClaudeModels } from "@/lib/ai-models.functions";
 
 export const Route = createFileRoute("/_authenticated/clients/$id")({
   head: () => ({
@@ -145,6 +146,14 @@ function ClientDetailPage() {
     enabled: Boolean(detail?.credential),
     refetchInterval: 30_000,
   });
+  const fetchClaudeModels = useServerFn(listClaudeModels);
+  const { data: claudeModelsResult } = useQuery({
+    queryKey: ["claude-models"],
+    queryFn: () => fetchClaudeModels(),
+    staleTime: 10 * 60_000, // the model list barely changes; no need to refetch per client-detail visit
+  });
+  const claudeModels = claudeModelsResult?.models ?? [];
+  const claudeModelsError = claudeModelsResult?.error ?? null;
   const { data: profile } = useQuery({
     queryKey: ["client-profile", id],
     queryFn: () => fetchProfile({ data: { clientId: id } }),
@@ -199,6 +208,7 @@ function ClientDetailPage() {
     ownVatId: string;
     ownIbans: string;
     schedule: string;
+    claudeModel: string;
     monthlyFee: string;
     contactName: string;
     contactEmail: string;
@@ -226,6 +236,7 @@ function ClientDetailPage() {
         ownVatId: detail.client.own_vat_id ?? "",
         ownIbans: detail.client.own_ibans.join(", "),
         schedule: detail.client.automation_schedule,
+        claudeModel: detail.client.claude_model ?? "",
         monthlyFee: detail.client.monthly_fee != null ? String(detail.client.monthly_fee) : "",
         contactName: detail.client.contact_name ?? "",
         contactEmail: detail.client.contact_email ?? "",
@@ -298,6 +309,7 @@ function ClientDetailPage() {
             .filter(Boolean),
           schedule: form.schedule,
           zuPruefenCategoryId: detail?.client.zu_pruefen_category_id ?? null,
+          claudeModel: form.claudeModel || null,
           monthlyFee: form.monthlyFee.trim() ? Number(form.monthlyFee.trim()) : null,
           contactName: form.contactName,
           contactEmail: form.contactEmail,
@@ -700,6 +712,37 @@ function ClientDetailPage() {
                             {t(`constants.schedules.${s.value}`)}
                           </SelectItem>
                         ))}
+                      </SelectContent>
+                    </Select>
+                  </div>
+                  <div className="space-y-2">
+                    <Label>{t("clientDetail.masterData.claudeModel")}</Label>
+                    <Select
+                      value={form.claudeModel || "__default"}
+                      onValueChange={(v) =>
+                        setForm({ ...form, claudeModel: v === "__default" ? "" : v })
+                      }
+                    >
+                      <SelectTrigger>
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="__default">
+                          {t("clientDetail.masterData.claudeModelDefault")}
+                        </SelectItem>
+                        {claudeModelsError ? (
+                          <div className="px-2 py-1.5 text-xs text-destructive">
+                            {t("clientDetail.masterData.claudeModelsError", {
+                              error: claudeModelsError,
+                            })}
+                          </div>
+                        ) : (
+                          claudeModels.map((m) => (
+                            <SelectItem key={m.id} value={m.id}>
+                              {m.displayName}
+                            </SelectItem>
+                          ))
+                        )}
                       </SelectContent>
                     </Select>
                   </div>

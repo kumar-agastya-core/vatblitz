@@ -245,6 +245,7 @@ export type Database = {
           billing_email: string | null
           business_type: string | null
           city: string | null
+          claude_model: string | null
           contact_email: string | null
           contact_name: string | null
           contact_phone: string | null
@@ -275,6 +276,7 @@ export type Database = {
           billing_email?: string | null
           business_type?: string | null
           city?: string | null
+          claude_model?: string | null
           contact_email?: string | null
           contact_name?: string | null
           contact_phone?: string | null
@@ -305,6 +307,7 @@ export type Database = {
           billing_email?: string | null
           business_type?: string | null
           city?: string | null
+          claude_model?: string | null
           contact_email?: string | null
           contact_name?: string | null
           contact_phone?: string | null

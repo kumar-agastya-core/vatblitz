@@ -31,7 +31,7 @@ import {
   updateVoucherFull,
   LexwareVoucherLockedError,
 } from "@/lib/lexware.server";
-import { callClaudeWithPdf } from "@/lib/anthropic.server";
+import { callClaudeWithPdf, DEFAULT_CLAUDE_MODEL } from "@/lib/anthropic.server";
 import { buildPrompt, SYSTEM_PROMPT, stripFences } from "@/lib/pipeline-prompt.server";
 import { mathCheck, buildUpdatePayload, type InvoiceData } from "@/lib/pipeline-tax.server";
 import { lookupContact } from "@/lib/pipeline-contacts.server";
@@ -196,6 +196,8 @@ export async function runPipelineForClient(
     );
   }
 
+  const claudeModel = client.claude_model ?? DEFAULT_CLAUDE_MODEL;
+
   // ── Load category set (scoped to this client's enabled categories, an
   // improvement over the Python original's "all categories") ──────────────
   const { data: enabledRow } = await getEnabledCategoryIds(supabase, clientId);
@@ -262,9 +264,10 @@ export async function runPipelineForClient(
       const pdfBase64 = bytesToBase64(pdfBytes);
       vlog("PDF downloaded", { bytes: pdfBytes.length });
 
-      vlog("step 3/8 calling Claude (extract + classify)");
+      vlog("step 3/8 calling Claude (extract + classify)", { model: claudeModel });
       const { text, tokensUsed } = await callClaudeWithPdf({
         apiKey: anthropicKey,
+        model: claudeModel,
         system,
         prompt,
         pdfBase64,
