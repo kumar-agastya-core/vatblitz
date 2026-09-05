@@ -16,10 +16,6 @@ export type Database = {
     Tables: {
       admin_preferences: {
         Row: {
-          anthropic_api_key_encrypted: string | null
-          anthropic_key_last_verified_at: string | null
-          anthropic_key_last_verify_error: string | null
-          anthropic_key_last_verify_status: string | null
           exception_age_threshold_days: number
           id: string
           notify_on_exceptions: boolean
@@ -27,10 +23,6 @@ export type Database = {
           updated_at: string
         }
         Insert: {
-          anthropic_api_key_encrypted?: string | null
-          anthropic_key_last_verified_at?: string | null
-          anthropic_key_last_verify_error?: string | null
-          anthropic_key_last_verify_status?: string | null
           exception_age_threshold_days?: number
           id?: string
           notify_on_exceptions?: boolean
@@ -38,10 +30,6 @@ export type Database = {
           updated_at?: string
         }
         Update: {
-          anthropic_api_key_encrypted?: string | null
-          anthropic_key_last_verified_at?: string | null
-          anthropic_key_last_verify_error?: string | null
-          anthropic_key_last_verify_status?: string | null
           exception_age_threshold_days?: number
           id?: string
           notify_on_exceptions?: boolean
