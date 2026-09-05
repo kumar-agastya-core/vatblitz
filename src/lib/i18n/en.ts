@@ -161,6 +161,8 @@ export const en: Dictionary = {
       bookedToday: "Booked today",
       cacheRate: "Cache rate",
       openExceptions: "Open exceptions",
+      pendingVouchers: "Pending",
+      pendingVouchersError: "Error",
       lastRun: "Last run",
     },
   },

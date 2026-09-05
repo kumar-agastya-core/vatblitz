@@ -22,6 +22,7 @@ import { APP_NAME } from "@/lib/constants";
 import { listClients } from "@/lib/clients.functions";
 import { formatDateTime, formatNumber, formatPercent } from "@/lib/format";
 import { useT } from "@/lib/i18n/use-translation";
+import { listPendingVoucherCounts } from "@/lib/voucher-count.functions";
 
 export const Route = createFileRoute("/_authenticated/clients/")({
   head: () => ({
@@ -43,6 +44,17 @@ function ClientsPage() {
   const { data, isLoading } = useQuery({
     queryKey: ["clients"],
     queryFn: () => fetchClients(),
+  });
+
+  const fetchPendingCounts = useServerFn(listPendingVoucherCounts);
+  // Safe to fetch every client's live Lexware count at once and refresh it
+  // on an interval — Lexware's 2 req/sec cap is per API key (per client's
+  // own account), so this is N independent one-request calls, not N calls
+  // competing for one shared quota.
+  const { data: pendingCounts } = useQuery({
+    queryKey: ["pending-voucher-counts"],
+    queryFn: () => fetchPendingCounts(),
+    refetchInterval: 30_000,
   });
 
   const filtered = (data ?? []).filter((c) =>
@@ -99,6 +111,7 @@ function ClientsPage() {
                 <TableHead className="text-right">{t("clients.table.bookedToday")}</TableHead>
                 <TableHead className="text-right">{t("clients.table.cacheRate")}</TableHead>
                 <TableHead className="text-right">{t("clients.table.openExceptions")}</TableHead>
+                <TableHead className="text-right">{t("clients.table.pendingVouchers")}</TableHead>
                 <TableHead>{t("clients.table.lastRun")}</TableHead>
               </TableRow>
             </TableHeader>
@@ -128,6 +141,21 @@ function ClientsPage() {
                     ) : (
                       "0"
                     )}
+                  </TableCell>
+                  <TableCell className="text-right">
+                    {(() => {
+                      const pending = pendingCounts?.[client.id];
+                      if (!pending) return <span className="text-muted-foreground">–</span>;
+                      if (pending.count != null) return formatNumber(pending.count);
+                      return (
+                        <span
+                          className="text-xs text-destructive"
+                          title={pending.error ?? undefined}
+                        >
+                          {t("clients.table.pendingVouchersError")}
+                        </span>
+                      );
+                    })()}
                   </TableCell>
                   <TableCell className="text-muted-foreground">
                     {formatDateTime(client.lastRunAt)}

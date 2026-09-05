@@ -161,6 +161,8 @@ export const de = {
       bookedToday: "Heute gebucht",
       cacheRate: "Cache-Quote",
       openExceptions: "Offene Ausnahmen",
+      pendingVouchers: "Ausstehend",
+      pendingVouchersError: "Fehler",
       lastRun: "Letzter Lauf",
     },
   },

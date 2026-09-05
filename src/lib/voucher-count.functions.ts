@@ -2,7 +2,7 @@ import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
 
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
-import { getCredentialApiKeyEncrypted } from "./data/clients";
+import { getCredentialApiKeyEncrypted, listCredentialsForSync } from "./data/clients";
 import { decryptSecret } from "./crypto.server";
 import { fetchUncheckedVoucherCount } from "./lexware.server";
 
@@ -32,4 +32,34 @@ export const getPendingVoucherCount = createServerFn({ method: "GET" })
     } catch (e) {
       return { count: null, error: e instanceof Error ? e.message : String(e) };
     }
+  });
+
+/** Same live count, for every client at once — the /clients list's
+ * "Ausstehend" column. Safe to fetch in parallel: Lexware's 2 req/sec cap
+ * is per API key (per client's own Lexware account, confirmed in their
+ * docs), and each client here has a separate key — so this isn't N calls
+ * competing for one shared quota, it's N independent one-request calls.
+ * Each client is fetched and failed independently (Promise.allSettled) so
+ * one broken/slow Lexware account never blanks out the rest of the list. */
+export const listPendingVoucherCounts = createServerFn({ method: "GET" })
+  .middleware([requireSupabaseAuth])
+  .handler(async ({ context }): Promise<Record<string, PendingVoucherCount>> => {
+    const { supabase } = context;
+    const { data: creds } = await listCredentialsForSync(supabase);
+    const results: Record<string, PendingVoucherCount> = {};
+    await Promise.allSettled(
+      (creds ?? []).map(async (cred) => {
+        try {
+          const apiKey = await decryptSecret(cred.lexware_api_key_encrypted);
+          const count = await fetchUncheckedVoucherCount(apiKey);
+          results[cred.client_id] = { count, error: null };
+        } catch (e) {
+          results[cred.client_id] = {
+            count: null,
+            error: e instanceof Error ? e.message : String(e),
+          };
+        }
+      }),
+    );
+    return results;
   });
