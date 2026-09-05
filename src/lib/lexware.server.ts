@@ -328,19 +328,21 @@ export async function downloadVoucherFile(apiKey: string, fileId: string): Promi
 }
 
 /** PUT /vouchers/{id} — mirrors Python's update_voucher: fetch current voucher first for
- * version + existing files[], merge into payload, PUT with Accept: * / * (avoids 406 on
- * empty-body 2xx response), 403 means "locked to a bank transaction" here, not bad credentials. */
+ * the optimistic-lock version, PUT with Accept: * / * (avoids 406 on
+ * empty-body 2xx response), 403 means "locked to a bank transaction" here, not bad credentials.
+ * `files` must NOT be sent on update — Lexware rejects already-attached file ids with
+ * a 400 missing_entity error; attached files stay on the voucher automatically. */
 export async function updateVoucherFull(
   apiKey: string,
   voucherId: string,
   payload: Record<string, unknown>,
 ): Promise<void> {
   const current = await getVoucherDetail(apiKey, voucherId);
-  const merged = {
+  const merged: Record<string, unknown> = {
     ...payload,
     version: current.version,
-    files: current.files.length > 0 ? current.files : (payload["files"] ?? []),
   };
+  delete merged["files"];
   await lexwareFetch<Record<string, unknown>>(apiKey, `/vouchers/${voucherId}`, {
     method: "PUT",
     body: merged,
