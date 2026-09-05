@@ -118,34 +118,42 @@ Physical hardware is NEVER Fremdleistungen. Domains/hosting are NOT Telekommunik
 Team meals → Personalkosten; Bewirtungskosten = external partners ONLY.
 
 ═══ FALLBACK ═══
-If genuinely unclear → use UUID ${zuPruefenUuid}`;
+If genuinely unclear → use category ${zuPruefenUuid}`;
 
-export function formatCategories(
+/** The stable alias for the "Zu prüfen" fallback category. */
+export const ZU_PRUEFEN_ALIAS = "C000";
+
+/** Assigns short stable aliases (C001…Cnnn) to category UUIDs. Lexware
+ * category IDs are UUIDs (~20 tokens each); aliases roughly halve the
+ * cached category block and every cache write. Sorted by UUID so the alias
+ * assignment — and therefore the cached prompt text — is identical across
+ * runs as long as the enabled set doesn't change. */
+export function buildCategoryAliases(
   cats: Array<{ id: string; name: string; groupName: string }>,
-): string {
-  return cats.map((c) => `${c.groupName || "Sonstige"} > ${c.name} = ${c.id}`).join("\n");
+  zuPruefenUuid: string,
+): {
+  aliasToId: Map<string, string>;
+  lines: string;
+} {
+  const sorted = [...cats].sort((a, b) => a.id.localeCompare(b.id));
+  const aliasToId = new Map<string, string>([[ZU_PRUEFEN_ALIAS, zuPruefenUuid]]);
+  const lines = sorted
+    .map((c, i) => {
+      const alias = `C${String(i + 1).padStart(3, "0")}`;
+      aliasToId.set(alias, c.id);
+      return `${alias} | ${c.groupName || "Sonstige"} > ${c.name}`;
+    })
+    .join("\n");
+  return { aliasToId, lines };
 }
 
-export function buildPrompt(opts: {
-  ownVat: string;
-  categories: Array<{ id: string; name: string; groupName: string }>;
-  zuPruefenUuid: string;
-  vendorRulesText: string;
-}): string {
-  const vendorRules = opts.vendorRulesText.trim()
-    ? "\n\n═══ BUSINESS-SPECIFIC VENDOR RULES " +
-      "(highest priority — override all general rules above) ═══\n" +
-      opts.vendorRulesText.trim()
-    : "";
-
-  return `\
-Extract all invoice data from the attached PDF AND pick the best expense category.
+const RESPONSE_SCHEMA = (ownVat: string): string => `\
 Return a single JSON object:
 
 {
   "vendor_name": "Full legal company name of the invoice issuer (NOT the recipient)",
   "iban": "Vendor IBAN or null",
-  "vat_id": "Vendor VAT ID — NOT ${opts.ownVat || "our company VAT"} — or null",
+  "vat_id": "Vendor VAT ID — NOT ${ownVat || "our company VAT"} — or null",
   "tax_number": "Steuernummer or null",
   "invoice_number": "Invoice/receipt number. For retail receipts (Kassenbon) with no formal invoice number, use the barcode number or Kassenbon-Nummer printed on the receipt. Only null if truly no number exists anywhere.",
   "invoice_date": "YYYY-MM-DD or null",
@@ -155,21 +163,64 @@ Return a single JSON object:
   "tax_items": [{"rate": 19.0, "net": 0.00, "tax": 0.00, "gross": 0.00}],
   "tax_type": "gross",
   "category_suggestion": "One-line description of what this invoice is for",
-  "category_id": "UUID of the single best matching category from the list below",
+  "category_id": "Alias code (e.g. C017) of the single best matching category from the AVAILABLE CATEGORIES list",
   "category_name": "Name of that category",
   "category_group": "Group name of that category"
 }
 
 tax_type: gross (VAT included) | net (VAT on top) | vatfree (§4 UStG / Kleinunternehmer)
 tax_items: one entry per tax rate. If all items at same rate → one entry. Multiple rates → one per rate.
-If no tax_items can be extracted but you have total_gross and total_tax, infer one tax_item.
+If no tax_items can be extracted but you have total_gross and total_tax, infer one tax_item.`;
 
-${CATEGORY_RULES(opts.zuPruefenUuid)}
+export type CachedPromptParts = {
+  /** System blocks with cache_control boundaries — passed straight to the
+   * Messages API. Block 1: rules + schema (static per client). Block 2:
+   * aliased category list + vendor rules (changes only when the enabled
+   * set or rules change). */
+  systemBlocks: Array<{ type: "text"; text: string; cache_control?: { type: "ephemeral" } }>;
+  /** The short per-call user text — everything static lives in the cached
+   * system blocks, so this is all that's billed at the full input rate
+   * besides the PDF itself. */
+  userPrompt: string;
+  /** Maps Claude's returned alias (C017) back to the real category UUID. */
+  aliasToId: Map<string, string>;
+};
 
-AVAILABLE CATEGORIES (group > name = UUID):
-${formatCategories(opts.categories)}
+/** Prompt layout per the target-solution doc (§1.1 / Stage 4): static tax
+ * rules + output schema and the client's aliased category list as two
+ * prompt-cached system blocks, a minimal uncached user turn. Content of the
+ * rules is unchanged from the proven Python pipeline — only the packaging
+ * (caching + aliases) differs. */
+export function buildCachedPromptParts(opts: {
+  ownVat: string;
+  categories: Array<{ id: string; name: string; groupName: string }>;
+  zuPruefenUuid: string;
+  vendorRulesText: string;
+}): CachedPromptParts {
+  const { aliasToId, lines } = buildCategoryAliases(opts.categories, opts.zuPruefenUuid);
 
-Extract from the attached PDF and return the JSON object above.${vendorRules}`;
+  const vendorRules = opts.vendorRulesText.trim()
+    ? "\n\n═══ BUSINESS-SPECIFIC VENDOR RULES " +
+      "(highest priority — override all general rules above) ═══\n" +
+      opts.vendorRulesText.trim()
+    : "";
+
+  const rulesBlock =
+    `${SYSTEM_PROMPT(opts.ownVat)}\n\n${RESPONSE_SCHEMA(opts.ownVat)}\n\n` +
+    CATEGORY_RULES(ZU_PRUEFEN_ALIAS);
+
+  const categoriesBlock = `AVAILABLE CATEGORIES (alias | group > name):\n${lines}${vendorRules}`;
+
+  return {
+    systemBlocks: [
+      { type: "text", text: rulesBlock, cache_control: { type: "ephemeral" } },
+      { type: "text", text: categoriesBlock, cache_control: { type: "ephemeral" } },
+    ],
+    userPrompt:
+      "Extract all invoice data from the attached PDF AND pick the best expense category " +
+      "(by alias code). Return only the JSON object described in the system prompt.",
+    aliasToId,
+  };
 }
 
 /** Strips markdown code fences Claude sometimes wraps JSON in. */

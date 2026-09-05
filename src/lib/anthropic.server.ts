@@ -32,14 +32,31 @@ export type ClaudeExtractResult = {
   tokensUsed: number;
   inputTokens: number;
   outputTokens: number;
+  /** Prompt-cache token counts — cache writes bill at 1.25×, reads at ~0.1×
+   * of the input rate. Tracked separately so cost math never silently folds
+   * them into the full-price input count. */
+  cacheCreationTokens: number;
+  cacheReadTokens: number;
+};
+
+/** A system block; `cache_control` marks the prompt-cache boundary so the
+ * static rule/category text is billed at the cached rate on every call
+ * after the first (5-min TTL, refreshed on each hit — the pipeline's one
+ * call per ≥15s keeps it warm for the whole run). */
+export type SystemBlock = {
+  type: "text";
+  text: string;
+  cache_control?: { type: "ephemeral" };
 };
 
 /** Sends a PDF (base64) + prompt to Claude in one combined call, with
- * exponential backoff on 429/5xx — mirrors processor.py's _claude_call. */
+ * exponential backoff on 429/5xx — mirrors processor.py's _claude_call.
+ * `system` accepts either a plain string (uncached, legacy) or an array of
+ * blocks with cache_control markers (prompt caching). */
 export async function callClaudeWithPdf(opts: {
   apiKey: string;
   model?: string;
-  system: string;
+  system: string | SystemBlock[];
   prompt: string;
   pdfBase64: string;
   maxTokens?: number;
@@ -93,12 +110,26 @@ export async function callClaudeWithPdf(opts: {
 
     const data = (await res.json()) as {
       content?: Array<{ type: string; text?: string }>;
-      usage?: { input_tokens?: number; output_tokens?: number };
+      usage?: {
+        input_tokens?: number;
+        output_tokens?: number;
+        cache_creation_input_tokens?: number;
+        cache_read_input_tokens?: number;
+      };
     };
     const text = data.content?.find((c) => c.type === "text")?.text ?? "";
     const inputTokens = data.usage?.input_tokens ?? 0;
     const outputTokens = data.usage?.output_tokens ?? 0;
-    return { text, tokensUsed: inputTokens + outputTokens, inputTokens, outputTokens };
+    const cacheCreationTokens = data.usage?.cache_creation_input_tokens ?? 0;
+    const cacheReadTokens = data.usage?.cache_read_input_tokens ?? 0;
+    return {
+      text,
+      tokensUsed: inputTokens + outputTokens,
+      inputTokens,
+      outputTokens,
+      cacheCreationTokens,
+      cacheReadTokens,
+    };
   }
   throw new Error("Claude retry loop exhausted");
 }

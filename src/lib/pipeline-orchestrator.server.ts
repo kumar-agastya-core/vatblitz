@@ -40,7 +40,7 @@ import {
   DEFAULT_CLAUDE_MODEL,
   resolveAnthropicApiKey,
 } from "@/lib/anthropic.server";
-import { buildPrompt, SYSTEM_PROMPT, stripFences } from "@/lib/pipeline-prompt.server";
+import { buildCachedPromptParts, stripFences } from "@/lib/pipeline-prompt.server";
 import { mathCheck, buildUpdatePayload, type InvoiceData } from "@/lib/pipeline-tax.server";
 import { lookupContactDebug } from "@/lib/pipeline-contacts.server";
 import { createRunLogger, errorDetail } from "@/lib/pipeline-log.server";
@@ -251,13 +251,16 @@ export async function runPipelineForClient(
   const { data: contacts } = await listContactsForClient(supabase, clientId);
   const ownIbans = new Set((client.own_ibans ?? []).map((i) => i.replace(/\s/g, "").toUpperCase()));
 
-  const prompt = buildPrompt({
+  // Prompt caching + short category aliases (target-solution §1.1): the
+  // rules/schema and the aliased category list live in two prompt-cached
+  // system blocks; only the PDF and a one-line instruction are billed at
+  // the full input rate per voucher.
+  const promptParts = buildCachedPromptParts({
     ownVat: client.own_vat_id ?? "",
     categories: outgoCategories.map((c) => ({ id: c.id, name: c.name, groupName: c.group_name })),
     zuPruefenUuid: zuPruefenId,
     vendorRulesText,
   });
-  const system = SYSTEM_PROMPT(client.own_vat_id ?? "");
   const validCategoryIds = new Set(outgoCategories.map((c) => c.id));
   validCategoryIds.add(zuPruefenId);
 
@@ -268,8 +271,9 @@ export async function runPipelineForClient(
     vendorRules: applicableRules.length,
     contacts: (contacts ?? []).length,
     zuPruefenCategoryId: zuPruefenId,
-    promptChars: prompt.length,
-    systemPromptChars: system.length,
+    cachedRulesBlockChars: promptParts.systemBlocks[0]?.text.length ?? 0,
+    cachedCategoriesBlockChars: promptParts.systemBlocks[1]?.text.length ?? 0,
+    userPromptChars: promptParts.userPrompt.length,
   });
 
   // ── Fetch unchecked vouchers ──────────────────────────────────────────
@@ -322,23 +326,27 @@ export async function runPipelineForClient(
       });
 
       vlog.info("claude", `Schritt 3/8: Claude aufrufen (${claudeModel})`, { model: claudeModel });
-      const { text, tokensUsed, inputTokens, outputTokens } = await callClaudeWithPdf({
-        apiKey: anthropicKey,
-        model: claudeModel,
-        system,
-        prompt,
-        pdfBase64,
-      });
+      const { text, tokensUsed, inputTokens, outputTokens, cacheCreationTokens, cacheReadTokens } =
+        await callClaudeWithPdf({
+          apiKey: anthropicKey,
+          model: claudeModel,
+          system: promptParts.systemBlocks,
+          prompt: promptParts.userPrompt,
+          pdfBase64,
+        });
       tokensUsedTotal += tokensUsed;
       tokensInputTotal += inputTokens;
       tokensOutputTotal += outputTokens;
       vlog.info(
         "claude",
-        `Claude-Antwort erhalten (${inputTokens} in / ${outputTokens} out Tokens)`,
+        `Claude-Antwort erhalten (${inputTokens} in / ${outputTokens} out / ` +
+          `${cacheReadTokens} cache-read / ${cacheCreationTokens} cache-write Tokens)`,
         {
           tokensUsed,
           inputTokens,
           outputTokens,
+          cacheReadTokens,
+          cacheCreationTokens,
           rawResponse: text,
         },
       );
@@ -382,33 +390,40 @@ export async function runPipelineForClient(
         categorySuggestion: inv.categorySuggestion,
       });
 
-      const rawCategoryId = (parsed.category_id ?? "").trim().replace(/^"|"$/g, "");
-      const categoryWasValid = validCategoryIds.has(rawCategoryId);
+      // Claude answers with a short alias (C017); map back to the real
+      // UUID. A raw UUID is still accepted as a fallback in case the model
+      // ignores the alias instruction.
+      const rawCategory = (parsed.category_id ?? "").trim().replace(/^"|"$/g, "");
+      const resolvedCategoryId =
+        promptParts.aliasToId.get(rawCategory.toUpperCase()) ?? rawCategory;
+      const categoryWasValid = validCategoryIds.has(resolvedCategoryId);
       let categoryId: string;
       let categoryName: string;
       if (categoryWasValid) {
-        const match = outgoCategories.find((c) => c.id === rawCategoryId);
-        categoryId = rawCategoryId;
+        const match = outgoCategories.find((c) => c.id === resolvedCategoryId);
+        categoryId = resolvedCategoryId;
         categoryName = match?.name ?? "Zu prüfen";
       } else {
         categoryId = zuPruefenId;
         categoryName = "Zu prüfen";
       }
-      if (!categoryWasValid && rawCategoryId) {
+      if (!categoryWasValid && rawCategory) {
         vlog.warn(
           "category",
-          `Schritt 5/8: Claude wählte unbekannte Kategorie-ID — auf "Zu prüfen" gesetzt`,
+          `Schritt 5/8: Claude wählte unbekannte Kategorie — auf "Zu prüfen" gesetzt`,
           {
-            claudeCategoryId: rawCategoryId,
+            claudeCategoryRaw: rawCategory,
             claudeCategoryName: parsed.category_name ?? null,
+            resolvedCategoryId,
             appliedCategoryId: categoryId,
             appliedCategoryName: categoryName,
           },
         );
       } else {
         vlog.info("category", `Schritt 5/8: Kategorie gewählt — ${categoryName}`, {
-          claudeCategoryId: rawCategoryId || null,
+          claudeCategoryRaw: rawCategory || null,
           claudeCategoryName: parsed.category_name ?? null,
+          resolvedCategoryId,
           categoryWasValid,
           appliedCategoryId: categoryId,
           appliedCategoryName: categoryName,
