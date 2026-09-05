@@ -23,6 +23,9 @@ export const reportItemSchema = z.object({
   ]),
   errorDetail: z.string().optional(),
   tokensUsed: z.number().int().nonnegative().default(0),
+  inputTokens: z.number().int().nonnegative().default(0),
+  outputTokens: z.number().int().nonnegative().default(0),
+  model: z.string().optional(),
   pdfUrl: z.string().url().optional(),
 });
 
@@ -39,8 +42,18 @@ export const reportPayloadSchema = z.object({
       pdfsSkipped: z.number().int().nonnegative().default(0),
       pdfsFailed: z.number().int().nonnegative().default(0),
       tokensUsedTotal: z.number().int().nonnegative().default(0),
+      tokensInputTotal: z.number().int().nonnegative().default(0),
+      tokensOutputTotal: z.number().int().nonnegative().default(0),
     })
-    .default({ pdfsFound: 0, pdfsBooked: 0, pdfsSkipped: 0, pdfsFailed: 0, tokensUsedTotal: 0 }),
+    .default({
+      pdfsFound: 0,
+      pdfsBooked: 0,
+      pdfsSkipped: 0,
+      pdfsFailed: 0,
+      tokensUsedTotal: 0,
+      tokensInputTotal: 0,
+      tokensOutputTotal: 0,
+    }),
   items: z.array(reportItemSchema).default([]),
   pendingContacts: z
     .array(
@@ -81,6 +94,8 @@ export async function applyPipelineReport(payload: ReportPayload): Promise<{ run
         pdfs_skipped: payload.stats.pdfsSkipped,
         pdfs_failed: payload.stats.pdfsFailed,
         tokens_used_total: payload.stats.tokensUsedTotal,
+        tokens_input_total: payload.stats.tokensInputTotal,
+        tokens_output_total: payload.stats.tokensOutputTotal,
       })
       .eq("id", runId);
     if (error) throw new Error(error.message);
@@ -97,6 +112,8 @@ export async function applyPipelineReport(payload: ReportPayload): Promise<{ run
         pdfs_skipped: payload.stats.pdfsSkipped,
         pdfs_failed: payload.stats.pdfsFailed,
         tokens_used_total: payload.stats.tokensUsedTotal,
+        tokens_input_total: payload.stats.tokensInputTotal,
+        tokens_output_total: payload.stats.tokensOutputTotal,
       })
       .select("id")
       .single();
@@ -119,6 +136,9 @@ export async function applyPipelineReport(payload: ReportPayload): Promise<{ run
         outcome: item.outcome,
         error_detail: item.errorDetail ?? null,
         tokens_used: item.tokensUsed,
+        input_tokens: item.inputTokens,
+        output_tokens: item.outputTokens,
+        model_used: item.model ?? null,
         pdf_url: item.pdfUrl ?? null,
       })),
     );

@@ -1,7 +1,7 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { createFileRoute } from "@tanstack/react-router";
 import { useServerFn } from "@tanstack/react-start";
-import { Loader2 } from "lucide-react";
+import { Loader2, Trash2 } from "lucide-react";
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
 
@@ -11,11 +11,25 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "@/components/ui/table";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Switch } from "@/components/ui/switch";
 import { getAdminPreferences, updateAdminPreferences } from "@/lib/admin.functions";
+import {
+  deleteAiModelPricing,
+  listAiModelPricing,
+  saveAiModelPricing,
+} from "@/lib/ai-pricing.functions";
 import { getBillingProfile, updateBillingProfile } from "@/lib/billing.functions";
 import { APP_NAME } from "@/lib/constants";
+import { formatDateTime } from "@/lib/format";
 import { useT } from "@/lib/i18n/use-translation";
 
 export const Route = createFileRoute("/_authenticated/settings")({
@@ -43,6 +57,9 @@ function SettingsPage() {
   const runUpdate = useServerFn(updateAdminPreferences);
   const fetchBillingProfile = useServerFn(getBillingProfile);
   const runUpdateBillingProfile = useServerFn(updateBillingProfile);
+  const fetchAiPricing = useServerFn(listAiModelPricing);
+  const runSavePricing = useServerFn(saveAiModelPricing);
+  const runDeletePricing = useServerFn(deleteAiModelPricing);
 
   const { data: prefs, isLoading } = useQuery({
     queryKey: ["admin-preferences"],
@@ -52,6 +69,49 @@ function SettingsPage() {
     queryKey: ["billing-profile"],
     queryFn: () => fetchBillingProfile(),
   });
+  const { data: aiPricing, isLoading: aiPricingLoading } = useQuery({
+    queryKey: ["ai-model-pricing"],
+    queryFn: () => fetchAiPricing(),
+  });
+
+  const [pricingForm, setPricingForm] = useState({ model: "", inputPrice: "", outputPrice: "" });
+  const [pricingBusy, setPricingBusy] = useState(false);
+
+  const handleSavePricing = async () => {
+    const model = pricingForm.model.trim();
+    const inputPrice = Number(pricingForm.inputPrice);
+    const outputPrice = Number(pricingForm.outputPrice);
+    if (!model || !Number.isFinite(inputPrice) || !Number.isFinite(outputPrice)) {
+      toast.error(t("settings.aiPricing.toasts.invalid"));
+      return;
+    }
+    setPricingBusy(true);
+    try {
+      await runSavePricing({
+        data: { model, inputUsdPerMillion: inputPrice, outputUsdPerMillion: outputPrice },
+      });
+      toast.success(t("settings.aiPricing.toasts.saved"));
+      setPricingForm({ model: "", inputPrice: "", outputPrice: "" });
+      await queryClient.invalidateQueries({ queryKey: ["ai-model-pricing"] });
+    } catch (error) {
+      toast.error(
+        error instanceof Error ? error.message : t("settings.aiPricing.toasts.saveFailed"),
+      );
+    } finally {
+      setPricingBusy(false);
+    }
+  };
+
+  const handleDeletePricing = async (model: string) => {
+    try {
+      await runDeletePricing({ data: { model } });
+      await queryClient.invalidateQueries({ queryKey: ["ai-model-pricing"] });
+    } catch (error) {
+      toast.error(
+        error instanceof Error ? error.message : t("settings.aiPricing.toasts.saveFailed"),
+      );
+    }
+  };
 
   const [notify, setNotify] = useState(true);
   const [threshold, setThreshold] = useState("3");
@@ -265,6 +325,98 @@ function SettingsPage() {
             <Button onClick={() => void handleSaveBillingProfile()} disabled={billingBusy}>
               {billingBusy && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
               {t("common.save")}
+            </Button>
+          </CardContent>
+        </Card>
+      )}
+
+      {aiPricingLoading ? (
+        <Skeleton className="mt-6 h-64 rounded-xl" />
+      ) : (
+        <Card className="mt-6">
+          <CardHeader>
+            <CardTitle className="text-base">{t("settings.aiPricing.title")}</CardTitle>
+            <p className="text-sm text-muted-foreground">{t("settings.aiPricing.description")}</p>
+          </CardHeader>
+          <CardContent className="space-y-4">
+            {(aiPricing ?? []).length > 0 && (
+              <Table>
+                <TableHeader>
+                  <TableRow>
+                    <TableHead>{t("settings.aiPricing.table.model")}</TableHead>
+                    <TableHead className="text-right">
+                      {t("settings.aiPricing.table.inputPrice")}
+                    </TableHead>
+                    <TableHead className="text-right">
+                      {t("settings.aiPricing.table.outputPrice")}
+                    </TableHead>
+                    <TableHead>{t("settings.aiPricing.table.updatedAt")}</TableHead>
+                    <TableHead />
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {(aiPricing ?? []).map((row) => (
+                    <TableRow key={row.model}>
+                      <TableCell className="font-mono text-sm">{row.model}</TableCell>
+                      <TableCell className="text-right">
+                        ${row.input_usd_per_million.toFixed(2)}
+                      </TableCell>
+                      <TableCell className="text-right">
+                        ${row.output_usd_per_million.toFixed(2)}
+                      </TableCell>
+                      <TableCell className="text-muted-foreground">
+                        {formatDateTime(row.updated_at)}
+                      </TableCell>
+                      <TableCell>
+                        <Button
+                          variant="ghost"
+                          size="icon"
+                          onClick={() => void handleDeletePricing(row.model)}
+                          aria-label={t("settings.aiPricing.deleteAria")}
+                        >
+                          <Trash2 className="h-4 w-4" />
+                        </Button>
+                      </TableCell>
+                    </TableRow>
+                  ))}
+                </TableBody>
+              </Table>
+            )}
+
+            <div className="grid gap-4 sm:grid-cols-3">
+              <div className="space-y-2">
+                <Label>{t("settings.aiPricing.form.model")}</Label>
+                <Input
+                  placeholder="claude-haiku-4-5-20251001"
+                  value={pricingForm.model}
+                  onChange={(e) => setPricingForm({ ...pricingForm, model: e.target.value })}
+                />
+              </div>
+              <div className="space-y-2">
+                <Label>{t("settings.aiPricing.form.inputPrice")}</Label>
+                <Input
+                  type="number"
+                  min={0}
+                  step="0.01"
+                  value={pricingForm.inputPrice}
+                  onChange={(e) => setPricingForm({ ...pricingForm, inputPrice: e.target.value })}
+                />
+              </div>
+              <div className="space-y-2">
+                <Label>{t("settings.aiPricing.form.outputPrice")}</Label>
+                <Input
+                  type="number"
+                  min={0}
+                  step="0.01"
+                  value={pricingForm.outputPrice}
+                  onChange={(e) => setPricingForm({ ...pricingForm, outputPrice: e.target.value })}
+                />
+              </div>
+            </div>
+            <p className="text-xs text-muted-foreground">{t("settings.aiPricing.hint")}</p>
+            <Button onClick={() => void handleSavePricing()} disabled={pricingBusy}>
+              {pricingBusy && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
+              {t("settings.aiPricing.form.submit")}
             </Button>
           </CardContent>
         </Card>

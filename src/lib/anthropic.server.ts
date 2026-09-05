@@ -21,7 +21,13 @@ async function throttleClaude(): Promise<void> {
   lastClaudeCallAt = Date.now();
 }
 
-export type ClaudeExtractResult = { text: string; tokensUsed: number };
+export type ClaudeExtractResult = {
+  text: string;
+  /** input + output — kept for the existing "tokens used" displays. */
+  tokensUsed: number;
+  inputTokens: number;
+  outputTokens: number;
+};
 
 /** Sends a PDF (base64) + prompt to Claude in one combined call, with
  * exponential backoff on 429/5xx — mirrors processor.py's _claude_call. */
@@ -85,8 +91,9 @@ export async function callClaudeWithPdf(opts: {
       usage?: { input_tokens?: number; output_tokens?: number };
     };
     const text = data.content?.find((c) => c.type === "text")?.text ?? "";
-    const tokensUsed = (data.usage?.input_tokens ?? 0) + (data.usage?.output_tokens ?? 0);
-    return { text, tokensUsed };
+    const inputTokens = data.usage?.input_tokens ?? 0;
+    const outputTokens = data.usage?.output_tokens ?? 0;
+    return { text, tokensUsed: inputTokens + outputTokens, inputTokens, outputTokens };
   }
   throw new Error("Claude retry loop exhausted");
 }

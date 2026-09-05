@@ -8,7 +8,7 @@ import {
   formatEur,
   formatNumber,
   formatPercent,
-  tokensToEur,
+  formatUsd,
 } from "./format";
 
 // Every call passes an explicit locale so these tests never depend on the
@@ -136,15 +136,14 @@ describe("formatAge", () => {
   });
 });
 
-describe("tokensToEur", () => {
-  it("converts a known token count to its expected EUR cost", () => {
-    // 1000 tokens -> 0.003 EUR per the fixed rate in format.ts.
-    expect(tokensToEur(1000)).toBeCloseTo(0.003, 6);
-    expect(tokensToEur(1_000_000)).toBeCloseTo(3, 6);
+describe("formatUsd", () => {
+  it("formats a positive amount with $ regardless of locale", () => {
+    expect(formatUsd(1234.5, "de")).toContain("1.234,50");
+    expect(formatUsd(1234.5, "en")).toBe("$1,234.50");
   });
 
-  it("treats null/undefined as zero tokens", () => {
-    expect(tokensToEur(null)).toBe(0);
-    expect(tokensToEur(undefined)).toBe(0);
+  it("treats null/undefined as zero", () => {
+    expect(formatUsd(null, "en")).toBe("$0.00");
+    expect(formatUsd(undefined, "en")).toBe("$0.00");
   });
 });

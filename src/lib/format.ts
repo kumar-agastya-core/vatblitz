@@ -31,6 +31,16 @@ export function formatEur(value: number | null | undefined, locale?: Locale): st
   );
 }
 
+// AI token cost is genuinely in USD (that's what Anthropic bills in) — shown
+// as USD rather than converted to EUR, since a made-up FX rate would just
+// replace one fabricated number with another. See computeCostUsd in ai-cost.ts.
+export function formatUsd(value: number | null | undefined, locale?: Locale): string {
+  const l = currentLocale(locale);
+  return new Intl.NumberFormat(NUMBER_LOCALE[l], { style: "currency", currency: "USD" }).format(
+    value ?? 0,
+  );
+}
+
 export function formatNumber(value: number | null | undefined, locale?: Locale): string {
   const l = currentLocale(locale);
   return new Intl.NumberFormat(NUMBER_LOCALE[l]).format(value ?? 0);
@@ -108,8 +118,4 @@ export function formatAge(iso: string | null | undefined, locale?: Locale): stri
   if (days <= 0) return f.sinceToday;
   if (days === 1) return f.sinceOneDay;
   return interpolate(f.sinceDays, { n: days });
-}
-
-export function tokensToEur(tokens: number | null | undefined): number {
-  return ((tokens ?? 0) / 1000) * 0.003;
 }

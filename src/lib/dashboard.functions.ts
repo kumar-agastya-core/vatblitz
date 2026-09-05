@@ -1,13 +1,16 @@
 import { createServerFn } from "@tanstack/react-start";
 
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
+import { computeCostUsd, type ModelPricing } from "./ai-cost";
 import { getAdminPreferencesRow } from "./data/admin";
+import { listModelPricing } from "./data/ai-pricing";
 import { listClientsIdNameStatus, listCredentialStatuses } from "./data/clients";
 import { countOpenExceptionsWithClientIds } from "./data/exceptions";
 import {
   countBookedRunItemsToday,
   listFailedRunsSince,
   listRunItemsForAnalytics,
+  listRunItemsToday,
   listRunsTokensToday,
 } from "./data/runs";
 import type { DashboardData } from "./types";
@@ -39,6 +42,8 @@ export const getDashboardData = createServerFn({ method: "GET" })
       credsRes,
       prefsRes,
       trendItemsRes,
+      itemsTodayRes,
+      pricingRes,
     ] = await Promise.all([
       listClientsIdNameStatus(supabase),
       countBookedRunItemsToday(supabase, todayIso),
@@ -48,6 +53,8 @@ export const getDashboardData = createServerFn({ method: "GET" })
       listCredentialStatuses(supabase),
       getAdminPreferencesRow(supabase),
       listRunItemsForAnalytics(supabase, trendStart.toISOString(), new Date().toISOString()),
+      listRunItemsToday(supabase, todayIso),
+      listModelPricing(supabase),
     ]);
 
     const clients = clientsRes.data ?? [];
@@ -134,6 +141,24 @@ export const getDashboardData = createServerFn({ method: "GET" })
       booked,
     }));
 
+    const pricing = new Map<string, ModelPricing>(
+      (pricingRes.data ?? []).map((p) => [
+        p.model,
+        {
+          inputUsdPerMillion: p.input_usd_per_million,
+          outputUsdPerMillion: p.output_usd_per_million,
+        },
+      ]),
+    );
+    const { costUsd: tokensTodayCostUsd, fullyPriced: tokensTodayFullyPriced } = computeCostUsd(
+      (itemsTodayRes.data ?? []).map((i) => ({
+        model: i.model_used,
+        inputTokens: i.input_tokens,
+        outputTokens: i.output_tokens,
+      })),
+      pricing,
+    );
+
     return {
       activeClients: clients.filter((c) => c.status === "active").length,
       totalClients: clients.length,
@@ -143,6 +168,8 @@ export const getDashboardData = createServerFn({ method: "GET" })
         (sum, r) => sum + (r.tokens_used_total ?? 0),
         0,
       ),
+      tokensTodayCostUsd,
+      tokensTodayFullyPriced,
       attention,
       dailyBooked,
     };

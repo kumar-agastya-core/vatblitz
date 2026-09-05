@@ -77,17 +77,6 @@ export const TIER_LABELS: Record<string, string> = {
   wide: "Erweitert",
 };
 
-// Geschätzte KI-Kosten pro Beleg je Klassifizierungs-Stufe (EUR).
-export const TIER_COST_EUR: Record<string, number> = {
-  cache: 0.002,
-  filtered: 0.02,
-  wide: 0.08,
-};
-
-export function tierCost(tier: string | null | undefined): number {
-  return (tier != null && TIER_COST_EUR[tier]) || 0;
-}
-
 export const TAX_TYPE_LABELS: Record<string, string> = {
   gross: "Brutto",
   net: "Netto",

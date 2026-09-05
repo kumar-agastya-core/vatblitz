@@ -4,10 +4,7 @@ async function getAesKey(): Promise<CryptoKey> {
   const secret = process.env["CREDENTIAL_ENCRYPTION_KEY"];
   if (!secret) throw new Error("CREDENTIAL_ENCRYPTION_KEY ist nicht konfiguriert");
   const hash = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(secret));
-  return crypto.subtle.importKey("raw", hash, { name: "AES-GCM" }, false, [
-    "encrypt",
-    "decrypt",
-  ]);
+  return crypto.subtle.importKey("raw", hash, { name: "AES-GCM" }, false, ["encrypt", "decrypt"]);
 }
 
 function toBase64(bytes: Uint8Array): string {

@@ -6,6 +6,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Database } from "@/integrations/supabase/types";
 import { listRunItemsForAnalytics } from "./runs";
 import { listClientsIdNameFee } from "./clients";
+import { listModelPricing } from "./ai-pricing";
 
 type DB = SupabaseClient<Database>;
 
@@ -15,4 +16,8 @@ export async function getRunItemsInRange(supabase: DB, from: string, to: string)
 
 export async function getClientsForAnalytics(supabase: DB) {
   return listClientsIdNameFee(supabase);
+}
+
+export async function getModelPricingForAnalytics(supabase: DB) {
+  return listModelPricing(supabase);
 }

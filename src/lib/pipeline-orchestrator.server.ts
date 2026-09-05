@@ -150,6 +150,8 @@ export async function runPipelineForClient(
   const pendingContacts: ReportPayload["pendingContacts"] = [];
   const exceptions: ReportPayload["exceptions"] = [];
   let tokensUsedTotal = 0;
+  let tokensInputTotal = 0;
+  let tokensOutputTotal = 0;
   let pdfsBooked = 0;
   let pdfsSkipped = 0;
   let pdfsFailed = 0;
@@ -163,7 +165,15 @@ export async function runPipelineForClient(
       status: "failed",
       startedAt,
       finishedAt: new Date().toISOString(),
-      stats: { pdfsFound: 0, pdfsBooked, pdfsSkipped, pdfsFailed, tokensUsedTotal },
+      stats: {
+        pdfsFound: 0,
+        pdfsBooked,
+        pdfsSkipped,
+        pdfsFailed,
+        tokensUsedTotal,
+        tokensInputTotal,
+        tokensOutputTotal,
+      },
       items,
       pendingContacts,
       exceptions,
@@ -254,6 +264,8 @@ export async function runPipelineForClient(
           outcome: "failed_other",
           errorDetail: "Beleg hat keine angehängte Datei",
           tokensUsed: 0,
+          inputTokens: 0,
+          outputTokens: 0,
         });
         pdfsFailed++;
         continue;
@@ -265,7 +277,7 @@ export async function runPipelineForClient(
       vlog("PDF downloaded", { bytes: pdfBytes.length });
 
       vlog("step 3/8 calling Claude (extract + classify)", { model: claudeModel });
-      const { text, tokensUsed } = await callClaudeWithPdf({
+      const { text, tokensUsed, inputTokens, outputTokens } = await callClaudeWithPdf({
         apiKey: anthropicKey,
         model: claudeModel,
         system,
@@ -273,7 +285,9 @@ export async function runPipelineForClient(
         pdfBase64,
       });
       tokensUsedTotal += tokensUsed;
-      vlog("Claude responded", { tokensUsed });
+      tokensInputTotal += inputTokens;
+      tokensOutputTotal += outputTokens;
+      vlog("Claude responded", { tokensUsed, inputTokens, outputTokens });
 
       let parsed: ClaudeExtractedJson;
       try {
@@ -289,6 +303,9 @@ export async function runPipelineForClient(
           outcome: "failed_parse_error",
           errorDetail: `Claude-Antwort war kein gültiges JSON: ${text.slice(0, 200)}`,
           tokensUsed,
+          inputTokens,
+          outputTokens,
+          model: claudeModel,
         });
         pdfsFailed++;
         continue;
@@ -335,6 +352,9 @@ export async function runPipelineForClient(
           outcome: "skipped_pending_contact",
           errorDetail: "Kein passender Kontakt gefunden",
           tokensUsed,
+          inputTokens,
+          outputTokens,
+          model: claudeModel,
         });
         if (inv.vendorName) pendingContacts.push({ vendorName: inv.vendorName, invoiceCount: 1 });
         if (!inv.vatId) {
@@ -357,6 +377,9 @@ export async function runPipelineForClient(
           outcome: "failed_other",
           errorDetail: "Keine Rechnungsnummer gefunden",
           tokensUsed,
+          inputTokens,
+          outputTokens,
+          model: claudeModel,
         });
         pdfsFailed++;
         continue;
@@ -405,6 +428,9 @@ export async function runPipelineForClient(
             outcome: "failed_locked",
             errorDetail: e.message,
             tokensUsed,
+            inputTokens,
+            outputTokens,
+            model: claudeModel,
           });
           pdfsSkipped++;
           continue;
@@ -437,6 +463,9 @@ export async function runPipelineForClient(
         taxType: "gross",
         outcome: "booked",
         tokensUsed,
+        inputTokens,
+        outputTokens,
+        model: claudeModel,
         ...(pdfUrl ? { pdfUrl } : {}),
         ...(!mathOk ? { errorDetail: `Gebucht mit Hinweis: ${mathReason}` } : {}),
       });
@@ -448,6 +477,8 @@ export async function runPipelineForClient(
         outcome: "failed_other",
         errorDetail: e instanceof Error ? e.message : String(e),
         tokensUsed: 0,
+        inputTokens: 0,
+        outputTokens: 0,
       });
       pdfsFailed++;
     }
@@ -469,6 +500,8 @@ export async function runPipelineForClient(
       pdfsSkipped,
       pdfsFailed,
       tokensUsedTotal,
+      tokensInputTotal,
+      tokensOutputTotal,
     },
     items,
     pendingContacts,

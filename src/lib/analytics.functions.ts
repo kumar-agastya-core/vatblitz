@@ -2,8 +2,12 @@ import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
 
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
-import { tierCost } from "./constants";
-import { getClientsForAnalytics, getRunItemsInRange } from "./data/analytics";
+import { computeCostUsd, type ModelPricing } from "./ai-cost";
+import {
+  getClientsForAnalytics,
+  getModelPricingForAnalytics,
+  getRunItemsInRange,
+} from "./data/analytics";
 import type { AnalyticsData } from "./types";
 
 export const getAnalytics = createServerFn({ method: "GET" })
@@ -13,72 +17,78 @@ export const getAnalytics = createServerFn({ method: "GET" })
   )
   .handler(async ({ data, context }): Promise<AnalyticsData> => {
     const { supabase } = context;
-    const [itemsRes, clientsRes] = await Promise.all([
+    const [itemsRes, clientsRes, pricingRes] = await Promise.all([
       getRunItemsInRange(supabase, data.from, data.to),
       getClientsForAnalytics(supabase),
+      getModelPricingForAnalytics(supabase),
     ]);
     if (itemsRes.error) throw new Error(itemsRes.error.message);
     const names = new Map((clientsRes.data ?? []).map((c) => [c.id, c.name]));
     const fees = new Map((clientsRes.data ?? []).map((c) => [c.id, c.monthly_fee]));
+    const pricing = new Map<string, ModelPricing>(
+      (pricingRes.data ?? []).map((p) => [
+        p.model,
+        {
+          inputUsdPerMillion: p.input_usd_per_million,
+          outputUsdPerMillion: p.output_usd_per_million,
+        },
+      ]),
+    );
 
-    const dayMap = new Map<string, { cache: number; filtered: number; wide: number }>();
-    const clientMap = new Map<
+    const dayMap = new Map<string, { booked: number; skipped: number; failed: number }>();
+    const clientItems = new Map<
       string,
-      { clientName: string; vouchers: number; cheap: number; cost: number }
+      Array<{ model: string | null; inputTokens: number; outputTokens: number }>
     >();
+    const clientVouchers = new Map<string, number>();
 
     for (const item of itemsRes.data ?? []) {
       const day = item.created_at.slice(0, 10);
-      const dayEntry = dayMap.get(day) ?? { cache: 0, filtered: 0, wide: 0 };
-      const clientEntry = clientMap.get(item.client_id) ?? {
-        clientName: names.get(item.client_id) ?? "Unbekannt",
-        vouchers: 0,
-        cheap: 0,
-        cost: 0,
-      };
-      const cost = tierCost(item.classification_tier);
-      clientEntry.vouchers += 1;
-      clientEntry.cost += cost;
-      if (item.classification_tier === "cache") {
-        dayEntry.cache += 1;
-        clientEntry.cheap += 1;
-      } else if (item.classification_tier === "filtered") {
-        dayEntry.filtered += 1;
-        clientEntry.cheap += 1;
-      } else if (item.classification_tier === "wide") {
-        dayEntry.wide += 1;
-      }
+      const dayEntry = dayMap.get(day) ?? { booked: 0, skipped: 0, failed: 0 };
+      if (item.outcome === "booked") dayEntry.booked += 1;
+      else if (item.outcome === "skipped_pending_contact") dayEntry.skipped += 1;
+      else dayEntry.failed += 1;
       dayMap.set(day, dayEntry);
-      clientMap.set(item.client_id, clientEntry);
+
+      clientVouchers.set(item.client_id, (clientVouchers.get(item.client_id) ?? 0) + 1);
+      const list = clientItems.get(item.client_id) ?? [];
+      list.push({
+        model: item.model_used,
+        inputTokens: item.input_tokens,
+        outputTokens: item.output_tokens,
+      });
+      clientItems.set(item.client_id, list);
     }
 
     const daily = Array.from(dayMap.entries())
       .sort(([a], [b]) => a.localeCompare(b))
-      .map(([date, v]) => ({
-        date,
-        cache: v.cache,
-        filtered: v.filtered,
-        wide: v.wide,
-        cost:
-          v.cache * tierCost("cache") +
-          v.filtered * tierCost("filtered") +
-          v.wide * tierCost("wide"),
-      }));
+      .map(([date, v]) => ({ date, ...v }));
 
-    const byClient = Array.from(clientMap.entries()).map(([clientId, v]) => {
+    let overallFullyPriced = true;
+    const byClient = Array.from(clientVouchers.entries()).map(([clientId, vouchers]) => {
       const monthlyFee = fees.get(clientId) ?? null;
+      const items = clientItems.get(clientId) ?? [];
+      const { costUsd, unpricedTokens, fullyPriced } = computeCostUsd(items, pricing);
+      if (!fullyPriced) overallFullyPriced = false;
       return {
         clientId,
-        clientName: v.clientName,
-        vouchers: v.vouchers,
-        cacheRate: v.vouchers > 0 ? v.cheap / v.vouchers : null,
-        avgCost: v.vouchers > 0 ? v.cost / v.vouchers : 0,
-        totalCost: v.cost,
+        clientName: names.get(clientId) ?? "Unbekannt",
+        vouchers,
+        // Cache-tier concept doesn't exist in the actual Phase 7 pipeline
+        // (every voucher gets one full Claude call) — always null here
+        // rather than a fake rate computed off a field nothing ever sets.
+        cacheRate: null as number | null,
+        avgCostUsd: vouchers > 0 ? costUsd / vouchers : null,
+        totalCostUsd: costUsd,
+        unpricedTokens,
         monthlyFee,
-        marginPct:
-          monthlyFee != null && monthlyFee > 0
-            ? Math.round(((monthlyFee - v.cost) / monthlyFee) * 100)
-            : null,
+        // Deliberately not computed: monthlyFee is EUR, costUsd is USD (real
+        // Anthropic billing currency — see ai-cost.ts), and there's no live
+        // FX rate configured anywhere in this app. Silently subtracting a
+        // dollar figure from a euro figure would be exactly the kind of
+        // silently-wrong number this whole change replaced. Null until a
+        // real, admin-entered exchange rate exists to do this honestly.
+        marginPct: null as number | null,
       };
     });
 
@@ -86,6 +96,7 @@ export const getAnalytics = createServerFn({ method: "GET" })
       daily,
       byClient,
       totalVouchers: byClient.reduce((s, c) => s + c.vouchers, 0),
-      totalCost: byClient.reduce((s, c) => s + c.totalCost, 0),
+      totalCostUsd: byClient.reduce((s, c) => s + c.totalCostUsd, 0),
+      fullyPriced: overallFullyPriced,
     };
   });

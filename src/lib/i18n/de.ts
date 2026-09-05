@@ -124,6 +124,7 @@ export const de = {
       openExceptions: "Offene Ausnahmen",
       openExceptionsSub: "benötigen Eingriff",
       tokensToday: "KI-Tokens heute",
+      tokensTodayNoPricing: "Kein Preis hinterlegt (Einstellungen)",
     },
     attentionHeading: "Benötigt Aufmerksamkeit",
     allGoodTitle: "Alles im grünen Bereich",
@@ -719,47 +720,49 @@ export const de = {
   analytics: {
     meta: {
       title: "Auswertung",
-      description: "Token-Nutzung, KI-Kosten und Cache-Effizienz je Mandant.",
+      description: "Token-Nutzung und KI-Kosten je Mandant.",
     },
     title: "Auswertung",
-    description: "KI-Kosten und Klassifizierungs-Stufen über alle Mandanten",
+    description: "KI-Kosten in USD (Anthropics Abrechnungswährung) über alle Mandanten",
     ranges: {
       "7": "Letzte 7 Tage",
       "30": "Letzte 30 Tage",
       "90": "Letzte 90 Tage",
     },
     emptyTitle: "Noch keine Daten",
-    emptyDescription:
-      "Sobald Läufe Belege verarbeiten, erscheinen hier Kosten und Stufen-Statistiken.",
+    emptyDescription: "Sobald Läufe Belege verarbeiten, erscheinen hier Kosten-Statistiken.",
+    unpricedWarning:
+      "Für mindestens ein verwendetes KI-Modell ist kein Preis hinterlegt — die Kosten unten sind unvollständig.",
+    unpricedWarningLink: "Preise jetzt hinterlegen",
     stats: {
       vouchers: "Belege (Zeitraum)",
-      totalCost: "KI-Kosten gesamt",
-      avgCost: "Ø Kosten pro Beleg",
-      cheapTiers: "Günstige Stufen (Cache+Gefiltert)",
+      totalCost: "KI-Kosten gesamt (USD)",
+      avgCost: "Ø Kosten pro Beleg (USD)",
     },
-    dailyChartTitle: "Belege pro Tag nach Stufe",
-    tierLabels: {
-      cache: "Cache",
-      filtered: "Gefiltert",
-      wide: "Erweitert",
+    dailyChartTitle: "Belege pro Tag nach Ergebnis",
+    outcomeLabels: {
+      booked: "Gebucht",
+      skipped: "Übersprungen",
+      failed: "Fehlgeschlagen",
     },
     dayLabel: "Tag: {{day}}",
-    costByClientTitle: "Kosten je Mandant",
+    costByClientTitle: "Kosten je Mandant (USD)",
     table: {
       client: "Mandant",
       vouchers: "Belege",
-      cacheRate: "Cache-Quote",
       avgCost: "Ø Kosten/Beleg",
       totalCost: "Kosten gesamt",
+      unpriced: "({{count}} Tokens ohne Preis)",
     },
     marginTitle: "Marge je Mandant",
+    marginCurrencyNote:
+      "Kosten in USD, Gebühr in EUR — ohne hinterlegten Umrechnungskurs wird keine Marge berechnet.",
     marginEmptyTitle: "Keine Gebühren hinterlegt",
     marginEmptyDescription:
-      "Trage im Mandanten unter Stammdaten eine monatliche Gebühr ein, um die Marge zu sehen.",
+      "Trage im Mandanten unter Stammdaten eine monatliche Gebühr ein, um Kosten und Gebühr nebeneinander zu sehen.",
     marginTable: {
-      cost: "KI-Kosten (Zeitraum)",
-      fee: "Monatliche Gebühr",
-      margin: "Marge",
+      cost: "KI-Kosten (Zeitraum, USD)",
+      fee: "Monatliche Gebühr (EUR)",
       noFee: "Keine Gebühr hinterlegt",
     },
   },
@@ -821,6 +824,30 @@ export const de = {
       toasts: {
         saved: "Rechnungsprofil gespeichert",
         saveFailed: "Speichern fehlgeschlagen",
+      },
+    },
+    aiPricing: {
+      title: "KI-Modellpreise",
+      description:
+        "Preis pro Million Tokens (USD) für jedes verwendete Claude-Modell — von Anthropics eigener Preisseite übernehmen. Ohne Eintrag hier bleiben die Kosten für dieses Modell auf der Auswertungsseite unvollständig statt falsch geschätzt.",
+      table: {
+        model: "Modell",
+        inputPrice: "Input ($/Mio.)",
+        outputPrice: "Output ($/Mio.)",
+        updatedAt: "Aktualisiert",
+      },
+      deleteAria: "Preis löschen",
+      form: {
+        model: "Modell-ID",
+        inputPrice: "Input-Preis ($/Mio. Tokens)",
+        outputPrice: "Output-Preis ($/Mio. Tokens)",
+        submit: "Preis speichern",
+      },
+      hint: "Modell-ID muss exakt der ID entsprechen, die im Mandanten-KI-Modell-Auswahlmenü erscheint.",
+      toasts: {
+        saved: "Preis gespeichert",
+        saveFailed: "Speichern fehlgeschlagen",
+        invalid: "Bitte Modell-ID und beide Preise ausfüllen",
       },
     },
   },

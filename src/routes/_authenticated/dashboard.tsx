@@ -29,7 +29,7 @@ import {
 import { getDashboardData } from "@/lib/dashboard.functions";
 import { listClients } from "@/lib/clients.functions";
 import { APP_NAME } from "@/lib/constants";
-import { formatDate, formatDateTime, formatNumber, tokensToEur, formatEur } from "@/lib/format";
+import { formatDate, formatDateTime, formatNumber, formatUsd } from "@/lib/format";
 import { useT } from "@/lib/i18n/use-translation";
 
 // How many clients the dashboard's overview table shows before pointing to
@@ -152,7 +152,11 @@ function DashboardPage() {
         <KpiCard
           title={t("dashboard.kpi.tokensToday")}
           value={formatNumber(data.tokensToday)}
-          sub={`≈ ${formatEur(tokensToEur(data.tokensToday))}`}
+          sub={
+            data.tokensTodayCostUsd > 0 || data.tokensTodayFullyPriced
+              ? `${data.tokensTodayFullyPriced ? "" : "≥ "}${formatUsd(data.tokensTodayCostUsd)}`
+              : t("dashboard.kpi.tokensTodayNoPricing")
+          }
           icon={Coins}
           tone="purple"
         />

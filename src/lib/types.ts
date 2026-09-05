@@ -18,6 +18,7 @@ export type AdminPreferences = Tables["admin_preferences"]["Row"];
 export type ClientNote = Tables["client_notes"]["Row"];
 export type BillingProfile = Tables["billing_profile"]["Row"];
 export type Invoice = Tables["invoices"]["Row"];
+export type AiModelPricing = Tables["ai_model_pricing"]["Row"];
 
 export type ClientListRow = Client & {
   lastRunAt: string | null;
@@ -55,23 +56,27 @@ export type RuleWithClient = VendorRule & { clientName: string | null };
 export type AnalyticsData = {
   daily: Array<{
     date: string;
-    cache: number;
-    filtered: number;
-    wide: number;
-    cost: number;
+    booked: number;
+    skipped: number;
+    failed: number;
   }>;
   byClient: Array<{
     clientId: string;
     clientName: string;
     vouchers: number;
     cacheRate: number | null;
-    avgCost: number;
-    totalCost: number;
+    avgCostUsd: number | null;
+    totalCostUsd: number;
+    /** Tokens from a model with no configured price — not included in totalCostUsd. */
+    unpricedTokens: number;
     monthlyFee: number | null;
     marginPct: number | null;
   }>;
   totalVouchers: number;
-  totalCost: number;
+  totalCostUsd: number;
+  /** False if any voucher ran on a model with no price configured (Settings
+   * → KI-Modellpreise) — totalCostUsd is then a partial, not the real total. */
+  fullyPriced: boolean;
 };
 
 export type CredentialRow = {
@@ -90,6 +95,10 @@ export type DashboardData = {
   bookedToday: number;
   openExceptions: number;
   tokensToday: number;
+  /** Real USD cost of today's tokens, priced per model (see ai-cost.ts) —
+   * not the old flat-rate estimate. Partial if tokensTodayFullyPriced is false. */
+  tokensTodayCostUsd: number;
+  tokensTodayFullyPriced: boolean;
   attention: Array<{
     kind: "failed_run" | "credential_failed" | "paused_with_exceptions" | "aging_exception";
     clientId: string;

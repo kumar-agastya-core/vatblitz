@@ -87,7 +87,9 @@ export async function listRunItems(
 export async function listRunItemsForAnalytics(supabase: DB, from: string, to: string) {
   return supabase
     .from("run_items")
-    .select("client_id, classification_tier, outcome, created_at")
+    .select(
+      "client_id, classification_tier, outcome, created_at, model_used, input_tokens, output_tokens",
+    )
     .gte("created_at", from)
     .lte("created_at", to)
     .limit(5000);
@@ -96,7 +98,7 @@ export async function listRunItemsForAnalytics(supabase: DB, from: string, to: s
 export async function listRunItemsToday(supabase: DB, todayIso: string) {
   return supabase
     .from("run_items")
-    .select("client_id, outcome, classification_tier")
+    .select("client_id, outcome, classification_tier, model_used, input_tokens, output_tokens")
     .gte("created_at", todayIso);
 }
 
