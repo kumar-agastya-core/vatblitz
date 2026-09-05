@@ -338,7 +338,7 @@ export async function updateVoucherFull(
   payload: Record<string, unknown>,
 ): Promise<void> {
   const current = await getVoucherDetail(apiKey, voucherId);
-  const merged = {
+  const merged: Record<string, unknown> = {
     ...payload,
     version: current.version,
   };
