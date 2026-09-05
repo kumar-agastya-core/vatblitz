@@ -282,11 +282,24 @@ export async function getVoucherDetail(
   voucherId: string,
 ): Promise<LexwareVoucherDetail> {
   const raw = await lexwareFetch<Record<string, unknown>>(apiKey, `/vouchers/${voucherId}`);
+  // Lexware returns `files` as an array of plain file-id strings (sometimes a
+  // full .../files/{id} URL); older/other endpoints return objects with `id`.
+  // Accept all three shapes — treating strings as "no file" made every voucher
+  // fail with "Beleg hat keine angehängte Datei".
   const files = Array.isArray(raw["files"])
-    ? (raw["files"] as Array<{ id?: string }>)
-        .filter((f) => f.id)
-        .map((f) => ({ id: f.id as string }))
+    ? (raw["files"] as Array<unknown>)
+        .map((f) => {
+          if (typeof f === "string") return f.trim().split("/").pop() ?? "";
+          if (f && typeof f === "object") {
+            const id = (f as { id?: unknown; fileId?: unknown }).id ?? (f as { fileId?: unknown }).fileId;
+            return typeof id === "string" ? id : "";
+          }
+          return "";
+        })
+        .filter((id) => id.length > 0)
+        .map((id) => ({ id }))
     : [];
+
   return {
     id: voucherId,
     version: typeof raw["version"] === "number" ? (raw["version"] as number) : 0,
