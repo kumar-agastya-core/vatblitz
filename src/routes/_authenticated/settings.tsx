@@ -6,6 +6,7 @@ import { useEffect, useState } from "react";
 import { toast } from "sonner";
 
 import { PageHeader } from "@/components/page-header";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -22,6 +23,7 @@ import {
 import { Skeleton } from "@/components/ui/skeleton";
 import { Switch } from "@/components/ui/switch";
 import { getAdminPreferences, updateAdminPreferences } from "@/lib/admin.functions";
+import { getAnthropicKeyStatus, saveAnthropicApiKey } from "@/lib/anthropic-key.functions";
 import {
   deleteAiModelPricing,
   listAiModelPricing,
@@ -60,6 +62,8 @@ function SettingsPage() {
   const fetchAiPricing = useServerFn(listAiModelPricing);
   const runSavePricing = useServerFn(saveAiModelPricing);
   const runDeletePricing = useServerFn(deleteAiModelPricing);
+  const fetchAnthropicKeyStatus = useServerFn(getAnthropicKeyStatus);
+  const runSaveAnthropicKey = useServerFn(saveAnthropicApiKey);
 
   const { data: prefs, isLoading } = useQuery({
     queryKey: ["admin-preferences"],
@@ -73,9 +77,34 @@ function SettingsPage() {
     queryKey: ["ai-model-pricing"],
     queryFn: () => fetchAiPricing(),
   });
+  const { data: anthropicKeyStatus, isLoading: anthropicKeyLoading } = useQuery({
+    queryKey: ["anthropic-key-status"],
+    queryFn: () => fetchAnthropicKeyStatus(),
+  });
 
   const [pricingForm, setPricingForm] = useState({ model: "", inputPrice: "", outputPrice: "" });
   const [pricingBusy, setPricingBusy] = useState(false);
+
+  const [anthropicKeyInput, setAnthropicKeyInput] = useState("");
+  const [anthropicKeyBusy, setAnthropicKeyBusy] = useState(false);
+
+  const handleSaveAnthropicKey = async () => {
+    const apiKey = anthropicKeyInput.trim();
+    if (!apiKey) return;
+    setAnthropicKeyBusy(true);
+    try {
+      await runSaveAnthropicKey({ data: { apiKey } });
+      toast.success(t("settings.anthropicKey.toasts.saved"));
+      setAnthropicKeyInput("");
+      await queryClient.invalidateQueries({ queryKey: ["anthropic-key-status"] });
+    } catch (error) {
+      toast.error(
+        error instanceof Error ? error.message : t("settings.anthropicKey.toasts.saveFailed"),
+      );
+    } finally {
+      setAnthropicKeyBusy(false);
+    }
+  };
 
   const handleSavePricing = async () => {
     const model = pricingForm.model.trim();
@@ -326,6 +355,62 @@ function SettingsPage() {
               {billingBusy && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
               {t("common.save")}
             </Button>
+          </CardContent>
+        </Card>
+      )}
+
+      {anthropicKeyLoading ? (
+        <Skeleton className="mt-6 h-48 rounded-xl" />
+      ) : (
+        <Card className="mt-6">
+          <CardHeader>
+            <CardTitle className="text-base">{t("settings.anthropicKey.title")}</CardTitle>
+            <p className="text-sm text-muted-foreground">
+              {t("settings.anthropicKey.description")}
+            </p>
+          </CardHeader>
+          <CardContent className="space-y-4">
+            <div className="flex items-center gap-3">
+              {anthropicKeyStatus?.maskedKey ? (
+                <>
+                  <span className="font-mono text-sm">{anthropicKeyStatus.maskedKey}</span>
+                  <Badge
+                    variant={
+                      anthropicKeyStatus.lastVerifyStatus === "ok" ? "outline" : "destructive"
+                    }
+                  >
+                    {anthropicKeyStatus.lastVerifyStatus === "ok"
+                      ? t("settings.anthropicKey.verified")
+                      : t("settings.anthropicKey.verifyFailed")}
+                  </Badge>
+                </>
+              ) : anthropicKeyStatus?.envFallbackOnly ? (
+                <Badge variant="outline">{t("settings.anthropicKey.envFallback")}</Badge>
+              ) : (
+                <Badge variant="destructive">{t("settings.anthropicKey.notConfigured")}</Badge>
+              )}
+            </div>
+            {anthropicKeyStatus?.lastVerifiedAt && (
+              <p className="text-xs text-muted-foreground">
+                {t("settings.anthropicKey.lastVerified", {
+                  when: formatDateTime(anthropicKeyStatus.lastVerifiedAt),
+                })}
+              </p>
+            )}
+            <div className="flex gap-2">
+              <Input
+                type="password"
+                placeholder="sk-ant-..."
+                value={anthropicKeyInput}
+                onChange={(e) => setAnthropicKeyInput(e.target.value)}
+                autoComplete="off"
+              />
+              <Button onClick={() => void handleSaveAnthropicKey()} disabled={anthropicKeyBusy}>
+                {anthropicKeyBusy && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
+                {t("settings.anthropicKey.submit")}
+              </Button>
+            </div>
+            <p className="text-xs text-muted-foreground">{t("settings.anthropicKey.hint")}</p>
           </CardContent>
         </Card>
       )}

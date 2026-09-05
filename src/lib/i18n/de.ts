@@ -826,6 +826,22 @@ export const de = {
         saveFailed: "Speichern fehlgeschlagen",
       },
     },
+    anthropicKey: {
+      title: "Claude API-Schlüssel",
+      description:
+        "Der Schlüssel, mit dem die Belegverarbeitung Claude aufruft. Hier hinterlegt überschreibt einen per Umgebungsvariable gesetzten Schlüssel — jederzeit austauschbar, ohne Deploy.",
+      notConfigured: "Kein Schlüssel hinterlegt",
+      envFallback: "Über Umgebungsvariable gesetzt",
+      verified: "Geprüft",
+      verifyFailed: "Prüfung fehlgeschlagen",
+      lastVerified: "Zuletzt geprüft: {{when}}",
+      submit: "Schlüssel speichern",
+      hint: "Wird vor dem Speichern gegen die echte Anthropic-API geprüft — ein ungültiger Schlüssel wird abgelehnt, nicht stillschweigend übernommen.",
+      toasts: {
+        saved: "Schlüssel gespeichert und geprüft",
+        saveFailed: "Speichern fehlgeschlagen",
+      },
+    },
     aiPricing: {
       title: "KI-Modellpreise",
       description:

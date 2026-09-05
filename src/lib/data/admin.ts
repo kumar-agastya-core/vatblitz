@@ -22,3 +22,37 @@ export async function upsertAdminPreferences(
     { onConflict: "singleton" },
   );
 }
+
+/** Just the encrypted Anthropic key + its verify status — used wherever the
+ * pipeline or the model picker need to decrypt and call out to Claude. */
+export async function getAnthropicKeyRow(supabase: DB) {
+  return supabase
+    .from("admin_preferences")
+    .select(
+      "anthropic_api_key_encrypted, anthropic_key_last_verified_at, anthropic_key_last_verify_status, anthropic_key_last_verify_error",
+    )
+    .eq("singleton", true)
+    .maybeSingle();
+}
+
+export async function upsertAnthropicKey(
+  supabase: DB,
+  patch: {
+    encryptedKey: string;
+    lastVerifiedAt: string;
+    lastVerifyStatus: "ok" | "failed";
+    lastVerifyError: string | null;
+  },
+) {
+  return supabase.from("admin_preferences").upsert(
+    {
+      singleton: true,
+      anthropic_api_key_encrypted: patch.encryptedKey,
+      anthropic_key_last_verified_at: patch.lastVerifiedAt,
+      anthropic_key_last_verify_status: patch.lastVerifyStatus,
+      anthropic_key_last_verify_error: patch.lastVerifyError,
+      updated_at: new Date().toISOString(),
+    },
+    { onConflict: "singleton" },
+  );
+}

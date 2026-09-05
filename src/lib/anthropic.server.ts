@@ -1,6 +1,11 @@
 // Server-only: minimal Claude client via direct fetch (no SDK — keeps the
 // same Workers-compat guarantee as lexware.server.ts's lexwareFetch, and
 // avoids adding a dependency for one call site).
+import type { SupabaseClient } from "@supabase/supabase-js";
+import type { Database } from "@/integrations/supabase/types";
+
+import { getAnthropicKeyRow } from "./data/admin";
+import { decryptSecret } from "./crypto.server";
 
 const ANTHROPIC_API_ROOT = "https://api.anthropic.com/v1";
 const ANTHROPIC_API_BASE = `${ANTHROPIC_API_ROOT}/messages`;
@@ -127,4 +132,25 @@ export async function listAvailableModels(apiKey: string): Promise<ClaudeModel[]
     displayName: m.display_name ?? m.id,
     createdAt: m.created_at ?? null,
   }));
+}
+
+/** Resolves the Anthropic API key to actually use: the one stored (encrypted)
+ * via Settings takes priority — that's the "swap it from the front end
+ * whenever needed" path — falling back to the ANTHROPIC_API_KEY env var so
+ * a deploy-time-only setup keeps working unchanged. Returns null if neither
+ * is configured; callers decide how to fail (the pipeline writes a clean
+ * "failed" report, the model picker shows "not configured"). */
+export async function resolveAnthropicApiKey(
+  supabase: SupabaseClient<Database>,
+): Promise<string | null> {
+  const { data: row } = await getAnthropicKeyRow(supabase);
+  if (row?.anthropic_api_key_encrypted) {
+    try {
+      return await decryptSecret(row.anthropic_api_key_encrypted);
+    } catch {
+      // Falls through to the env var — a corrupt stored key shouldn't take
+      // down a run that would otherwise work via the deploy-time fallback.
+    }
+  }
+  return process.env["ANTHROPIC_API_KEY"] ?? null;
 }

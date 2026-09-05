@@ -31,7 +31,11 @@ import {
   updateVoucherFull,
   LexwareVoucherLockedError,
 } from "@/lib/lexware.server";
-import { callClaudeWithPdf, DEFAULT_CLAUDE_MODEL } from "@/lib/anthropic.server";
+import {
+  callClaudeWithPdf,
+  DEFAULT_CLAUDE_MODEL,
+  resolveAnthropicApiKey,
+} from "@/lib/anthropic.server";
 import { buildPrompt, SYSTEM_PROMPT, stripFences } from "@/lib/pipeline-prompt.server";
 import { mathCheck, buildUpdatePayload, type InvoiceData } from "@/lib/pipeline-tax.server";
 import { lookupContact } from "@/lib/pipeline-contacts.server";
@@ -181,8 +185,8 @@ export async function runPipelineForClient(
     return { status: "failed", pdfsFound: 0, pdfsBooked, pdfsSkipped, pdfsFailed };
   };
 
-  const anthropicKey = process.env["ANTHROPIC_API_KEY"];
-  if (!anthropicKey) return fail("ANTHROPIC_API_KEY ist nicht konfiguriert");
+  const anthropicKey = await resolveAnthropicApiKey(supabase);
+  if (!anthropicKey) return fail("Kein Claude API-Schlüssel hinterlegt (Einstellungen)");
 
   const { data: client, error: clientErr } = await getClientById(supabase, clientId);
   if (clientErr || !client) return fail(`Mandant nicht gefunden: ${clientErr?.message ?? ""}`);

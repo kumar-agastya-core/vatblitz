@@ -823,6 +823,22 @@ export const en: Dictionary = {
         saveFailed: "Save failed",
       },
     },
+    anthropicKey: {
+      title: "Claude API key",
+      description:
+        "The key voucher processing uses to call Claude. Setting one here overrides a key set via environment variable — swap it any time, no deploy needed.",
+      notConfigured: "No key on file",
+      envFallback: "Set via environment variable",
+      verified: "Verified",
+      verifyFailed: "Verification failed",
+      lastVerified: "Last verified: {{when}}",
+      submit: "Save key",
+      hint: "Checked against the real Anthropic API before saving — an invalid key is rejected, not silently accepted.",
+      toasts: {
+        saved: "Key saved and verified",
+        saveFailed: "Save failed",
+      },
+    },
     aiPricing: {
       title: "AI model pricing",
       description:
