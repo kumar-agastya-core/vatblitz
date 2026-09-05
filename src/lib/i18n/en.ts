@@ -134,6 +134,12 @@ export const en: Dictionary = {
     overviewViewAll: "View all clients",
     overviewEmptyTitle: "No clients yet",
     overviewEmptyDescription: "Add your first client to see stats here.",
+    trendChartTitle: "Bills booked (14 days)",
+    trendChartSeries: "Booked",
+    byClientChartTitle: "Bills booked today, per client",
+    byClientChartSeries: "Booked today",
+    byClientChartEmptyTitle: "No bills booked today yet",
+    byClientChartEmptyDescription: "Once a run books something, the breakdown shows up here.",
   },
   clients: {
     meta: {

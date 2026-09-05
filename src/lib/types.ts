@@ -96,6 +96,7 @@ export type DashboardData = {
     clientName: string;
     detail: string;
   }>;
+  dailyBooked: Array<{ date: string; booked: number }>;
 };
 
 export type CategoryUsage = Record<string, number>;

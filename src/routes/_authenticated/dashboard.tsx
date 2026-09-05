@@ -2,10 +2,21 @@ import { useQuery } from "@tanstack/react-query";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useServerFn } from "@tanstack/react-start";
 import { AlertTriangle, Building2, Coins, FileCheck2, PlayCircle } from "lucide-react";
+import {
+  Bar,
+  BarChart,
+  CartesianGrid,
+  Line,
+  LineChart,
+  ResponsiveContainer,
+  Tooltip,
+  XAxis,
+  YAxis,
+} from "recharts";
 
 import { ClientStatusBadge } from "@/components/status-badges";
 import { EmptyState, PageHeader } from "@/components/page-header";
-import { Card, CardContent } from "@/components/ui/card";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
 import {
   Table,
@@ -18,7 +29,7 @@ import {
 import { getDashboardData } from "@/lib/dashboard.functions";
 import { listClients } from "@/lib/clients.functions";
 import { APP_NAME } from "@/lib/constants";
-import { formatDateTime, formatNumber, tokensToEur, formatEur } from "@/lib/format";
+import { formatDate, formatDateTime, formatNumber, tokensToEur, formatEur } from "@/lib/format";
 import { useT } from "@/lib/i18n/use-translation";
 
 // How many clients the dashboard's overview table shows before pointing to
@@ -145,6 +156,85 @@ function DashboardPage() {
           icon={Coins}
           tone="purple"
         />
+      </div>
+
+      <div className="mt-6 grid gap-4 lg:grid-cols-2">
+        <Card>
+          <CardHeader>
+            <CardTitle className="text-base">{t("dashboard.trendChartTitle")}</CardTitle>
+          </CardHeader>
+          <CardContent>
+            <div className="h-64">
+              <ResponsiveContainer width="100%" height="100%">
+                <LineChart data={data.dailyBooked}>
+                  <CartesianGrid strokeDasharray="3 3" className="stroke-border" />
+                  <XAxis
+                    dataKey="date"
+                    tickFormatter={(d: string) => `${d.slice(8, 10)}.${d.slice(5, 7)}`}
+                    className="text-xs"
+                  />
+                  <YAxis allowDecimals={false} className="text-xs" />
+                  <Tooltip
+                    formatter={(value: number | string) => [
+                      formatNumber(Number(value)),
+                      t("dashboard.trendChartSeries"),
+                    ]}
+                    labelFormatter={(d) => formatDate(String(d))}
+                  />
+                  <Line
+                    type="monotone"
+                    dataKey="booked"
+                    stroke="var(--color-primary)"
+                    strokeWidth={2.5}
+                    dot={false}
+                  />
+                </LineChart>
+              </ResponsiveContainer>
+            </div>
+          </CardContent>
+        </Card>
+
+        <Card>
+          <CardHeader>
+            <CardTitle className="text-base">{t("dashboard.byClientChartTitle")}</CardTitle>
+          </CardHeader>
+          <CardContent>
+            {!clients || clients.every((c) => c.bookedToday === 0) ? (
+              <EmptyState
+                title={t("dashboard.byClientChartEmptyTitle")}
+                description={t("dashboard.byClientChartEmptyDescription")}
+              />
+            ) : (
+              <div className="h-64">
+                <ResponsiveContainer width="100%" height="100%">
+                  <BarChart
+                    data={clients
+                      .slice()
+                      .sort((a, b) => b.bookedToday - a.bookedToday)
+                      .slice(0, OVERVIEW_ROW_LIMIT)}
+                  >
+                    <CartesianGrid strokeDasharray="3 3" className="stroke-border" />
+                    <XAxis
+                      dataKey="name"
+                      tickFormatter={(name: string) =>
+                        name.length > 10 ? `${name.slice(0, 9)}…` : name
+                      }
+                      className="text-xs"
+                    />
+                    <YAxis allowDecimals={false} className="text-xs" />
+                    <Tooltip
+                      formatter={(value: number | string) => [
+                        formatNumber(Number(value)),
+                        t("dashboard.byClientChartSeries"),
+                      ]}
+                    />
+                    <Bar dataKey="bookedToday" fill="var(--color-primary)" radius={[4, 4, 0, 0]} />
+                  </BarChart>
+                </ResponsiveContainer>
+              </div>
+            )}
+          </CardContent>
+        </Card>
       </div>
 
       <div className="mt-6">

@@ -4,8 +4,21 @@ import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
 import { getAdminPreferencesRow } from "./data/admin";
 import { listClientsIdNameStatus, listCredentialStatuses } from "./data/clients";
 import { countOpenExceptionsWithClientIds } from "./data/exceptions";
-import { countBookedRunItemsToday, listFailedRunsSince, listRunsTokensToday } from "./data/runs";
+import {
+  countBookedRunItemsToday,
+  listFailedRunsSince,
+  listRunItemsForAnalytics,
+  listRunsTokensToday,
+} from "./data/runs";
 import type { DashboardData } from "./types";
+
+// How many days the dashboard's trend line covers — a glance chart, not
+// the full-range analytics page (which already has its own date picker).
+const TREND_DAYS = 14;
+
+function toDayKey(iso: string): string {
+  return iso.slice(0, 10);
+}
 
 export const getDashboardData = createServerFn({ method: "GET" })
   .middleware([requireSupabaseAuth])
@@ -15,17 +28,27 @@ export const getDashboardData = createServerFn({ method: "GET" })
     todayStart.setHours(0, 0, 0, 0);
     const todayIso = todayStart.toISOString();
     const last24h = new Date(Date.now() - 86_400_000).toISOString();
+    const trendStart = new Date(todayStart.getTime() - (TREND_DAYS - 1) * 86_400_000);
 
-    const [clientsRes, bookedRes, openExcRes, runsTodayRes, failedRunsRes, credsRes, prefsRes] =
-      await Promise.all([
-        listClientsIdNameStatus(supabase),
-        countBookedRunItemsToday(supabase, todayIso),
-        countOpenExceptionsWithClientIds(supabase),
-        listRunsTokensToday(supabase, todayIso),
-        listFailedRunsSince(supabase, last24h),
-        listCredentialStatuses(supabase),
-        getAdminPreferencesRow(supabase),
-      ]);
+    const [
+      clientsRes,
+      bookedRes,
+      openExcRes,
+      runsTodayRes,
+      failedRunsRes,
+      credsRes,
+      prefsRes,
+      trendItemsRes,
+    ] = await Promise.all([
+      listClientsIdNameStatus(supabase),
+      countBookedRunItemsToday(supabase, todayIso),
+      countOpenExceptionsWithClientIds(supabase),
+      listRunsTokensToday(supabase, todayIso),
+      listFailedRunsSince(supabase, last24h),
+      listCredentialStatuses(supabase),
+      getAdminPreferencesRow(supabase),
+      listRunItemsForAnalytics(supabase, trendStart.toISOString(), new Date().toISOString()),
+    ]);
 
     const clients = clientsRes.data ?? [];
     const clientNames = new Map(clients.map((c) => [c.id, c.name]));
@@ -94,6 +117,23 @@ export const getDashboardData = createServerFn({ method: "GET" })
       }
     }
 
+    // Zero-filled day buckets so the trend line doesn't skip days with no
+    // activity — a gap in the x-axis reads as missing data, not as zero.
+    const bookedByDay = new Map<string, number>();
+    for (let i = 0; i < TREND_DAYS; i++) {
+      const day = new Date(trendStart.getTime() + i * 86_400_000);
+      bookedByDay.set(toDayKey(day.toISOString()), 0);
+    }
+    for (const item of trendItemsRes.data ?? []) {
+      if (item.outcome !== "booked") continue;
+      const day = toDayKey(item.created_at);
+      if (bookedByDay.has(day)) bookedByDay.set(day, (bookedByDay.get(day) ?? 0) + 1);
+    }
+    const dailyBooked = Array.from(bookedByDay.entries()).map(([date, booked]) => ({
+      date,
+      booked,
+    }));
+
     return {
       activeClients: clients.filter((c) => c.status === "active").length,
       totalClients: clients.length,
@@ -104,5 +144,6 @@ export const getDashboardData = createServerFn({ method: "GET" })
         0,
       ),
       attention,
+      dailyBooked,
     };
   });

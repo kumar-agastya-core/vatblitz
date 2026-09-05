@@ -133,6 +133,12 @@ export const de = {
     overviewViewAll: "Alle Mandanten ansehen",
     overviewEmptyTitle: "Noch keine Mandanten",
     overviewEmptyDescription: "Lege den ersten Mandanten an, um hier Kennzahlen zu sehen.",
+    trendChartTitle: "Gebuchte Belege (14 Tage)",
+    trendChartSeries: "Gebucht",
+    byClientChartTitle: "Belege heute pro Mandant",
+    byClientChartSeries: "Gebucht heute",
+    byClientChartEmptyTitle: "Heute noch keine Belege gebucht",
+    byClientChartEmptyDescription: "Sobald ein Lauf bucht, erscheint hier die Verteilung.",
   },
   clients: {
     meta: {
