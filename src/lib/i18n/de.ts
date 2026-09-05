@@ -129,6 +129,10 @@ export const de = {
     allGoodTitle: "Alles im grünen Bereich",
     allGoodDescription:
       "Keine fehlgeschlagenen Läufe, keine defekten Verbindungen, keine kritischen Ausnahmen.",
+    overviewHeading: "Mandanten-Übersicht",
+    overviewViewAll: "Alle Mandanten ansehen",
+    overviewEmptyTitle: "Noch keine Mandanten",
+    overviewEmptyDescription: "Lege den ersten Mandanten an, um hier Kennzahlen zu sehen.",
   },
   clients: {
     meta: {

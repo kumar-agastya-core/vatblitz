@@ -3,13 +3,27 @@ import { createFileRoute, Link } from "@tanstack/react-router";
 import { useServerFn } from "@tanstack/react-start";
 import { AlertTriangle, Building2, Coins, FileCheck2, PlayCircle } from "lucide-react";
 
+import { ClientStatusBadge } from "@/components/status-badges";
 import { EmptyState, PageHeader } from "@/components/page-header";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "@/components/ui/table";
 import { getDashboardData } from "@/lib/dashboard.functions";
+import { listClients } from "@/lib/clients.functions";
 import { APP_NAME } from "@/lib/constants";
-import { formatNumber, tokensToEur, formatEur } from "@/lib/format";
+import { formatDateTime, formatNumber, tokensToEur, formatEur } from "@/lib/format";
 import { useT } from "@/lib/i18n/use-translation";
+
+// How many clients the dashboard's overview table shows before pointing to
+// the full /clients list — this is a glance surface, not a replacement for it.
+const OVERVIEW_ROW_LIMIT = 8;
 
 export const Route = createFileRoute("/_authenticated/dashboard")({
   head: () => ({
@@ -59,6 +73,15 @@ function DashboardPage() {
     queryFn: () => fetchDashboard(),
   });
 
+  const fetchClients = useServerFn(listClients);
+  // Reuses the same per-client stats already computed for the /clients
+  // list (booked-today, open exceptions, last run) — no live Lexware
+  // calls here, so this is safe to show for every client at once.
+  const { data: clients } = useQuery({
+    queryKey: ["clients"],
+    queryFn: () => fetchClients(),
+  });
+
   if (isLoading || !data) {
     return (
       <div>
@@ -101,6 +124,66 @@ function DashboardPage() {
           sub={`≈ ${formatEur(tokensToEur(data.tokensToday))}`}
           icon={Coins}
         />
+      </div>
+
+      <div className="mt-6">
+        <div className="mb-3 flex items-center justify-between">
+          <h2 className="text-sm font-semibold">{t("dashboard.overviewHeading")}</h2>
+          <Link to="/clients" className="text-xs font-medium text-primary hover:underline">
+            {t("dashboard.overviewViewAll")}
+          </Link>
+        </div>
+        {!clients || clients.length === 0 ? (
+          <EmptyState
+            title={t("dashboard.overviewEmptyTitle")}
+            description={t("dashboard.overviewEmptyDescription")}
+          />
+        ) : (
+          <Card>
+            <Table>
+              <TableHeader>
+                <TableRow>
+                  <TableHead>{t("clients.table.name")}</TableHead>
+                  <TableHead>{t("clients.table.status")}</TableHead>
+                  <TableHead className="text-right">{t("clients.table.bookedToday")}</TableHead>
+                  <TableHead className="text-right">{t("clients.table.openExceptions")}</TableHead>
+                  <TableHead>{t("clients.table.lastRun")}</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {clients.slice(0, OVERVIEW_ROW_LIMIT).map((client) => (
+                  <TableRow key={client.id}>
+                    <TableCell>
+                      <Link
+                        to="/clients/$id"
+                        params={{ id: client.id }}
+                        className="font-medium hover:underline"
+                      >
+                        {client.name}
+                      </Link>
+                    </TableCell>
+                    <TableCell>
+                      <ClientStatusBadge value={client.status} />
+                    </TableCell>
+                    <TableCell className="text-right">{formatNumber(client.bookedToday)}</TableCell>
+                    <TableCell className="text-right">
+                      {client.openExceptions > 0 ? (
+                        <span className="font-medium text-amber-600 dark:text-amber-400">
+                          {client.openExceptions}
+                        </span>
+                      ) : (
+                        "0"
+                      )}
+                    </TableCell>
+                    <TableCell className="text-muted-foreground">
+                      {formatDateTime(client.lastRunAt)}
+                    </TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+          </Card>
+        )}
       </div>
 
       <div className="mt-6">

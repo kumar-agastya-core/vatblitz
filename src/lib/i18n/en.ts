@@ -130,6 +130,10 @@ export const en: Dictionary = {
     attentionHeading: "Needs attention",
     allGoodTitle: "All clear",
     allGoodDescription: "No failed runs, no broken connections, no critical exceptions.",
+    overviewHeading: "Clients overview",
+    overviewViewAll: "View all clients",
+    overviewEmptyTitle: "No clients yet",
+    overviewEmptyDescription: "Add your first client to see stats here.",
   },
   clients: {
     meta: {
