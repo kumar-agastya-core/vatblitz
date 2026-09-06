@@ -28,6 +28,7 @@ import {
   getEnabledCategoryIds,
   getPostingCategoryById,
   listPostingCategories,
+  upsertPostingCategories,
 } from "@/lib/data/categories";
 import { getDefaultModels } from "@/lib/data/admin";
 import { listVendorRules } from "@/lib/data/rules";
