@@ -1278,61 +1278,94 @@ async function processVoucher(ctx: VoucherContext): Promise<void> {
     // from a cached extraction or a learned pattern. Re-resolve the category
     // by NAME against our freshly synced posting_categories, retry once, and
     // repair the cache so the next run doesn't hit the same 406.
-    if (e instanceof LexwareCategoryNotFoundError && categoryName) {
-      const { data: fresh } = await getPostingCategoryByName(supabase, categoryName);
-      if (fresh?.id && fresh.id !== categoryId) {
-        vlog.warn("book", `Kategorie-ID veraltet — erneuter Versuch mit "${categoryName}"`, {
-          staleCategoryId: categoryId,
-          newCategoryId: fresh.id,
+    if (e instanceof LexwareCategoryNotFoundError) {
+      // Our *local* posting_categories copy can be just as stale as the
+      // cached decision, so resolve against LIVE Lexware first (and refresh
+      // the local table while we're at it), then fall back to the local
+      // lookup, then to "Zu prüfen" so the voucher still gets booked.
+      let freshId: string | null = null;
+      try {
+        const remote = await fetchLexwarePostingCategories(apiKey);
+        if (remote.length > 0) {
+          await upsertPostingCategories(
+            supabase,
+            remote.map((c) => ({
+              id: c.id,
+              name: c.name,
+              type: c.type,
+              group_name: c.groupName,
+              split_allowed: c.splitAllowed,
+              contact_required: c.contactRequired,
+              last_synced_at: new Date().toISOString(),
+            })),
+          );
+          const want = (categoryName ?? "").trim().toLowerCase();
+          freshId = remote.find((c) => c.name.trim().toLowerCase() === want)?.id ?? null;
+        }
+      } catch (syncErr) {
+        vlog.warn("book", "Kategorien-Neusynchronisierung fehlgeschlagen", errorDetail(syncErr));
+      }
+      if (!freshId && categoryName) {
+        const { data: fresh } = await getPostingCategoryByName(supabase, categoryName);
+        freshId = fresh?.id ?? null;
+      }
+      let retryName = categoryName;
+      if (!freshId || freshId === categoryId) {
+        freshId = zuPruefenId;
+        retryName = "Zu prüfen";
+      }
+      if (freshId === categoryId) throw e;
+
+      vlog.warn("book", `Kategorie-ID veraltet — erneuter Versuch mit "${retryName}"`, {
+        staleCategoryId: categoryId,
+        newCategoryId: freshId,
+      });
+      const staleCategoryId = categoryId;
+      categoryId = freshId;
+      categoryName = retryName;
+      const retryPayload = buildUpdatePayload({
+        inv,
+        contactId,
+        categoryId,
+        categoryName,
+        mathOk,
+        mathReason,
+        isCreditNote,
+        zuPruefenCategoryId: zuPruefenId,
+      });
+      await updateVoucherFull(apiKey, voucher.id, retryPayload);
+      // Repair the caches that produced the stale id.
+      await supabase
+        .from("booking_patterns")
+        .update({ category_id: categoryId })
+        .eq("client_id", clientId)
+        .eq("category_id", staleCategoryId)
+        .then(({ error }) => {
+          if (error)
+            vlog.warn("book", "Muster-Cache-Update fehlgeschlagen", {
+              error: error.message,
+            });
         });
-        const staleCategoryId = categoryId;
-        categoryId = fresh.id;
-        const retryPayload = buildUpdatePayload({
-          inv,
-          contactId,
-          categoryId,
-          categoryName,
-          mathOk,
-          mathReason,
-          isCreditNote,
-          zuPruefenCategoryId: zuPruefenId,
-        });
-        await updateVoucherFull(apiKey, voucher.id, retryPayload);
-        // Repair the caches that produced the stale id.
+      const cachedJson = JSON.stringify(cachedExtraction?.extracted ?? null);
+      if (cachedExtraction?.id && cachedJson.includes(staleCategoryId)) {
         await supabase
-          .from("booking_patterns")
-          .update({ category_id: categoryId })
-          .eq("client_id", clientId)
-          .eq("category_id", staleCategoryId)
+          .from("voucher_extractions")
+          .update({
+            extracted: JSON.parse(
+              cachedJson.split(staleCategoryId).join(categoryId),
+            ) as unknown as Json,
+          })
+          .eq("id", cachedExtraction.id)
           .then(({ error }) => {
             if (error)
-              vlog.warn("book", "Muster-Cache-Update fehlgeschlagen", {
+              vlog.warn("book", "Extraktions-Cache-Update fehlgeschlagen", {
                 error: error.message,
               });
           });
-        const cachedJson = JSON.stringify(cachedExtraction?.extracted ?? null);
-        if (cachedExtraction?.id && cachedJson.includes(staleCategoryId)) {
-          await supabase
-            .from("voucher_extractions")
-            .update({
-              extracted: JSON.parse(
-                cachedJson.split(staleCategoryId).join(categoryId),
-              ) as unknown as Json,
-            })
-            .eq("id", cachedExtraction.id)
-            .then(({ error }) => {
-              if (error)
-                vlog.warn("book", "Extraktions-Cache-Update fehlgeschlagen", {
-                  error: error.message,
-                });
-            });
-        }
-        vlog.info("book", "Wiederholung mit korrigierter Kategorie erfolgreich ✓", {
-          categoryId,
-        });
-      } else {
-        throw e;
       }
+      vlog.info("book", "Wiederholung mit korrigierter Kategorie erfolgreich ✓", {
+        categoryId,
+      });
     } else if (e instanceof LexwareVoucherLockedError) {
       pushItem({
         voucherId: voucher.id,
