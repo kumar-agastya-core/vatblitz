@@ -879,6 +879,44 @@ export type Database = {
           },
         ]
       }
+      lexware_contacts: {
+        Row: {
+          client_id: string
+          email: string | null
+          id: string
+          name: string
+          raw: Json
+          synced_at: string
+          type: string
+        }
+        Insert: {
+          client_id: string
+          email?: string | null
+          id: string
+          name: string
+          raw?: Json
+          synced_at?: string
+          type?: string
+        }
+        Update: {
+          client_id?: string
+          email?: string | null
+          id?: string
+          name?: string
+          raw?: Json
+          synced_at?: string
+          type?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "lexware_contacts_client_id_fkey"
+            columns: ["client_id"]
+            isOneToOne: false
+            referencedRelation: "clients"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       pending_contacts: {
         Row: {
           client_id: string

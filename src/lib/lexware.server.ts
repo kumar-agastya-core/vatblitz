@@ -1,4 +1,5 @@
 // Server-only: minimal client for the Lexware Office public API.
+import type { RunLogger } from "@/lib/pipeline-log.server";
 
 const LEXWARE_API_BASE = "https://api.lexware.io/v1";
 
@@ -164,7 +165,7 @@ export type LexwareContact = {
   roleVendor: boolean;
 };
 
-type RawLexwareContact = {
+export type RawLexwareContact = {
   id?: string;
   version?: number;
   roles?: { customer?: unknown; vendor?: { voucherConditions?: unknown } | unknown };
@@ -224,6 +225,108 @@ export async function fetchLexwareContacts(apiKey: string): Promise<LexwareConta
     }
     page += 1;
     if (page >= totalPages || items.length === 0) break;
+  }
+  return all;
+}
+
+export type LexwareContactSyncRow = {
+  id: string;
+  name: string;
+  email: string | null;
+  /** "vendor" | "customer" | "both" | "contact" (neither role set). */
+  type: string;
+  /** Full raw Lexware payload for this contact, stored as-is downstream. */
+  raw: RawLexwareContact;
+};
+
+// The post-run contact mirror sync (contact-sync.server.ts) needs its own,
+// tighter inter-page delay — 300ms, not the 1.1s every other Lexware call
+// in this file uses — and needs to run outside lexwareFetch's built-in
+// 401/403/lock handling (none of that applies to a read-only GET, and the
+// sync must never throw in a way its own caller can't fully control). It
+// deliberately calls `fetch` directly instead of going through lexwareFetch.
+const CONTACT_SYNC_PAGE_DELAY_MS = 300;
+const CONTACT_SYNC_MAX_PAGES = 500; // hard stop against a runaway pagination bug
+// Per-page budget, not whole-sync: a single slow/hanging page breaks the
+// loop (partial results kept, upserted as-is) instead of risking a stall
+// with no cap at all. Deliberately smaller than lexwareFetch's 429 backoff
+// ceiling elsewhere — this sync would rather cut a page short and finish
+// on the next run than hold things up.
+const CONTACT_SYNC_PAGE_TIMEOUT_MS = 5000;
+
+/** One page's worth of the request/status-check/parse, as a single promise
+ * so it can be raced against the per-page timeout above. */
+async function fetchContactsPage(
+  apiKey: string,
+  page: number,
+): Promise<LexwareListResponse<RawLexwareContact>> {
+  const res = await fetch(`${LEXWARE_API_BASE}/contacts?size=100&page=${page}`, {
+    headers: { Authorization: `Bearer ${apiKey}`, Accept: "application/json" },
+  });
+  if (!res.ok) {
+    throw new Error(`Lexware GET /contacts (Seite ${page}) → HTTP ${res.status}`);
+  }
+  return (await res.json()) as LexwareListResponse<RawLexwareContact>;
+}
+
+/** Fetches every contact from Lexware — customer, vendor, or both, no role
+ * filter — paginating until Lexware reports no more pages. Used only by the
+ * best-effort post-run sync into `lexware_contacts`; the pipeline's own
+ * vendor-matching mirror (`contacts`) keeps using fetchLexwareContacts
+ * above. Throws on a non-timeout HTTP/network error — the caller
+ * (contact-sync.server.ts) is responsible for catching that and treating it
+ * as best-effort. A single page timing out is handled here directly: it's
+ * logged and the loop breaks, returning whatever pages were already
+ * collected, rather than throwing. */
+export async function fetchAllLexwareContactsForSync(
+  apiKey: string,
+  log: RunLogger,
+): Promise<LexwareContactSyncRow[]> {
+  const all: LexwareContactSyncRow[] = [];
+  let page = 0;
+  let totalPages = 1;
+  for (;;) {
+    if (page > 0) {
+      await new Promise((resolve) => setTimeout(resolve, CONTACT_SYNC_PAGE_DELAY_MS));
+    }
+
+    const pageResult = await Promise.race([
+      fetchContactsPage(apiKey, page),
+      new Promise<"timeout">((resolve) => {
+        setTimeout(() => resolve("timeout"), CONTACT_SYNC_PAGE_TIMEOUT_MS);
+      }),
+    ]);
+    if (pageResult === "timeout") {
+      log.warn(
+        "contact_sync",
+        `Kontakt-Synchronisierung bei Seite ${page + 1} von ${totalPages} abgebrochen (Timeout nach ${CONTACT_SYNC_PAGE_TIMEOUT_MS}ms) — wird beim nächsten Lauf fortgesetzt`,
+        { page: page + 1, totalPages },
+      );
+      break;
+    }
+
+    const { items, totalPages: pagesFromPayload } = extractContent(pageResult);
+    totalPages = pagesFromPayload;
+    for (const raw of items) {
+      if (!raw.id) continue;
+      const name =
+        raw.company?.name ??
+        [raw.person?.firstName, raw.person?.lastName].filter(Boolean).join(" ") ??
+        "Unbekannt";
+      const isVendor = Boolean(raw.roles?.vendor);
+      const isCustomer = Boolean(raw.roles?.customer);
+      const type =
+        isVendor && isCustomer ? "both" : isVendor ? "vendor" : isCustomer ? "customer" : "contact";
+      all.push({
+        id: raw.id,
+        name,
+        email: raw.emailAddresses?.business?.[0] ?? null,
+        type,
+        raw,
+      });
+    }
+    page += 1;
+    if (page >= totalPages || items.length === 0 || page >= CONTACT_SYNC_MAX_PAGES) break;
   }
   return all;
 }

@@ -106,6 +106,7 @@ import { decideTier, type BookingPatternRow } from "@/lib/pipeline-tiers";
 import { computeCostUsd, type ModelPricing } from "@/lib/ai-cost";
 import { createRunLogger, errorDetail, type RunLogger } from "@/lib/pipeline-log.server";
 import { applyPipelineReport, type ReportPayload } from "@/lib/pipeline-report-apply.server";
+import { syncLexwareContactsAfterRun } from "@/lib/contact-sync.server";
 import {
   clientDocumentPath,
   getSignedDocumentUrl,
@@ -584,6 +585,14 @@ export async function runPipelineForClient(
   } catch (e) {
     log.error("report", "Ergebnis-Report konnte nicht gespeichert werden", errorDetail(e));
   }
+
+  // Best-effort contact mirror sync — only after the run's final status is
+  // written above, never mid-run, never in parallel with booking calls.
+  // Sequential (awaited here, not backgrounded) but internally timeout-
+  // guarded and fully failure-isolated: it cannot change `status` or throw
+  // out of this function. See contact-sync.server.ts.
+  await syncLexwareContactsAfterRun({ supabase, clientId, apiKey, log });
+
   await log.flush();
 
   return { status, pdfsFound: vouchers.length, pdfsBooked, pdfsSkipped, pdfsFailed };
