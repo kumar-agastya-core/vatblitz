@@ -228,3 +228,30 @@ export const resetPermanentlyFailedItem = createServerFn({ method: "POST" })
     });
     return { ok: true };
   });
+
+/** Deletes the cached AI extraction/decision for a voucher, so the next run
+ * re-reads the PDF and re-classifies from scratch instead of reusing a
+ * stale cached category. */
+export const clearVoucherAiCache = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
+  .inputValidator((input: unknown) => z.object({ itemId: z.string().uuid() }).parse(input))
+  .handler(async ({ data, context }) => {
+    const { supabase } = context;
+    const { data: items } = await getRunItemsByIds(supabase, [data.itemId]);
+    const item = items?.[0];
+    if (!item) throw new Error("Beleg nicht gefunden");
+    if (!item.voucher_id) throw new Error("Beleg hat keine Lexware-Belegnummer hinterlegt");
+    const { error, count } = await supabase
+      .from("voucher_extractions")
+      .delete({ count: "exact" })
+      .eq("client_id", item.client_id)
+      .eq("lexware_voucher_id", item.voucher_id);
+    if (error) throw new Error(error.message);
+    await writeAudit(supabase, {
+      actor: actorFromClaims(context.claims),
+      action: "voucher_ai_cache_cleared",
+      clientId: item.client_id,
+      detail: { itemId: data.itemId, voucherId: item.voucher_id, deleted: count ?? 0 },
+    });
+    return { ok: true, deleted: count ?? 0 };
+  });
