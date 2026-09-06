@@ -739,7 +739,7 @@ function SettingsPage() {
             <div className="flex gap-2">
               <Input
                 type="password"
-                placeholder="AIza..."
+                placeholder="AIza… oder AQ.…"
                 value={geminiKeyInput}
                 onChange={(e) => setGeminiKeyInput(e.target.value)}
                 autoComplete="off"
