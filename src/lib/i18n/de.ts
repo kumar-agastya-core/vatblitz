@@ -931,7 +931,7 @@ export const de = {
     aiPricing: {
       title: "KI-Modellpreise",
       description:
-        "Preis pro Million Tokens (USD) für jedes verwendete Claude-Modell — von Anthropics eigener Preisseite übernehmen. Ohne Eintrag hier bleiben die Kosten für dieses Modell auf der Auswertungsseite unvollständig statt falsch geschätzt.",
+        "Preis pro Million Tokens (USD) für jedes verwendete KI-Modell — sowohl Claude (Stufe: Kategorisierung) als auch Gemini (Stufe: Extraktion), falls ein Gemini-Schlüssel hinterlegt ist. Von der jeweils eigenen Preisseite des Anbieters übernehmen. Ohne Eintrag hier bleiben die Kosten für dieses Modell auf der Auswertungsseite unvollständig statt falsch geschätzt.",
       table: {
         model: "Modell",
         inputPrice: "Input ($/Mio.)",
@@ -941,6 +941,8 @@ export const de = {
       deleteAria: "Preis löschen",
       form: {
         model: "Modell-ID",
+        modelHint:
+          'Für Gemini genau "gemini-2.5-flash" eintragen (fest verwendetes Modell, keine Auswahl pro Mandant).',
         inputPrice: "Input-Preis ($/Mio. Tokens)",
         outputPrice: "Output-Preis ($/Mio. Tokens)",
         submit: "Preis speichern",

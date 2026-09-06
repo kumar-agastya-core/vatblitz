@@ -927,7 +927,7 @@ export const en: Dictionary = {
     aiPricing: {
       title: "AI model pricing",
       description:
-        "Price per million tokens (USD) for each Claude model in use — copy from Anthropic's own pricing page. Without an entry here, that model's cost stays incomplete on the Analytics page instead of being silently guessed.",
+        "Price per million tokens (USD) for each AI model in use — both Claude (categorization stage) and Gemini (extraction stage, if a Gemini key is on file). Copy from each provider's own pricing page. Without an entry here, that model's cost stays incomplete on the Analytics page instead of being silently guessed.",
       table: {
         model: "Model",
         inputPrice: "Input ($/M)",
@@ -937,6 +937,8 @@ export const en: Dictionary = {
       deleteAria: "Delete price",
       form: {
         model: "Model ID",
+        modelHint:
+          'For Gemini, enter exactly "gemini-2.5-flash" (the fixed model this pipeline uses — no per-client selection).',
         inputPrice: "Input price ($/M tokens)",
         outputPrice: "Output price ($/M tokens)",
         submit: "Save price",

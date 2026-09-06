@@ -555,6 +555,9 @@ function SettingsPage() {
                   value={pricingForm.model}
                   onChange={(e) => setPricingForm({ ...pricingForm, model: e.target.value })}
                 />
+                <p className="text-xs text-muted-foreground">
+                  {t("settings.aiPricing.form.modelHint")}
+                </p>
               </div>
               <div className="space-y-2">
                 <Label>{t("settings.aiPricing.form.inputPrice")}</Label>

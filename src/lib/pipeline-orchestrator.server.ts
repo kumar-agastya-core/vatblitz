@@ -56,7 +56,12 @@ import {
   resolveAnthropicApiKey,
   type SystemBlock,
 } from "@/lib/anthropic.server";
-import { resolveGeminiApiKey, callGeminiExtract, type GeminiExtraction } from "@/lib/gemini.server";
+import {
+  resolveGeminiApiKey,
+  callGeminiExtract,
+  DEFAULT_GEMINI_MODEL,
+  type GeminiExtraction,
+} from "@/lib/gemini.server";
 import { tryZugferdExtraction } from "@/lib/zugferd.server";
 import { capPdfPages } from "@/lib/pdf-pages.server";
 import {
@@ -573,8 +578,30 @@ async function processVoucher(ctx: VoucherContext): Promise<void> {
     onOutcome,
   } = ctx;
 
-  let claudeTokensIn = 0;
-  let claudeTokensOut = 0;
+  // Per-model token/cost tracking — a voucher can spend tokens on Gemini
+  // (extraction) AND Claude (categorization) in the same run, and they must
+  // never be merged: each is billed at its own model's price. (Previously
+  // every Gemini token was folded into a variable literally named
+  // claudeTokensIn and reported as claudeModel — invisible to per-model
+  // cost tracking and silently priced at Claude's rate. Fixed here.)
+  const costItems: Array<{ model: string | null; inputTokens: number; outputTokens: number }> = [];
+  let totalTokensIn = 0;
+  let totalTokensOut = 0;
+  const addUsage = (model: string | null, input: number, output: number) => {
+    if (input === 0 && output === 0) return;
+    costItems.push({ model, inputTokens: input, outputTokens: output });
+    totalTokensIn += input;
+    totalTokensOut += output;
+    onTokens(input, output);
+  };
+  // run_items.model_used is one column even though a voucher may have spent
+  // tokens on two providers — Claude's name wins whenever any Claude tokens
+  // were spent (it's the compliance-weighted call, per §7), else whichever
+  // model actually ran, else undefined (a fully free ZUGFeRD+Tier-A/B voucher).
+  const primaryModel = (): string | undefined => {
+    if (costItems.some((c) => c.model === claudeModel)) return claudeModel;
+    return costItems.find((c) => c.model)?.model ?? undefined;
+  };
   const pushItem = (item: (typeof items)[number]) => {
     items.push(item);
     onOutcome(item.outcome);
@@ -656,9 +683,7 @@ async function processVoucher(ctx: VoucherContext): Promise<void> {
     billKind = extracted.billKind;
     vendorCountryHint = extracted.vendorCountry;
     claudeCategoryGuess = extracted.claudeCategoryGuess;
-    claudeTokensIn += extracted.inputTokens;
-    claudeTokensOut += extracted.outputTokens;
-    onTokens(extracted.inputTokens, extracted.outputTokens);
+    addUsage(extracted.model, extracted.inputTokens, extracted.outputTokens);
 
     // Self-exclusion (§3 Stage 3 rule 5): one retry with an explicit hint if
     // the "vendor" turned out to be the client itself.
@@ -691,9 +716,7 @@ async function processVoucher(ctx: VoucherContext): Promise<void> {
         vlog,
         selfExclusionHint: client.name,
       });
-      onTokens(retry.inputTokens, retry.outputTokens);
-      claudeTokensIn += retry.inputTokens;
-      claudeTokensOut += retry.outputTokens;
+      addUsage(retry.model, retry.inputTokens, retry.outputTokens);
       const retryCheck = checkSelfExclusion({
         extractedVat: retry.invoice.vatId,
         extractedIban: retry.invoice.iban,
@@ -708,10 +731,10 @@ async function processVoucher(ctx: VoucherContext): Promise<void> {
           voucherId: voucher.id,
           outcome: "self_match",
           errorDetail: retryCheck.reason ?? undefined,
-          tokensUsed: claudeTokensIn + claudeTokensOut,
-          inputTokens: claudeTokensIn,
-          outputTokens: claudeTokensOut,
-          model: claudeModel,
+          tokensUsed: totalTokensIn + totalTokensOut,
+          inputTokens: totalTokensIn,
+          outputTokens: totalTokensOut,
+          model: primaryModel(),
         });
         return;
       }
@@ -749,7 +772,7 @@ async function processVoucher(ctx: VoucherContext): Promise<void> {
         category_group: categoryGroupHint,
         bill_kind: billKind,
         flags,
-        model: extractionSource === "gemini" ? "gemini" : claudeModel,
+        model: extracted.model,
         input_tokens: extracted.inputTokens,
         output_tokens: extracted.outputTokens,
       })
@@ -768,10 +791,10 @@ async function processVoucher(ctx: VoucherContext): Promise<void> {
       vendorName: inv.vendorName ?? undefined,
       outcome: "failed_other",
       errorDetail: "Keine Rechnungsnummer gefunden",
-      tokensUsed: claudeTokensIn + claudeTokensOut,
-      inputTokens: claudeTokensIn,
-      outputTokens: claudeTokensOut,
-      model: claudeModel,
+      tokensUsed: totalTokensIn + totalTokensOut,
+      inputTokens: totalTokensIn,
+      outputTokens: totalTokensOut,
+      model: primaryModel(),
     });
     return;
   }
@@ -814,7 +837,7 @@ async function processVoucher(ctx: VoucherContext): Promise<void> {
         country: candidate?.country_code ?? null,
       },
     });
-    onTokens(same.inputTokens, same.outputTokens);
+    addUsage(claudeModel, same.inputTokens, same.outputTokens);
     if (same.sameEntity) {
       contactId = lookup.borderline.contactId;
       vlog.info("contact", "Rückfrage bestätigt: gleiche Entität — Alias gelernt", {});
@@ -852,10 +875,10 @@ async function processVoucher(ctx: VoucherContext): Promise<void> {
         vendorName: inv.vendorName ?? undefined,
         outcome: "insufficient_data",
         errorDetail: gate.reason,
-        tokensUsed: claudeTokensIn + claudeTokensOut,
-        inputTokens: claudeTokensIn,
-        outputTokens: claudeTokensOut,
-        model: claudeModel,
+        tokensUsed: totalTokensIn + totalTokensOut,
+        inputTokens: totalTokensIn,
+        outputTokens: totalTokensOut,
+        model: primaryModel(),
       });
       if (!inv.vatId)
         exceptions.push({
@@ -910,10 +933,10 @@ async function processVoucher(ctx: VoucherContext): Promise<void> {
       vendorName: inv.vendorName ?? undefined,
       outcome: "blocked_contact",
       errorDetail: "Neuer Lieferant — wartet auf Freigabe",
-      tokensUsed: claudeTokensIn + claudeTokensOut,
-      inputTokens: claudeTokensIn,
-      outputTokens: claudeTokensOut,
-      model: claudeModel,
+      tokensUsed: totalTokensIn + totalTokensOut,
+      inputTokens: totalTokensIn,
+      outputTokens: totalTokensOut,
+      model: primaryModel(),
     });
     return;
   }
@@ -979,10 +1002,10 @@ async function processVoucher(ctx: VoucherContext): Promise<void> {
       contactId,
       invoiceNumber: inv.invoiceNumber ?? undefined,
       outcome: "possible_duplicate",
-      tokensUsed: claudeTokensIn + claudeTokensOut,
-      inputTokens: claudeTokensIn,
-      outputTokens: claudeTokensOut,
-      model: claudeModel,
+      tokensUsed: totalTokensIn + totalTokensOut,
+      inputTokens: totalTokensIn,
+      outputTokens: totalTokensOut,
+      model: primaryModel(),
     });
     return;
   }
@@ -1050,9 +1073,7 @@ async function processVoucher(ctx: VoucherContext): Promise<void> {
         system: categorizeOnlyPrompt.systemBlocks,
         prompt: userPrompt,
       });
-      onTokens(catRes.inputTokens, catRes.outputTokens);
-      claudeTokensIn += catRes.inputTokens;
-      claudeTokensOut += catRes.outputTokens;
+      addUsage(claudeModel, catRes.inputTokens, catRes.outputTokens);
       try {
         catDecision = parseCategoryJson(
           catRes.text,
@@ -1071,10 +1092,10 @@ async function processVoucher(ctx: VoucherContext): Promise<void> {
           vendorName: inv.vendorName ?? undefined,
           contactId,
           outcome: "failed_parse_error",
-          tokensUsed: claudeTokensIn + claudeTokensOut,
-          inputTokens: claudeTokensIn,
-          outputTokens: claudeTokensOut,
-          model: claudeModel,
+          tokensUsed: totalTokensIn + totalTokensOut,
+          inputTokens: totalTokensIn,
+          outputTokens: totalTokensOut,
+          model: primaryModel(),
         });
         return;
       }
@@ -1125,10 +1146,10 @@ async function processVoucher(ctx: VoucherContext): Promise<void> {
       tier: classificationTier,
       outcome: "pending_review",
       blockedReason: blockedReason ?? undefined,
-      tokensUsed: claudeTokensIn + claudeTokensOut,
-      inputTokens: claudeTokensIn,
-      outputTokens: claudeTokensOut,
-      model: claudeModel,
+      tokensUsed: totalTokensIn + totalTokensOut,
+      inputTokens: totalTokensIn,
+      outputTokens: totalTokensOut,
+      model: primaryModel(),
     });
     return;
   }
@@ -1172,10 +1193,10 @@ async function processVoucher(ctx: VoucherContext): Promise<void> {
         outcome: "failed_locked",
         errorDetail: e.message,
         tier: classificationTier,
-        tokensUsed: claudeTokensIn + claudeTokensOut,
-        inputTokens: claudeTokensIn,
-        outputTokens: claudeTokensOut,
-        model: claudeModel,
+        tokensUsed: totalTokensIn + totalTokensOut,
+        inputTokens: totalTokensIn,
+        outputTokens: totalTokensOut,
+        model: primaryModel(),
       });
       return;
     }
@@ -1192,10 +1213,7 @@ async function processVoucher(ctx: VoucherContext): Promise<void> {
     vlog.warn("storage", "PDF-Speicherung fehlgeschlagen (nicht kritisch)", errorDetail(e));
   }
 
-  const cost = computeCostUsd(
-    [{ model: claudeModel, inputTokens: claudeTokensIn, outputTokens: claudeTokensOut }],
-    pricing,
-  );
+  const cost = computeCostUsd(costItems, pricing);
   vlog.info("book", "Gebucht ✓", { costUsd: cost.fullyPriced ? cost.costUsd : null });
   pushItem({
     voucherId: voucher.id,
@@ -1209,10 +1227,10 @@ async function processVoucher(ctx: VoucherContext): Promise<void> {
     taxType: "gross",
     tier: classificationTier,
     outcome: "booked",
-    tokensUsed: claudeTokensIn + claudeTokensOut,
-    inputTokens: claudeTokensIn,
-    outputTokens: claudeTokensOut,
-    model: claudeModel,
+    tokensUsed: totalTokensIn + totalTokensOut,
+    inputTokens: totalTokensIn,
+    outputTokens: totalTokensOut,
+    model: primaryModel(),
     costUsd: cost.fullyPriced ? cost.costUsd : undefined,
     ...(pdfUrl ? { pdfUrl } : {}),
     ...(!mathOk ? { errorDetail: `Gebucht mit Hinweis: ${mathReason}` } : {}),
@@ -1228,6 +1246,13 @@ type ExtractResult = {
   billKind: string;
   vendorCountry: string | null;
   claudeCategoryGuess: CategoryDecision | null;
+  /** The model these tokens actually belong to — null for ZUGFeRD (zero
+   * tokens, no model call at all). Distinct from claudeModel: a "gemini"
+   * source's tokens belong to Gemini, never to Claude, so they must never
+   * be priced/labeled as a Claude call (see the bug this field fixes:
+   * every Gemini token used to be silently merged into "claudeTokensIn"
+   * and reported as claudeModel — invisible to per-model cost tracking). */
+  model: string | null;
   inputTokens: number;
   outputTokens: number;
 };
@@ -1263,6 +1288,7 @@ async function extractInvoice(opts: {
       billKind: zugferd.invoice.categorySuggestion ?? "",
       vendorCountry: zugferd.vendorCountry,
       claudeCategoryGuess: null,
+      model: null,
       inputTokens: 0,
       outputTokens: 0,
     };
@@ -1284,6 +1310,7 @@ async function extractInvoice(opts: {
         billKind: extraction.bill_kind,
         vendorCountry: extraction.vendor.address.country,
         claudeCategoryGuess: null,
+        model: DEFAULT_GEMINI_MODEL,
         inputTokens,
         outputTokens,
       };
@@ -1329,6 +1356,7 @@ async function extractInvoice(opts: {
     billKind: json.category_suggestion ?? "",
     vendorCountry: null,
     claudeCategoryGuess,
+    model: opts.claudeModel,
     inputTokens,
     outputTokens,
   };
