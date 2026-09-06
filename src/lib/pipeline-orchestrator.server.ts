@@ -55,6 +55,7 @@ import { decryptSecret } from "@/lib/crypto.server";
 import {
   downloadVoucherFile,
   fetchUncheckedVouchers,
+  fetchLexwarePostingCategories,
   getVoucherDetail,
   updateVoucherFull,
   LexwareVoucherLockedError,
