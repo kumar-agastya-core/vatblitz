@@ -228,7 +228,19 @@ function RunsPage() {
                         <TierBadge value={item.classification_tier} />
                       </TableCell>
                       <TableCell>
-                        <OutcomeBadge value={item.outcome} />
+                        <div className="flex items-center gap-2">
+                          <OutcomeBadge value={item.outcome} />
+                          {item.outcome === "permanently_failed" && item.voucher_id ? (
+                            <Button
+                              variant="outline"
+                              size="sm"
+                              disabled={resetMutation.isPending && resetMutation.variables === item.id}
+                              onClick={() => resetMutation.mutate(item.id)}
+                            >
+                              {t("runs.itemsTable.reset")}
+                            </Button>
+                          ) : null}
+                        </div>
                         {item.error_detail ? (
                           <p
                             className="mt-1 max-w-[220px] truncate text-xs text-muted-foreground"
