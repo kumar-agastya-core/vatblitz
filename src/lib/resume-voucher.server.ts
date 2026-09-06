@@ -323,14 +323,30 @@ export async function resumeAndBookVoucher(
   }
 
   let pdfUrl: string | undefined;
+  let pdfBytes: Uint8Array | null = null;
   try {
-    const pdfBytes = await downloadVoucherFile(apiKey, detail.files[0]?.id ?? "");
+    pdfBytes = await downloadVoucherFile(apiKey, detail.files[0]?.id ?? "");
     const path = clientDocumentPath(clientId, `${lexwareVoucherId}.pdf`);
     await uploadClientDocument(supabase, path, pdfBytes, "application/pdf");
     const { data: signed } = await getSignedDocumentUrl(supabase, path);
     pdfUrl = signed?.signedUrl;
   } catch (e) {
     log.warn("storage", "PDF-Speicherung fehlgeschlagen (nicht kritisch)", errorDetail(e));
+  }
+
+  // Re-assign the PDF to the booked voucher. Lexware checksums uploads and
+  // returns the existing file id for a duplicate, so this is a no-op when the
+  // file is still attached and a repair when it isn't.
+  if (pdfBytes) {
+    try {
+      const after = await getVoucherDetail(apiKey, lexwareVoucherId);
+      if (after.files.length === 0) {
+        const fileId = await attachVoucherFile(apiKey, lexwareVoucherId, pdfBytes);
+        log.info("book", "PDF an Beleg angehängt ✓", { fileId });
+      }
+    } catch (e) {
+      log.warn("book", "PDF konnte nicht angehängt werden (nicht kritisch)", errorDetail(e));
+    }
   }
 
   log.info("book", "Manuell freigegeben und gebucht ✓");
