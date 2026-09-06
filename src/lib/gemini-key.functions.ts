@@ -50,20 +50,29 @@ export const getGeminiKeyStatus = createServerFn({ method: "GET" })
  * as the Anthropic key. */
 export const saveGeminiApiKey = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
-  .inputValidator((input: unknown) => z.object({ apiKey: z.string().min(8) }).parse(input))
+  .inputValidator((input: unknown) =>
+    z
+      .object({ apiKey: z.string().transform((v) => v.trim()).pipe(z.string().min(8)) })
+      .parse(input),
+  )
   .handler(async ({ data, context }) => {
     const { supabase } = context;
+    const apiKey = data.apiKey.trim();
     let status: "ok" | "failed" = "ok";
     let errorMessage: string | null = null;
     try {
-      await listGeminiModels(data.apiKey);
+      await listGeminiModels(apiKey);
     } catch (error) {
       status = "failed";
-      errorMessage = error instanceof Error ? error.message : "Unbekannter Fehler";
+      const raw = error instanceof Error ? error.message : "Unbekannter Fehler";
+      errorMessage = /API key not valid|API_KEY_INVALID|\b400\b/.test(raw)
+        ? "Google hat den Schlüssel abgelehnt. Bitte im Google AI Studio einen Gemini-API-Schlüssel (beginnt mit \u201eAIza\u201c) erstellen, die Generative Language API im zugehörigen Projekt aktivieren und den Schlüssel vollständig ohne Leerzeichen einfügen."
+        : raw;
     }
     if (status === "failed") throw new Error(`Schlüssel ungültig: ${errorMessage}`);
 
-    const encrypted = await encryptSecret(data.apiKey);
+
+    const encrypted = await encryptSecret(apiKey);
     const { error } = await upsertGeminiKey(supabase, {
       encryptedKey: encrypted,
       lastVerifiedAt: new Date().toISOString(),
