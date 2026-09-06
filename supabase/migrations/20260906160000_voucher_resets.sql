@@ -1,3 +1,4 @@
+// voucher reset v1
 -- Non-destructive "forget past failures" marker for the circuit breaker in
 -- pipeline-orchestrator.server.ts. Never mutates/deletes existing run_items
 -- (keeps the GoBD-compliant audit trail intact) — the circuit breaker just
