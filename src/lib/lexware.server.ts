@@ -415,11 +415,34 @@ export async function downloadVoucherFile(apiKey: string, fileId: string): Promi
   return new Uint8Array(buf);
 }
 
+/** Thrown when Lexware accepts a voucher PUT (2xx, no error) but a later GET
+ * shows voucherStatus never actually moved off "unchecked" — per Lexware's
+ * own docs, sending voucherStatus:"open" in this same PUT is the documented
+ * way to finalize unchecked→open, so a 2xx response normally means it took.
+ * If it silently didn't, that's a real problem worth a real exception, not
+ * a run quietly reported as "booked" while the voucher sits in Zu prüfen
+ * forever. */
+export class LexwareStatusNotAppliedError extends Error {
+  constructor(voucherId: string, actualStatus: string) {
+    super(
+      `Beleg ${voucherId}: Lexware hat die Aktualisierung angenommen, aber der Belegstatus ` +
+        `ist weiterhin "${actualStatus}" statt "open" — bitte manuell in Lexware prüfen.`,
+    );
+    this.name = "LexwareStatusNotAppliedError";
+  }
+}
+
 /** PUT /vouchers/{id} — mirrors Python's update_voucher: fetch current voucher first for
  * the optimistic-lock version, PUT with Accept: * / * (avoids 406 on
  * empty-body 2xx response), 403 means "locked to a bank transaction" here, not bad credentials.
  * `files` must NOT be sent on update — Lexware rejects already-attached file ids with
- * a 400 missing_entity error; attached files stay on the voucher automatically. */
+ * a 400 missing_entity error; attached files stay on the voucher automatically.
+ *
+ * This endpoint often returns an empty body on success (hence Accept: * / *
+ * above), so its own response can't confirm the finalize actually took —
+ * a follow-up GET is the only way to know whether voucherStatus really
+ * moved from "unchecked" to "open" as intended, instead of trusting the
+ * 2xx and silently reporting "booked" either way. */
 export async function updateVoucherFull(
   apiKey: string,
   voucherId: string,
@@ -438,6 +461,13 @@ export async function updateVoucherFull(
     on403: "locked",
     lockedVoucherId: voucherId,
   });
+
+  if (payload["voucherStatus"] === "open") {
+    const after = await getVoucherDetail(apiKey, voucherId);
+    if (after.voucherStatus !== "open") {
+      throw new LexwareStatusNotAppliedError(voucherId, after.voucherStatus);
+    }
+  }
 }
 
 export type VendorContactProfile = {
