@@ -7,6 +7,7 @@ import { getClientIdNameStatusById, listClientsIdName } from "./data/clients";
 import { resolveExceptionsByReferenceId } from "./data/exceptions";
 import {
   getRunItemForCategoryUpdate,
+  getRunItemsByIds,
   getRunItemSummaryById,
   insertRun,
   insertRunBare,
@@ -14,6 +15,7 @@ import {
   listRunLogs as listRunLogsRows,
   listRuns as listRunsRows,
   updateRunItemCategoryFields,
+  upsertVoucherReset,
 } from "./data/runs";
 import { runPipelineForClient } from "./pipeline-orchestrator.server";
 import type { RunItemWithClient, RunWithClient } from "./types";
@@ -190,6 +192,38 @@ export const updateRunItemCategory = createServerFn({ method: "POST" })
         vendorName: item.vendor_name_extracted,
         from: item.category_name,
         to: data.categoryName,
+      },
+    });
+    return { ok: true };
+  });
+
+/** "Reset permanently failed" — the circuit breaker in
+ * pipeline-orchestrator.server.ts stops retrying a voucher after 3
+ * consecutive booking failures; this is the manual way back in once
+ * whatever caused them is actually fixed (e.g. a category re-sync). Never
+ * touches the existing run_items rows (keeps the GoBD audit trail intact)
+ * — it just records a reset_at cutoff, so the circuit breaker's failure
+ * count ignores everything before it on the next run. */
+export const resetPermanentlyFailedItem = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
+  .inputValidator((input: unknown) => z.object({ itemId: z.string().uuid() }).parse(input))
+  .handler(async ({ data, context }) => {
+    const { supabase } = context;
+    const { data: items } = await getRunItemsByIds(supabase, [data.itemId]);
+    const item = items?.[0];
+    if (!item) throw new Error("Beleg nicht gefunden");
+    if (!item.voucher_id) throw new Error("Beleg hat keine Lexware-Belegnummer hinterlegt");
+    const actor = actorFromClaims(context.claims);
+    const { error } = await upsertVoucherReset(supabase, item.client_id, item.voucher_id, actor);
+    if (error) throw new Error(error.message);
+    await writeAudit(supabase, {
+      actor,
+      action: "voucher_circuit_breaker_reset",
+      clientId: item.client_id,
+      detail: {
+        itemId: data.itemId,
+        voucherId: item.voucher_id,
+        vendorName: item.vendor_name_extracted,
       },
     });
     return { ok: true };

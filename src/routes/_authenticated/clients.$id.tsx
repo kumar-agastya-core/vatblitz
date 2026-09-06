@@ -78,6 +78,7 @@ import {
   listRunItems,
   listRuns,
   rebookItem,
+  resetPermanentlyFailedItem,
   triggerRun,
   updateRunItemCategory,
 } from "@/lib/runs.functions";
@@ -136,6 +137,8 @@ function ClientDetailPage() {
   const runMarkPaid = useServerFn(markInvoiceAsPaid);
   const runRebookItem = useServerFn(rebookItem);
   const runUpdateItemCategory = useServerFn(updateRunItemCategory);
+  const runResetPermanentlyFailed = useServerFn(resetPermanentlyFailedItem);
+  const [resetBusyId, setResetBusyId] = useState<string | null>(null);
 
   const { data: detail, isLoading } = useQuery({
     queryKey: ["client", id],
@@ -539,6 +542,23 @@ function ClientDetailPage() {
       );
     } finally {
       setVoucherBusy(false);
+    }
+  };
+
+  const handleResetPermanentlyFailed = async (itemId: string) => {
+    setResetBusyId(itemId);
+    try {
+      await runResetPermanentlyFailed({ data: { itemId } });
+      toast.success(t("clientDetail.runsSection.itemsTable.resetDone"));
+      await invalidateAll();
+    } catch (error) {
+      toast.error(
+        error instanceof Error
+          ? error.message
+          : t("clientDetail.runsSection.itemsTable.resetFailed"),
+      );
+    } finally {
+      setResetBusyId(null);
     }
   };
 
@@ -1323,6 +1343,7 @@ function ClientDetailPage() {
                       <TableHead>{t("clientDetail.runsSection.itemsTable.category")}</TableHead>
                       <TableHead>{t("clientDetail.runsSection.itemsTable.tier")}</TableHead>
                       <TableHead>{t("clientDetail.runsSection.itemsTable.outcome")}</TableHead>
+                      <TableHead />
                     </TableRow>
                   </TableHeader>
                   <TableBody>
@@ -1342,6 +1363,21 @@ function ClientDetailPage() {
                         </TableCell>
                         <TableCell>
                           <OutcomeBadge value={item.outcome} />
+                        </TableCell>
+                        <TableCell onClick={(e) => e.stopPropagation()}>
+                          {item.outcome === "permanently_failed" && (
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              disabled={resetBusyId === item.id}
+                              onClick={() => void handleResetPermanentlyFailed(item.id)}
+                            >
+                              {resetBusyId === item.id && (
+                                <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+                              )}
+                              {t("clientDetail.runsSection.itemsTable.reset")}
+                            </Button>
+                          )}
                         </TableCell>
                       </TableRow>
                     ))}

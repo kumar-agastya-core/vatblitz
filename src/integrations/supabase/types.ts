@@ -1271,6 +1271,38 @@ export type Database = {
           },
         ]
       }
+      voucher_resets: {
+        Row: {
+          client_id: string
+          id: string
+          reset_at: string
+          reset_by: string | null
+          voucher_id: string
+        }
+        Insert: {
+          client_id: string
+          id?: string
+          reset_at?: string
+          reset_by?: string | null
+          voucher_id: string
+        }
+        Update: {
+          client_id?: string
+          id?: string
+          reset_at?: string
+          reset_by?: string | null
+          voucher_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "voucher_resets_client_id_fkey"
+            columns: ["client_id"]
+            isOneToOne: false
+            referencedRelation: "clients"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
     }
     Views: {
       [_ in never]: never

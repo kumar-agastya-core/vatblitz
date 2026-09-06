@@ -149,32 +149,61 @@ export async function applyPipelineReport(payload: ReportPayload): Promise<{ run
   }
 
   if (payload.items.length > 0) {
-    const { error } = await supabaseAdmin.from("run_items").insert(
-      payload.items.map((item) => ({
-        run_id: runId,
-        client_id: payload.clientId,
-        voucher_id: item.voucherId ?? null,
-        vendor_name_extracted: item.vendorName ?? null,
-        contact_id: item.contactId ?? null,
-        category_id: item.categoryId ?? null,
-        category_name: item.categoryName ?? null,
-        invoice_number: item.invoiceNumber ?? null,
-        issue_date: item.issueDate ?? null,
-        classification_tier: item.tier ?? null,
-        tax_type: item.taxType ?? null,
-        total_gross: item.totalGross ?? null,
-        outcome: item.outcome,
-        error_detail: item.errorDetail ?? null,
-        blocked_reason: item.blockedReason ?? null,
-        cost_usd: item.costUsd ?? null,
-        tokens_used: item.tokensUsed,
-        input_tokens: item.inputTokens,
-        output_tokens: item.outputTokens,
-        model_used: item.model ?? null,
-        pdf_url: item.pdfUrl ?? null,
-      })),
-    );
-    if (error) throw new Error(error.message);
+    const rows = payload.items.map((item) => ({
+      run_id: runId,
+      client_id: payload.clientId,
+      voucher_id: item.voucherId ?? null,
+      vendor_name_extracted: item.vendorName ?? null,
+      contact_id: item.contactId ?? null,
+      category_id: item.categoryId ?? null,
+      category_name: item.categoryName ?? null,
+      invoice_number: item.invoiceNumber ?? null,
+      issue_date: item.issueDate ?? null,
+      classification_tier: item.tier ?? null,
+      tax_type: item.taxType ?? null,
+      total_gross: item.totalGross ?? null,
+      outcome: item.outcome,
+      error_detail: item.errorDetail ?? null,
+      blocked_reason: item.blockedReason ?? null,
+      cost_usd: item.costUsd ?? null,
+      tokens_used: item.tokensUsed,
+      input_tokens: item.inputTokens,
+      output_tokens: item.outputTokens,
+      model_used: item.model ?? null,
+      pdf_url: item.pdfUrl ?? null,
+    }));
+
+    const { error: bulkError } = await supabaseAdmin.from("run_items").insert(rows);
+    if (bulkError) {
+      // One bad row (e.g. an outcome value the live schema doesn't have yet —
+      // this is exactly what happened before a migration adding a new
+      // run_item_outcome value had been published) used to sink every other
+      // voucher's result for the whole run in one bulk insert. Fall back to
+      // one row at a time so a single failure can't take down the rest —
+      // only surface a real error if something is still left unwritten.
+      console.error("run_items bulk insert failed, falling back to per-row:", bulkError.message);
+      const results = await Promise.allSettled(
+        rows.map((row) => supabaseAdmin.from("run_items").insert(row)),
+      );
+      const failures = results
+        .map((r, i) => ({ r, row: rows[i]! }))
+        .filter(({ r }) => r.status === "rejected" || (r.status === "fulfilled" && r.value.error));
+      if (failures.length > 0) {
+        const detail = failures
+          .map(({ r, row }) => {
+            const msg =
+              r.status === "rejected"
+                ? String(r.reason)
+                : (r as PromiseFulfilledResult<{ error: { message: string } | null }>).value.error
+                    ?.message;
+            return `${row.voucher_id ?? "?"}: ${msg}`;
+          })
+          .join(" | ");
+        throw new Error(
+          `${failures.length}/${rows.length} Belege konnten nicht gespeichert werden: ${detail}`,
+        );
+      }
+    }
   }
 
   for (const pending of payload.pendingContacts) {

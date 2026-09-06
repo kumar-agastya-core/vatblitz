@@ -41,7 +41,11 @@ import {
   bumpEnrichmentEvidence,
 } from "@/lib/data/identity";
 import { listPatternsForContact, upsertPattern } from "@/lib/data/booking-patterns";
-import { findBookedDuplicate, listRecentOutcomesForVoucher } from "@/lib/data/runs";
+import {
+  findBookedDuplicate,
+  getVoucherResetAt,
+  listRecentOutcomesForVoucher,
+} from "@/lib/data/runs";
 import { decryptSecret } from "@/lib/crypto.server";
 import {
   downloadVoucherFile,
@@ -442,11 +446,13 @@ export async function runPipelineForClient(
   for (const voucher of vouchers) {
     const vlog = log.forVoucher(voucher.id);
 
+    const { data: resetRow } = await getVoucherResetAt(supabase, clientId, voucher.id);
     const { data: recentItems } = await listRecentOutcomesForVoucher(
       supabase,
       clientId,
       voucher.id,
       CIRCUIT_BREAKER_THRESHOLD + 1,
+      resetRow?.reset_at ?? undefined,
     );
     const recentOutcomes = (recentItems ?? []).map((r) => r.outcome);
     if (recentOutcomes[0] === "permanently_failed") {

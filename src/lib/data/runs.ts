@@ -203,20 +203,58 @@ export async function getRunItemsByIds(supabase: DB, ids: string[]) {
 
 /** Most recent run_items for one (client, Lexware voucher) pair, newest
  * first — used to detect a voucher that keeps failing the same way run
- * after run, so it can be circuit-broken instead of retried forever. */
+ * after run, so it can be circuit-broken instead of retried forever.
+ * `sinceIso`, when given, excludes anything older — used to make a manual
+ * reset (see voucher_resets below) actually forget prior failures instead
+ * of just adding one more row to average against. */
 export async function listRecentOutcomesForVoucher(
   supabase: DB,
   clientId: string,
   voucherId: string,
   limit = 5,
+  sinceIso?: string,
 ) {
-  return supabase
+  let query = supabase
     .from("run_items")
     .select("outcome")
     .eq("client_id", clientId)
     .eq("voucher_id", voucherId)
     .order("created_at", { ascending: false })
     .limit(limit);
+  if (sinceIso) query = query.gt("created_at", sinceIso);
+  return query;
+}
+
+// ---- voucher_resets ------------------------------------------------------
+
+/** Non-destructive "forget past failures" marker for the circuit breaker —
+ * never touches existing run_items (keeps the GoBD audit trail intact),
+ * just gives listRecentOutcomesForVoucher a cutoff to ignore everything
+ * before it. Upserting again just moves the cutoff forward. */
+export async function upsertVoucherReset(
+  supabase: DB,
+  clientId: string,
+  voucherId: string,
+  resetBy: string,
+) {
+  return supabase.from("voucher_resets").upsert(
+    {
+      client_id: clientId,
+      voucher_id: voucherId,
+      reset_at: new Date().toISOString(),
+      reset_by: resetBy,
+    },
+    { onConflict: "client_id,voucher_id" },
+  );
+}
+
+export async function getVoucherResetAt(supabase: DB, clientId: string, voucherId: string) {
+  return supabase
+    .from("voucher_resets")
+    .select("reset_at")
+    .eq("client_id", clientId)
+    .eq("voucher_id", voucherId)
+    .maybeSingle();
 }
 
 export async function getRunItemSummaryById(supabase: DB, itemId: string) {

@@ -423,6 +423,10 @@ export const de = {
         category: "Kategorie",
         tier: "Stufe",
         outcome: "Ergebnis",
+        reset: "Zurücksetzen",
+        resetDone:
+          "Zurückgesetzt — wird beim nächsten Lauf erneut versucht (frühere Fehlversuche werden ignoriert)",
+        resetFailed: "Zurücksetzen fehlgeschlagen",
       },
       openExceptionsNotice: "{{count}} offene Ausnahmen für diesen Mandanten —",
       openExceptionsLink: "zur Ausnahmen-Seite",
