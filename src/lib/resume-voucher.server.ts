@@ -8,7 +8,9 @@ import type { Database } from "@/integrations/supabase/types";
 import { getClientById, getCredentialApiKeyEncrypted } from "@/lib/data/clients";
 import { decryptSecret } from "@/lib/crypto.server";
 import {
+  attachVoucherFile,
   downloadVoucherFile,
+  fetchLexwarePostingCategories,
   getVoucherDetail,
   updateVoucherFull,
   LexwareVoucherLockedError,
