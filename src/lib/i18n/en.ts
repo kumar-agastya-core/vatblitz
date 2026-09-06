@@ -598,6 +598,11 @@ export const en: Dictionary = {
       tier: "Tier",
       outcome: "Outcome",
       amount: "Amount",
+      reset: "Reset",
+    },
+    toasts: {
+      resetDone: "Block lifted",
+      resetFailed: "Reset failed",
     },
   },
   exceptions: {

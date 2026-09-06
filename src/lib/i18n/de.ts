@@ -602,6 +602,11 @@ export const de = {
       tier: "Stufe",
       outcome: "Ergebnis",
       amount: "Betrag",
+      reset: "Zurücksetzen",
+    },
+    toasts: {
+      resetDone: "Sperre aufgehoben",
+      resetFailed: "Zurücksetzen fehlgeschlagen",
     },
   },
   exceptions: {
