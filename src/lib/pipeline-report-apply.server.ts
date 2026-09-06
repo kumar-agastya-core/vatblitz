@@ -210,5 +210,66 @@ export async function applyPipelineReport(payload: ReportPayload): Promise<{ run
     if (error) throw new Error(error.message);
   }
 
+  await reconcileWaitingPendingContacts(payload.clientId);
+
   return { runId: runId! };
+}
+
+/** A vendor can land in the wait queue and then appear in the contact list
+ * moments later (the Lexware contact sync runs after the vouchers were
+ * already read, or a colleague creates the contact by hand). Nothing used
+ * to clear those rows, so the same vendor kept asking for a VAT ID it
+ * already had. This closes every waiting entry whose normalised name now
+ * matches a real contact, plus the "missing VAT ID" exception pointing at
+ * it. Returns how many entries were closed. */
+export async function reconcileWaitingPendingContacts(clientId: string): Promise<number> {
+  const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
+
+  const [pendingRes, contactRes] = await Promise.all([
+    supabaseAdmin
+      .from("pending_contacts")
+      .select("id, vendor_name_extracted")
+      .eq("client_id", clientId)
+      .eq("status", "waiting"),
+    supabaseAdmin.from("contacts").select("id, name, vat_id").eq("client_id", clientId),
+  ]);
+
+  const pendings = pendingRes.data ?? [];
+  const contacts = contactRes.data ?? [];
+  if (pendings.length === 0 || contacts.length === 0) return 0;
+
+  // Prefer a contact that already carries a VAT ID — that is exactly what
+  // the wait queue was asking for.
+  const byNorm = new Map<string, { id: string; vat_id: string | null }>();
+  for (const c of contacts) {
+    const key = normName(c.name);
+    if (!key) continue;
+    const current = byNorm.get(key);
+    if (!current || (!current.vat_id && c.vat_id)) byNorm.set(key, { id: c.id, vat_id: c.vat_id });
+  }
+
+  let resolved = 0;
+  for (const p of pendings) {
+    const hit = byNorm.get(normName(p.vendor_name_extracted));
+    if (!hit) continue;
+    await supabaseAdmin
+      .from("pending_contacts")
+      .update({
+        status: "resolved",
+        resolved_contact_id: hit.id,
+        resolved_vat_id: hit.vat_id,
+      })
+      .eq("id", p.id);
+    await supabaseAdmin
+      .from("exceptions")
+      .update({
+        resolved_at: new Date().toISOString(),
+        resolved_by_note: "Kontakt inzwischen in Lexware vorhanden",
+      })
+      .eq("type", "missing_vat_id")
+      .eq("reference_id", p.id)
+      .is("resolved_at", null);
+    resolved += 1;
+  }
+  return resolved;
 }
