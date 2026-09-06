@@ -1,10 +1,12 @@
-import { useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { createFileRoute } from "@tanstack/react-router";
 import { useServerFn } from "@tanstack/react-start";
 import { useState } from "react";
+import { toast } from "sonner";
 
 import { EmptyState, PageHeader } from "@/components/page-header";
 import { OutcomeBadge, RunStatusBadge, TierBadge } from "@/components/status-badges";
+import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import {
   Select,
@@ -27,7 +29,7 @@ import { APP_NAME } from "@/lib/constants";
 import { listClients } from "@/lib/clients.functions";
 import { formatDateTime, formatDuration, formatEur, formatNumber } from "@/lib/format";
 import { useT } from "@/lib/i18n/use-translation";
-import { listRunItems, listRuns } from "@/lib/runs.functions";
+import { listRunItems, listRuns, resetPermanentlyFailedItem } from "@/lib/runs.functions";
 
 export const Route = createFileRoute("/_authenticated/runs")({
   head: () => ({
