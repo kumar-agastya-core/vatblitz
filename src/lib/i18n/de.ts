@@ -871,6 +871,22 @@ export const de = {
         saveFailed: "Speichern fehlgeschlagen",
       },
     },
+    geminiKey: {
+      title: "Gemini API-Schlüssel",
+      description:
+        "Der Schlüssel, mit dem Stufe 2 (Beleg-Extraktion) Gemini Flash aufruft. Ohne Schlüssel läuft die Extraktion automatisch über Claude weiter — Gemini ist nur die günstigere Vorstufe.",
+      notConfigured: "Kein Schlüssel hinterlegt",
+      envFallback: "Über Umgebungsvariable gesetzt",
+      verified: "Geprüft",
+      verifyFailed: "Prüfung fehlgeschlagen",
+      lastVerified: "Zuletzt geprüft: {{when}}",
+      submit: "Schlüssel speichern",
+      hint: "Wird vor dem Speichern gegen die echte Gemini-API geprüft — ein ungültiger Schlüssel wird abgelehnt, nicht stillschweigend übernommen.",
+      toasts: {
+        saved: "Schlüssel gespeichert und geprüft",
+        saveFailed: "Speichern fehlgeschlagen",
+      },
+    },
     aiPricing: {
       title: "KI-Modellpreise",
       description:

@@ -56,3 +56,37 @@ export async function upsertAnthropicKey(
     { onConflict: "singleton" },
   );
 }
+
+/** Same pattern as the Anthropic key, for Gemini Flash (Stage 2 extraction —
+ * see gemini.server.ts). */
+export async function getGeminiKeyRow(supabase: DB) {
+  return supabase
+    .from("admin_preferences")
+    .select(
+      "gemini_api_key_encrypted, gemini_key_last_verified_at, gemini_key_last_verify_status, gemini_key_last_verify_error",
+    )
+    .eq("singleton", true)
+    .maybeSingle();
+}
+
+export async function upsertGeminiKey(
+  supabase: DB,
+  patch: {
+    encryptedKey: string;
+    lastVerifiedAt: string;
+    lastVerifyStatus: "ok" | "failed";
+    lastVerifyError: string | null;
+  },
+) {
+  return supabase.from("admin_preferences").upsert(
+    {
+      singleton: true,
+      gemini_api_key_encrypted: patch.encryptedKey,
+      gemini_key_last_verified_at: patch.lastVerifiedAt,
+      gemini_key_last_verify_status: patch.lastVerifyStatus,
+      gemini_key_last_verify_error: patch.lastVerifyError,
+      updated_at: new Date().toISOString(),
+    },
+    { onConflict: "singleton" },
+  );
+}

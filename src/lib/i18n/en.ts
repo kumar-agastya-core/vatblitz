@@ -867,6 +867,22 @@ export const en: Dictionary = {
         saveFailed: "Save failed",
       },
     },
+    geminiKey: {
+      title: "Gemini API key",
+      description:
+        "The key Stage 2 (voucher extraction) uses to call Gemini Flash. Without a key, extraction automatically falls back to Claude — Gemini is only the cheaper first pass.",
+      notConfigured: "No key on file",
+      envFallback: "Set via environment variable",
+      verified: "Verified",
+      verifyFailed: "Verification failed",
+      lastVerified: "Last verified: {{when}}",
+      submit: "Save key",
+      hint: "Checked against the real Gemini API before saving — an invalid key is rejected, not silently accepted.",
+      toasts: {
+        saved: "Key saved and verified",
+        saveFailed: "Save failed",
+      },
+    },
     aiPricing: {
       title: "AI model pricing",
       description:

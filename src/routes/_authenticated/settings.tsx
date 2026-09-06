@@ -24,6 +24,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Switch } from "@/components/ui/switch";
 import { getAdminPreferences, updateAdminPreferences } from "@/lib/admin.functions";
 import { getAnthropicKeyStatus, saveAnthropicApiKey } from "@/lib/anthropic-key.functions";
+import { getGeminiKeyStatus, saveGeminiApiKey } from "@/lib/gemini-key.functions";
 import {
   deleteAiModelPricing,
   listAiModelPricing,
@@ -64,6 +65,8 @@ function SettingsPage() {
   const runDeletePricing = useServerFn(deleteAiModelPricing);
   const fetchAnthropicKeyStatus = useServerFn(getAnthropicKeyStatus);
   const runSaveAnthropicKey = useServerFn(saveAnthropicApiKey);
+  const fetchGeminiKeyStatus = useServerFn(getGeminiKeyStatus);
+  const runSaveGeminiKey = useServerFn(saveGeminiApiKey);
 
   const { data: prefs, isLoading } = useQuery({
     queryKey: ["admin-preferences"],
@@ -81,12 +84,18 @@ function SettingsPage() {
     queryKey: ["anthropic-key-status"],
     queryFn: () => fetchAnthropicKeyStatus(),
   });
+  const { data: geminiKeyStatus, isLoading: geminiKeyLoading } = useQuery({
+    queryKey: ["gemini-key-status"],
+    queryFn: () => fetchGeminiKeyStatus(),
+  });
 
   const [pricingForm, setPricingForm] = useState({ model: "", inputPrice: "", outputPrice: "" });
   const [pricingBusy, setPricingBusy] = useState(false);
 
   const [anthropicKeyInput, setAnthropicKeyInput] = useState("");
   const [anthropicKeyBusy, setAnthropicKeyBusy] = useState(false);
+  const [geminiKeyInput, setGeminiKeyInput] = useState("");
+  const [geminiKeyBusy, setGeminiKeyBusy] = useState(false);
 
   const handleSaveAnthropicKey = async () => {
     const apiKey = anthropicKeyInput.trim();
@@ -103,6 +112,24 @@ function SettingsPage() {
       );
     } finally {
       setAnthropicKeyBusy(false);
+    }
+  };
+
+  const handleSaveGeminiKey = async () => {
+    const apiKey = geminiKeyInput.trim();
+    if (!apiKey) return;
+    setGeminiKeyBusy(true);
+    try {
+      await runSaveGeminiKey({ data: { apiKey } });
+      toast.success(t("settings.geminiKey.toasts.saved"));
+      setGeminiKeyInput("");
+      await queryClient.invalidateQueries({ queryKey: ["gemini-key-status"] });
+    } catch (error) {
+      toast.error(
+        error instanceof Error ? error.message : t("settings.geminiKey.toasts.saveFailed"),
+      );
+    } finally {
+      setGeminiKeyBusy(false);
     }
   };
 
@@ -411,6 +438,58 @@ function SettingsPage() {
               </Button>
             </div>
             <p className="text-xs text-muted-foreground">{t("settings.anthropicKey.hint")}</p>
+          </CardContent>
+        </Card>
+      )}
+
+      {geminiKeyLoading ? (
+        <Skeleton className="mt-6 h-48 rounded-xl" />
+      ) : (
+        <Card className="mt-6">
+          <CardHeader>
+            <CardTitle className="text-base">{t("settings.geminiKey.title")}</CardTitle>
+            <p className="text-sm text-muted-foreground">{t("settings.geminiKey.description")}</p>
+          </CardHeader>
+          <CardContent className="space-y-4">
+            <div className="flex items-center gap-3">
+              {geminiKeyStatus?.maskedKey ? (
+                <>
+                  <span className="font-mono text-sm">{geminiKeyStatus.maskedKey}</span>
+                  <Badge
+                    variant={geminiKeyStatus.lastVerifyStatus === "ok" ? "outline" : "destructive"}
+                  >
+                    {geminiKeyStatus.lastVerifyStatus === "ok"
+                      ? t("settings.geminiKey.verified")
+                      : t("settings.geminiKey.verifyFailed")}
+                  </Badge>
+                </>
+              ) : geminiKeyStatus?.envFallbackOnly ? (
+                <Badge variant="outline">{t("settings.geminiKey.envFallback")}</Badge>
+              ) : (
+                <Badge variant="destructive">{t("settings.geminiKey.notConfigured")}</Badge>
+              )}
+            </div>
+            {geminiKeyStatus?.lastVerifiedAt && (
+              <p className="text-xs text-muted-foreground">
+                {t("settings.geminiKey.lastVerified", {
+                  when: formatDateTime(geminiKeyStatus.lastVerifiedAt),
+                })}
+              </p>
+            )}
+            <div className="flex gap-2">
+              <Input
+                type="password"
+                placeholder="AIza..."
+                value={geminiKeyInput}
+                onChange={(e) => setGeminiKeyInput(e.target.value)}
+                autoComplete="off"
+              />
+              <Button onClick={() => void handleSaveGeminiKey()} disabled={geminiKeyBusy}>
+                {geminiKeyBusy && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
+                {t("settings.geminiKey.submit")}
+              </Button>
+            </div>
+            <p className="text-xs text-muted-foreground">{t("settings.geminiKey.hint")}</p>
           </CardContent>
         </Card>
       )}
