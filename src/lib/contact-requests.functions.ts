@@ -345,7 +345,14 @@ export const rejectPendingReviewItem = createServerFn({ method: "POST" })
     // Same fix as approve: without this, a rejected item kept reappearing
     // in the Needs Review queue since nothing ever moved it out of
     // outcome="pending_review".
-    await updateRunItemOutcome(context.supabase, data.itemId, "rejected");
+    // Surface a write failure instead of swallowing it — a silently failed
+    // update leaves the card in the queue with a success toast.
+    const { error: rejectError } = await updateRunItemOutcome(
+      context.supabase,
+      data.itemId,
+      "rejected",
+    );
+    if (rejectError) throw new Error(rejectError.message);
     await writeAudit(context.supabase, {
       actor: actorFromClaims(context.claims),
       action: "pending_review_rejected",
