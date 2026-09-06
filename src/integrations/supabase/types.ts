@@ -21,6 +21,10 @@ export type Database = {
           anthropic_key_last_verify_error: string | null
           anthropic_key_last_verify_status: string | null
           exception_age_threshold_days: number
+          gemini_api_key_encrypted: string | null
+          gemini_key_last_verified_at: string | null
+          gemini_key_last_verify_error: string | null
+          gemini_key_last_verify_status: string | null
           id: string
           notify_on_exceptions: boolean
           singleton: boolean
@@ -32,6 +36,10 @@ export type Database = {
           anthropic_key_last_verify_error?: string | null
           anthropic_key_last_verify_status?: string | null
           exception_age_threshold_days?: number
+          gemini_api_key_encrypted?: string | null
+          gemini_key_last_verified_at?: string | null
+          gemini_key_last_verify_error?: string | null
+          gemini_key_last_verify_status?: string | null
           id?: string
           notify_on_exceptions?: boolean
           singleton?: boolean
@@ -43,6 +51,10 @@ export type Database = {
           anthropic_key_last_verify_error?: string | null
           anthropic_key_last_verify_status?: string | null
           exception_age_threshold_days?: number
+          gemini_api_key_encrypted?: string | null
+          gemini_key_last_verified_at?: string | null
+          gemini_key_last_verify_error?: string | null
+          gemini_key_last_verify_status?: string | null
           id?: string
           notify_on_exceptions?: boolean
           singleton?: boolean
@@ -160,6 +172,78 @@ export type Database = {
         }
         Relationships: []
       }
+      booking_patterns: {
+        Row: {
+          amount_cv: number | null
+          amount_typical: number | null
+          bill_kind: string
+          category_group: string | null
+          category_id: string
+          client_id: string
+          conflict_count: number
+          contact_id: string
+          created_at: string
+          flags_seen: string[]
+          hit_count: number
+          id: string
+          last_used_at: string
+          source: string
+          vat_treatment: string
+          description_terms: string | null
+        }
+        Insert: {
+          amount_cv?: number | null
+          amount_typical?: number | null
+          bill_kind?: string
+          category_group?: string | null
+          category_id: string
+          client_id: string
+          conflict_count?: number
+          contact_id: string
+          created_at?: string
+          flags_seen?: string[]
+          hit_count?: number
+          id?: string
+          last_used_at?: string
+          source?: string
+          vat_treatment: string
+          description_terms?: string | null
+        }
+        Update: {
+          amount_cv?: number | null
+          amount_typical?: number | null
+          bill_kind?: string
+          category_group?: string | null
+          category_id?: string
+          client_id?: string
+          conflict_count?: number
+          contact_id?: string
+          created_at?: string
+          flags_seen?: string[]
+          hit_count?: number
+          id?: string
+          last_used_at?: string
+          source?: string
+          vat_treatment?: string
+          description_terms?: string | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "booking_patterns_client_id_fkey"
+            columns: ["client_id"]
+            isOneToOne: false
+            referencedRelation: "clients"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "booking_patterns_contact_id_fkey"
+            columns: ["contact_id"]
+            isOneToOne: false
+            referencedRelation: "contacts"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       business_type_templates: {
         Row: {
           business_type: string
@@ -177,6 +261,48 @@ export type Database = {
           label?: string
         }
         Relationships: []
+      }
+      classification_corrections: {
+        Row: {
+          booked_category_id: string | null
+          client_id: string
+          corrected_category_id: string | null
+          detected_at: string
+          id: string
+          run_item_id: string | null
+        }
+        Insert: {
+          booked_category_id?: string | null
+          client_id: string
+          corrected_category_id?: string | null
+          detected_at?: string
+          id?: string
+          run_item_id?: string | null
+        }
+        Update: {
+          booked_category_id?: string | null
+          client_id?: string
+          corrected_category_id?: string | null
+          detected_at?: string
+          id?: string
+          run_item_id?: string | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "classification_corrections_client_id_fkey"
+            columns: ["client_id"]
+            isOneToOne: false
+            referencedRelation: "clients"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "classification_corrections_run_item_id_fkey"
+            columns: ["run_item_id"]
+            isOneToOne: false
+            referencedRelation: "run_items"
+            referencedColumns: ["id"]
+          },
+        ]
       }
       client_lexware_credentials: {
         Row: {
@@ -294,14 +420,19 @@ export type Database = {
           legal_form: string | null
           monthly_fee: number | null
           name: string
+          next_run_at: string | null
           next_vat_deadline: string | null
           own_ibans: string[]
+          own_name_norm: string | null
           own_vat_id: string | null
           status: Database["public"]["Enums"]["client_status"]
           steuerberater_email: string | null
           steuerberater_name: string | null
           steuernummer: string | null
           street: string | null
+          supervised: boolean
+          supervised_streak: number
+          timezone: string
           updated_at: string
           zip: string | null
           zu_pruefen_category_id: string | null
@@ -325,14 +456,19 @@ export type Database = {
           legal_form?: string | null
           monthly_fee?: number | null
           name: string
+          next_run_at?: string | null
           next_vat_deadline?: string | null
           own_ibans?: string[]
+          own_name_norm?: string | null
           own_vat_id?: string | null
           status?: Database["public"]["Enums"]["client_status"]
           steuerberater_email?: string | null
           steuerberater_name?: string | null
           steuernummer?: string | null
           street?: string | null
+          supervised?: boolean
+          supervised_streak?: number
+          timezone?: string
           updated_at?: string
           zip?: string | null
           zu_pruefen_category_id?: string | null
@@ -356,19 +492,173 @@ export type Database = {
           legal_form?: string | null
           monthly_fee?: number | null
           name?: string
+          next_run_at?: string | null
           next_vat_deadline?: string | null
           own_ibans?: string[]
+          own_name_norm?: string | null
           own_vat_id?: string | null
           status?: Database["public"]["Enums"]["client_status"]
           steuerberater_email?: string | null
           steuerberater_name?: string | null
           steuernummer?: string | null
           street?: string | null
+          supervised?: boolean
+          supervised_streak?: number
+          timezone?: string
           updated_at?: string
           zip?: string | null
           zu_pruefen_category_id?: string | null
         }
         Relationships: []
+      }
+      contact_aliases: {
+        Row: {
+          alias_norm: string
+          client_id: string
+          contact_id: string
+          created_at: string
+          id: string
+          source: string
+        }
+        Insert: {
+          alias_norm: string
+          client_id: string
+          contact_id: string
+          created_at?: string
+          id?: string
+          source?: string
+        }
+        Update: {
+          alias_norm?: string
+          client_id?: string
+          contact_id?: string
+          created_at?: string
+          id?: string
+          source?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "contact_aliases_client_id_fkey"
+            columns: ["client_id"]
+            isOneToOne: false
+            referencedRelation: "clients"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "contact_aliases_contact_id_fkey"
+            columns: ["contact_id"]
+            isOneToOne: false
+            referencedRelation: "contacts"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      contact_creation_requests: {
+        Row: {
+          client_id: string
+          created_at: string
+          decided_at: string | null
+          decided_by: string | null
+          dedupe_key: string
+          extraction_ids: string[]
+          id: string
+          proposed_profile: Json
+          resulting_contact_id: string | null
+          status: string
+          validation: Json
+          voucher_ids: string[]
+        }
+        Insert: {
+          client_id: string
+          created_at?: string
+          decided_at?: string | null
+          decided_by?: string | null
+          dedupe_key: string
+          extraction_ids?: string[]
+          id?: string
+          proposed_profile: Json
+          resulting_contact_id?: string | null
+          status?: string
+          validation?: Json
+          voucher_ids?: string[]
+        }
+        Update: {
+          client_id?: string
+          created_at?: string
+          decided_at?: string | null
+          decided_by?: string | null
+          dedupe_key?: string
+          extraction_ids?: string[]
+          id?: string
+          proposed_profile?: Json
+          resulting_contact_id?: string | null
+          status?: string
+          validation?: Json
+          voucher_ids?: string[]
+        }
+        Relationships: [
+          {
+            foreignKeyName: "contact_creation_requests_client_id_fkey"
+            columns: ["client_id"]
+            isOneToOne: false
+            referencedRelation: "clients"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      contact_enrichment_suggestions: {
+        Row: {
+          client_id: string
+          contact_id: string
+          created_at: string
+          decided_at: string | null
+          diff: Json
+          evidence_count: number
+          id: string
+          source_voucher_ids: string[]
+          status: string
+          values_hash: string
+        }
+        Insert: {
+          client_id: string
+          contact_id: string
+          created_at?: string
+          decided_at?: string | null
+          diff: Json
+          evidence_count?: number
+          id?: string
+          source_voucher_ids?: string[]
+          status?: string
+          values_hash: string
+        }
+        Update: {
+          client_id?: string
+          contact_id?: string
+          created_at?: string
+          decided_at?: string | null
+          diff?: Json
+          evidence_count?: number
+          id?: string
+          source_voucher_ids?: string[]
+          status?: string
+          values_hash?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "contact_enrichment_suggestions_client_id_fkey"
+            columns: ["client_id"]
+            isOneToOne: false
+            referencedRelation: "clients"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "contact_enrichment_suggestions_contact_id_fkey"
+            columns: ["contact_id"]
+            isOneToOne: false
+            referencedRelation: "contacts"
+            referencedColumns: ["id"]
+          },
+        ]
       }
       contacts: {
         Row: {
@@ -380,6 +670,7 @@ export type Database = {
           id: string
           last_synced_at: string | null
           name: string
+          name_norm: string | null
           phone: string | null
           role_customer: boolean
           role_vendor: boolean
@@ -398,6 +689,7 @@ export type Database = {
           id: string
           last_synced_at?: string | null
           name: string
+          name_norm?: string | null
           phone?: string | null
           role_customer?: boolean
           role_vendor?: boolean
@@ -416,6 +708,7 @@ export type Database = {
           id?: string
           last_synced_at?: string | null
           name?: string
+          name_norm?: string | null
           phone?: string | null
           role_customer?: boolean
           role_vendor?: boolean
@@ -472,6 +765,51 @@ export type Database = {
             columns: ["client_id"]
             isOneToOne: false
             referencedRelation: "clients"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      identity_corrections: {
+        Row: {
+          alias_removed: string | null
+          booked_contact_id: string | null
+          client_id: string
+          corrected_contact_id: string | null
+          detected_at: string
+          id: string
+          run_item_id: string | null
+        }
+        Insert: {
+          alias_removed?: string | null
+          booked_contact_id?: string | null
+          client_id: string
+          corrected_contact_id?: string | null
+          detected_at?: string
+          id?: string
+          run_item_id?: string | null
+        }
+        Update: {
+          alias_removed?: string | null
+          booked_contact_id?: string | null
+          client_id?: string
+          corrected_contact_id?: string | null
+          detected_at?: string
+          id?: string
+          run_item_id?: string | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "identity_corrections_client_id_fkey"
+            columns: ["client_id"]
+            isOneToOne: false
+            referencedRelation: "clients"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "identity_corrections_run_item_id_fkey"
+            columns: ["run_item_id"]
+            isOneToOne: false
+            referencedRelation: "run_items"
             referencedColumns: ["id"]
           },
         ]
@@ -708,11 +1046,14 @@ export type Database = {
         Row: {
           category_id: string | null
           category_name: string | null
+          blocked_reason: string | null
           classification_tier:
             | Database["public"]["Enums"]["classification_tier"]
             | null
           client_id: string
+          cost_usd: number | null
           created_at: string
+          decision_ref: string | null
           error_detail: string | null
           id: string
           input_tokens: number
@@ -728,13 +1069,16 @@ export type Database = {
           voucher_id: string | null
         }
         Insert: {
+          blocked_reason?: string | null
           category_id?: string | null
           category_name?: string | null
           classification_tier?:
             | Database["public"]["Enums"]["classification_tier"]
             | null
           client_id: string
+          cost_usd?: number | null
           created_at?: string
+          decision_ref?: string | null
           error_detail?: string | null
           id?: string
           input_tokens?: number
@@ -750,13 +1094,16 @@ export type Database = {
           voucher_id?: string | null
         }
         Update: {
+          blocked_reason?: string | null
           category_id?: string | null
           category_name?: string | null
           classification_tier?:
             | Database["public"]["Enums"]["classification_tier"]
             | null
           client_id?: string
+          cost_usd?: number | null
           created_at?: string
+          decision_ref?: string | null
           error_detail?: string | null
           id?: string
           input_tokens?: number
@@ -844,6 +1191,62 @@ export type Database = {
           },
         ]
       }
+      voucher_extractions: {
+        Row: {
+          bill_kind: string | null
+          category_group: string | null
+          client_id: string
+          created_at: string
+          extracted: Json
+          flags: string[]
+          id: string
+          input_tokens: number
+          lexware_voucher_id: string
+          model: string | null
+          output_tokens: number
+          pdf_hash: string
+          source: string
+        }
+        Insert: {
+          bill_kind?: string | null
+          category_group?: string | null
+          client_id: string
+          created_at?: string
+          extracted: Json
+          flags?: string[]
+          id?: string
+          input_tokens?: number
+          lexware_voucher_id: string
+          model?: string | null
+          output_tokens?: number
+          pdf_hash: string
+          source: string
+        }
+        Update: {
+          bill_kind?: string | null
+          category_group?: string | null
+          client_id?: string
+          created_at?: string
+          extracted?: Json
+          flags?: string[]
+          id?: string
+          input_tokens?: number
+          lexware_voucher_id?: string
+          model?: string | null
+          output_tokens?: number
+          pdf_hash?: string
+          source?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "voucher_extractions_client_id_fkey"
+            columns: ["client_id"]
+            isOneToOne: false
+            referencedRelation: "clients"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
     }
     Views: {
       [_ in never]: never
@@ -861,7 +1264,17 @@ export type Database = {
       next_invoice_number: { Args: never; Returns: string }
     }
     Enums: {
-      classification_tier: "cache" | "filtered" | "wide"
+      classification_tier:
+        | "cache"
+        | "filtered"
+        | "wide"
+        | "zugferd"
+        | "pattern"
+        | "vendor_dominant"
+        | "claude"
+        | "human"
+        | "blocked_contact"
+        | "exception"
       client_status: "onboarding" | "active" | "paused"
       contact_source: "synced_from_lexware" | "auto_created" | "manual"
       exception_type: "missing_vat_id" | "low_confidence" | "hard_failure"
@@ -875,6 +1288,12 @@ export type Database = {
         | "failed_locked"
         | "failed_parse_error"
         | "failed_other"
+        | "possible_duplicate"
+        | "self_match"
+        | "insufficient_data"
+        | "unsupported_type"
+        | "blocked_contact"
+        | "pending_review"
       run_status: "running" | "completed" | "completed_with_errors" | "failed"
       staff_role: "owner" | "staff"
       verify_status: "ok" | "failed" | "never_tested"
@@ -1005,7 +1424,18 @@ export type CompositeTypes<
 export const Constants = {
   public: {
     Enums: {
-      classification_tier: ["cache", "filtered", "wide"],
+      classification_tier: [
+        "cache",
+        "filtered",
+        "wide",
+        "zugferd",
+        "pattern",
+        "vendor_dominant",
+        "claude",
+        "human",
+        "blocked_contact",
+        "exception",
+      ],
       client_status: ["onboarding", "active", "paused"],
       contact_source: ["synced_from_lexware", "auto_created", "manual"],
       exception_type: ["missing_vat_id", "low_confidence", "hard_failure"],
@@ -1019,6 +1449,12 @@ export const Constants = {
         "failed_locked",
         "failed_parse_error",
         "failed_other",
+        "possible_duplicate",
+        "self_match",
+        "insufficient_data",
+        "unsupported_type",
+        "blocked_contact",
+        "pending_review",
       ],
       run_status: ["running", "completed", "completed_with_errors", "failed"],
       staff_role: ["owner", "staff"],
