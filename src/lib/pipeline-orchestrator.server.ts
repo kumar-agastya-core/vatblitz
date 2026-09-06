@@ -1,32 +1,46 @@
-// The actual processing engine — ported from the proven Python pipeline
-// (processor.py / lexware_client.py / downloader.py) into TanStack Start
-// server code, running in-process on the same Cloudflare Workers deployment
-// as admin-hub itself (no separate worker service, no BullMQ/Redis — those
-// would need hosting credentials this checkout doesn't have).
+// The processing engine — implements VatBlitz_Target_Solution.md end to
+// end (minus Cloudflare Workflows: this still runs inline, in-process, on
+// the same Workers deployment as admin-hub — see runs.functions.ts for
+// that known tradeoff). Flow per voucher, mapped to the doc's stages:
+//   1. Intake — list unchecked vouchers, download each PDF, dedupe by
+//      sha256(pdf) against voucher_extractions (never re-extract the same
+//      document twice).
+//   2. Read — ZUGFeRD/XRechnung embedded XML (zero tokens) → Gemini Flash
+//      (cheap, structured) → Claude Haiku/Sonnet fallback (extraction +
+//      a category guess, reused directly if Tier C is needed anyway).
+//   3. Identify — VAT ID → IBAN → tax number → learned alias → bigram-
+//      similarity name match (≥0.92, same country) → borderline (one cheap
+//      "same entity?" call) → new-vendor gate → contact_creation_requests
+//      (blocked) or contact_enrichment_suggestions (non-blocking).
+//   4. Categorise — duplicate-invoice guard, deterministic vat_treatment,
+//      Tier A (pattern hit) → Tier B (vendor-dominant) → Tier C (Claude,
+//      supervised-review gated) → Tier D (structural exception triggers).
+//   5. Validate — math check + vat_treatment/mathCheck consistency.
+//   6. Book — PUT to Lexware (unchecked → open), 403 → locked/skipped.
+//   7. Record — run_items with full decision trace + real USD cost.
 //
-// Flow per client, mirrors run_batch()/process_invoice() from processor.py:
-//   1. Decrypt the client's Lexware API key.
-//   2. Fetch unchecked vouchers, download each PDF.
-//   3. Claude: extract invoice data + pick a posting category in one call.
-//   4. Look up the vendor contact (VAT ID → IBAN → fuzzy name). Not found →
-//      skip, queue into pending_contacts (admin-hub's existing exceptions
-//      dashboard already knows how to surface this).
-//   5. Math-check the extracted tax items against the totals.
-//   6. Build the PUT payload (Spaltenmethode tax, §13b handling).
-//   7. PUT the voucher (unchecked → open). 403 → locked, treated as skipped.
-//   8. Upload the PDF into client-documents storage, report everything
-//      through the same applyPipelineReport the external webhook uses.
-//
-// Every step writes a `pipeline_run_logs` row (see pipeline-log.server.ts)
-// with the full decision data — visible live in the client's Debug tab and
-// mirrored to the console for `wrangler tail`.
+// Every step writes a `pipeline_run_logs` row (pipeline-log.server.ts),
+// visible live in the client's Debug tab and mirrored to the console.
 import type { SupabaseClient } from "@supabase/supabase-js";
-import type { Database } from "@/integrations/supabase/types";
+import type { Database, Json } from "@/integrations/supabase/types";
 
 import { getClientById, getCredentialApiKeyEncrypted } from "@/lib/data/clients";
 import { getEnabledCategoryIds, listPostingCategories } from "@/lib/data/categories";
 import { listContactsForClient } from "@/lib/data/contacts";
 import { listVendorRules } from "@/lib/data/rules";
+import { listModelPricing } from "@/lib/data/ai-pricing";
+import {
+  listContactAliasesForClient,
+  insertContactAlias,
+  findPendingCreationRequestByDedupeKey,
+  insertCreationRequest,
+  appendVoucherToCreationRequest,
+  findPendingEnrichment,
+  insertEnrichmentSuggestion,
+  bumpEnrichmentEvidence,
+} from "@/lib/data/identity";
+import { listPatternsForContact, upsertPattern } from "@/lib/data/booking-patterns";
+import { findBookedDuplicate } from "@/lib/data/runs";
 import { decryptSecret } from "@/lib/crypto.server";
 import {
   downloadVoucherFile,
@@ -37,13 +51,43 @@ import {
 } from "@/lib/lexware.server";
 import {
   callClaudeWithPdf,
+  callClaudeText,
   DEFAULT_CLAUDE_MODEL,
   resolveAnthropicApiKey,
+  type SystemBlock,
 } from "@/lib/anthropic.server";
-import { buildCachedPromptParts, stripFences } from "@/lib/pipeline-prompt.server";
+import { resolveGeminiApiKey, callGeminiExtract, type GeminiExtraction } from "@/lib/gemini.server";
+import { tryZugferdExtraction } from "@/lib/zugferd.server";
+import { capPdfPages } from "@/lib/pdf-pages.server";
+import {
+  buildCachedPromptParts,
+  buildCategorizeOnlyPromptParts,
+  buildCategorizeUserPrompt,
+  buildSameEntityPrompt,
+  stripFences,
+} from "@/lib/pipeline-prompt.server";
 import { mathCheck, buildUpdatePayload, type InvoiceData } from "@/lib/pipeline-tax.server";
-import { lookupContactDebug } from "@/lib/pipeline-contacts.server";
-import { createRunLogger, errorDetail } from "@/lib/pipeline-log.server";
+import {
+  lookupContactDebug,
+  normName,
+  type ContactCandidate,
+} from "@/lib/pipeline-contacts.server";
+import {
+  checkSelfExclusion,
+  minimumDataGate,
+  computeDedupeKey,
+  computeEnrichmentDiff,
+  hashEnrichmentValues,
+} from "@/lib/pipeline-identity";
+import {
+  vendorCountryFromVat,
+  deriveVatTreatment,
+  ibanChecksumValid,
+  vatIdFormatValid,
+} from "@/lib/pipeline-validators";
+import { decideTier, type BookingPatternRow } from "@/lib/pipeline-tiers";
+import { computeCostUsd, type ModelPricing } from "@/lib/ai-cost";
+import { createRunLogger, errorDetail, type RunLogger } from "@/lib/pipeline-log.server";
 import { applyPipelineReport, type ReportPayload } from "@/lib/pipeline-report-apply.server";
 import {
   clientDocumentPath,
@@ -52,9 +96,8 @@ import {
 } from "@/lib/storage.server";
 
 type DB = SupabaseClient<Database>;
+type ItemLog = ReturnType<RunLogger["forVoucher"]>;
 
-// Base64-encode without Buffer — Uint8Array can be huge (multi-page PDFs),
-// so chunk to stay well under call-stack/argument-count limits.
 function bytesToBase64(bytes: Uint8Array): string {
   const CHUNK = 0x8000;
   let binary = "";
@@ -62,6 +105,11 @@ function bytesToBase64(bytes: Uint8Array): string {
     binary += String.fromCharCode(...bytes.subarray(i, i + CHUNK));
   }
   return btoa(binary);
+}
+
+async function sha256Hex(bytes: Uint8Array): Promise<string> {
+  const digest = await crypto.subtle.digest("SHA-256", new Uint8Array(bytes).buffer as ArrayBuffer);
+  return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, "0")).join("");
 }
 
 type ClaudeExtractedJson = {
@@ -80,6 +128,9 @@ type ClaudeExtractedJson = {
   category_id?: string;
   category_name?: string;
   category_group?: string;
+  confidence?: number;
+  needs_human?: boolean;
+  reason?: string;
 };
 
 function parseClaudeInvoice(json: ClaudeExtractedJson): InvoiceData {
@@ -119,6 +170,68 @@ function parseClaudeInvoice(json: ClaudeExtractedJson): InvoiceData {
   };
 }
 
+function invoiceFromGemini(g: GeminiExtraction): InvoiceData {
+  return {
+    vendorName: g.vendor.legal_name ?? g.vendor.raw_name,
+    iban: g.vendor.iban,
+    vatId: g.vendor.vat_id,
+    taxNumber: g.vendor.tax_number,
+    invoiceNumber: g.invoice_number,
+    invoiceDate: g.issue_date,
+    dueDate: g.due_date,
+    totalGross: g.totals.gross,
+    totalTax: g.totals.tax,
+    taxItems: g.tax_lines.map((t) => ({
+      rate: t.rate,
+      net: t.net,
+      tax: t.tax,
+      gross: t.net + t.tax,
+    })),
+    taxType: "gross",
+    categorySuggestion: g.description,
+  };
+}
+
+type CategoryDecision = {
+  categoryId: string;
+  categoryName: string;
+  categoryGroup: string | null;
+  confidence: number;
+  needsHuman: boolean;
+  reason: string;
+};
+
+function parseCategoryJson(
+  raw: string,
+  aliasToId: Map<string, string>,
+  validCategoryIds: Set<string>,
+  zuPruefenId: string,
+  categoryLookup: Map<string, string>,
+): CategoryDecision {
+  const cleaned = stripFences(raw);
+  const json = JSON.parse(cleaned) as {
+    category_id?: string;
+    category_name?: string;
+    category_group?: string;
+    confidence?: number;
+    needs_human?: boolean;
+    reason?: string;
+  };
+  const rawCategory = (json.category_id ?? "").trim().replace(/^"|"$/g, "");
+  const resolvedId = aliasToId.get(rawCategory.toUpperCase()) ?? rawCategory;
+  const valid = validCategoryIds.has(resolvedId);
+  return {
+    categoryId: valid ? resolvedId : zuPruefenId,
+    categoryName: valid
+      ? (categoryLookup.get(resolvedId) ?? json.category_name ?? "Zu prüfen")
+      : "Zu prüfen",
+    categoryGroup: json.category_group ?? null,
+    confidence: typeof json.confidence === "number" ? json.confidence : 0.5,
+    needsHuman: Boolean(json.needs_human),
+    reason: json.reason ?? "",
+  };
+}
+
 export type OrchestratorResult = {
   status: "completed" | "completed_with_errors" | "failed";
   pdfsFound: number;
@@ -128,10 +241,8 @@ export type OrchestratorResult = {
 };
 
 /** Runs the full pipeline for one client and writes the result into the
- * already-created `runId` row (status "running", inserted by triggerRun)
- * via applyPipelineReport. Never throws — always resolves, writing a
- * "failed" report on any setup error (missing key, bad credential, etc.)
- * so a run never gets stuck at "running" forever. */
+ * already-created `runId` row via applyPipelineReport. Never throws —
+ * always resolves, writing a "failed" report on any setup error. */
 export async function runPipelineForClient(
   supabase: DB,
   clientId: string,
@@ -186,19 +297,20 @@ export async function runPipelineForClient(
 
   const anthropicKey = await resolveAnthropicApiKey(supabase);
   if (!anthropicKey) return fail("Kein Claude API-Schlüssel hinterlegt (Einstellungen)");
-  log.info("setup", "Claude API-Schlüssel gefunden");
+  const geminiKey = await resolveGeminiApiKey(supabase);
+  log.info(
+    "setup",
+    geminiKey
+      ? "Gemini-Schlüssel gefunden (Stufe 2 aktiv)"
+      : "Kein Gemini-Schlüssel — Extraktion läuft über Claude",
+    {},
+  );
 
   const { data: client, error: clientErr } = await getClientById(supabase, clientId);
-  if (clientErr || !client) {
-    return fail(`Mandant nicht gefunden: ${clientErr?.message ?? ""}`, {
-      dbError: clientErr?.message ?? null,
-    });
-  }
+  if (clientErr || !client) return fail(`Mandant nicht gefunden: ${clientErr?.message ?? ""}`);
   log.info("setup", `Mandant geladen: ${client.name}`, {
-    clientName: client.name,
     status: client.status,
-    ownVatId: client.own_vat_id,
-    ownIbansCount: (client.own_ibans ?? []).length,
+    supervised: client.supervised,
   });
 
   const { data: credRow } = await getCredentialApiKeyEncrypted(supabase, clientId);
@@ -207,7 +319,6 @@ export async function runPipelineForClient(
   let apiKey: string;
   try {
     apiKey = await decryptSecret(credRow.lexware_api_key_encrypted);
-    log.info("setup", "Lexware-Schlüssel entschlüsselt");
   } catch (e) {
     return fail(
       `API-Schlüssel konnte nicht entschlüsselt werden: ${e instanceof Error ? e.message : String(e)}`,
@@ -216,30 +327,23 @@ export async function runPipelineForClient(
   }
 
   const zuPruefenId = client.zu_pruefen_category_id;
-  if (!zuPruefenId) {
-    return fail(
-      "Keine 'Zu prüfen'-Kategorie hinterlegt — Kategorien zuerst synchronisieren (Mandant-Einstellungen)",
-    );
-  }
+  if (!zuPruefenId)
+    return fail("Keine 'Zu prüfen'-Kategorie hinterlegt — Kategorien zuerst synchronisieren");
 
   const claudeModel = client.claude_model ?? DEFAULT_CLAUDE_MODEL;
+  const ownNameNorm = normName(client.name);
 
-  // ── Load category set (scoped to this client's enabled categories, an
-  // improvement over the Python original's "all categories") ──────────────
   const { data: enabledRow } = await getEnabledCategoryIds(supabase, clientId);
   const enabledIds = new Set(enabledRow?.enabled_category_ids ?? []);
   const { data: allCategories } = await listPostingCategories(supabase);
   const outgoCategories = (allCategories ?? []).filter(
     (c) => c.type === "outgo" && (enabledIds.size === 0 || enabledIds.has(c.id)),
   );
-  if (outgoCategories.length === 0) {
-    return fail("Keine aktivierten Ausgaben-Kategorien für diesen Mandanten", {
-      totalCategories: (allCategories ?? []).length,
-      enabledIdsCount: enabledIds.size,
-    });
-  }
+  if (outgoCategories.length === 0)
+    return fail("Keine aktivierten Ausgaben-Kategorien für diesen Mandanten");
+  const categoryLookup = new Map(outgoCategories.map((c) => [c.id, c.name]));
+  const categoryGroupLookup = new Map(outgoCategories.map((c) => [c.id, c.group_name]));
 
-  // ── Vendor rules: global (client_id null) + this client's own ───────────
   const { data: allRules } = await listVendorRules(supabase);
   const applicableRules = (allRules ?? []).filter(
     (r) => r.client_id === null || r.client_id === clientId,
@@ -248,41 +352,59 @@ export async function runPipelineForClient(
     .map((r) => `${r.vendor_match}: ${r.rule_text}`)
     .join("\n");
 
-  const { data: contacts } = await listContactsForClient(supabase, clientId);
+  const { data: contactRows } = await listContactsForClient(supabase, clientId);
+  const contacts: ContactCandidate[] = (contactRows ?? []).map((c) => ({
+    id: c.id,
+    name: c.name,
+    vat_id: c.vat_id,
+    iban: c.iban,
+    tax_number: c.tax_number,
+    country_code: c.country_code,
+    role_vendor: c.role_vendor,
+  }));
+  const { data: aliasRows } = await listContactAliasesForClient(supabase, clientId);
+  const aliases = (aliasRows ?? []).map((a) => ({
+    contactId: a.contact_id,
+    aliasNorm: a.alias_norm,
+  }));
   const ownIbans = new Set((client.own_ibans ?? []).map((i) => i.replace(/\s/g, "").toUpperCase()));
 
-  // Prompt caching + short category aliases (target-solution §1.1): the
-  // rules/schema and the aliased category list live in two prompt-cached
-  // system blocks; only the PDF and a one-line instruction are billed at
-  // the full input rate per voucher.
-  const promptParts = buildCachedPromptParts({
+  const { data: pricingRows } = await listModelPricing(supabase);
+  const pricing = new Map<string, ModelPricing>(
+    (pricingRows ?? []).map((p) => [
+      p.model,
+      {
+        inputUsdPerMillion: p.input_usd_per_million,
+        outputUsdPerMillion: p.output_usd_per_million,
+      },
+    ]),
+  );
+
+  const categoryArgs = {
     ownVat: client.own_vat_id ?? "",
     categories: outgoCategories.map((c) => ({ id: c.id, name: c.name, groupName: c.group_name })),
     zuPruefenUuid: zuPruefenId,
     vendorRulesText,
-  });
+  };
+  const combinedPrompt = buildCachedPromptParts(categoryArgs);
+  const categorizeOnlyPrompt = buildCategorizeOnlyPromptParts(categoryArgs);
   const validCategoryIds = new Set(outgoCategories.map((c) => c.id));
   validCategoryIds.add(zuPruefenId);
 
   log.info("setup", "Konfiguration geladen", {
     claudeModel,
+    geminiConfigured: Boolean(geminiKey),
     enabledOutgoCategories: outgoCategories.length,
-    totalCategories: (allCategories ?? []).length,
+    contacts: contacts.length,
+    aliases: aliases.length,
     vendorRules: applicableRules.length,
-    contacts: (contacts ?? []).length,
-    zuPruefenCategoryId: zuPruefenId,
-    cachedRulesBlockChars: promptParts.systemBlocks[0]?.text.length ?? 0,
-    cachedCategoriesBlockChars: promptParts.systemBlocks[1]?.text.length ?? 0,
-    userPromptChars: promptParts.userPrompt.length,
   });
 
-  // ── Fetch unchecked vouchers ──────────────────────────────────────────
   let vouchers;
   try {
     vouchers = await fetchUncheckedVouchers(apiKey);
     log.info("fetch_vouchers", `${vouchers.length} offene Belege gefunden`, {
       count: vouchers.length,
-      voucherIds: vouchers.slice(0, 50).map((v) => v.id),
     });
   } catch (e) {
     return fail(
@@ -294,322 +416,49 @@ export async function runPipelineForClient(
   for (const voucher of vouchers) {
     const vlog = log.forVoucher(voucher.id);
     try {
-      vlog.info("voucher_detail", "Schritt 1/8: Beleg-Details laden");
-      const detail = await getVoucherDetail(apiKey, voucher.id);
-      vlog.info("voucher_detail", `Beleg-Details geladen (${detail.files.length} Datei(en))`, {
-        filesCount: detail.files.length,
-        fileIds: detail.files.map((f) => f.id),
-      });
-      if (detail.files.length === 0) {
-        vlog.error(
-          "voucher_detail",
-          "Beleg hat keine angehängte Datei — übersprungen (failed_other)",
-        );
-        items.push({
-          voucherId: voucher.id,
-          outcome: "failed_other",
-          errorDetail: "Beleg hat keine angehängte Datei",
-          tokensUsed: 0,
-          inputTokens: 0,
-          outputTokens: 0,
-        });
-        pdfsFailed++;
-        continue;
-      }
-
-      vlog.info("download", "Schritt 2/8: PDF herunterladen");
-      const pdfBytes = await downloadVoucherFile(apiKey, detail.files[0]!.id);
-      const pdfBase64 = bytesToBase64(pdfBytes);
-      vlog.info("download", `PDF heruntergeladen (${pdfBytes.length} Bytes)`, {
-        bytes: pdfBytes.length,
-        fileId: detail.files[0]!.id,
-      });
-
-      vlog.info("claude", `Schritt 3/8: Claude aufrufen (${claudeModel})`, { model: claudeModel });
-      const { text, tokensUsed, inputTokens, outputTokens, cacheCreationTokens, cacheReadTokens } =
-        await callClaudeWithPdf({
-          apiKey: anthropicKey,
-          model: claudeModel,
-          system: promptParts.systemBlocks,
-          prompt: promptParts.userPrompt,
-          pdfBase64,
-        });
-      tokensUsedTotal += tokensUsed;
-      tokensInputTotal += inputTokens;
-      tokensOutputTotal += outputTokens;
-      vlog.info(
-        "claude",
-        `Claude-Antwort erhalten (${inputTokens} in / ${outputTokens} out / ` +
-          `${cacheReadTokens} cache-read / ${cacheCreationTokens} cache-write Tokens)`,
-        {
-          tokensUsed,
-          inputTokens,
-          outputTokens,
-          cacheReadTokens,
-          cacheCreationTokens,
-          rawResponse: text,
-        },
-      );
-
-      let parsed: ClaudeExtractedJson;
-      try {
-        const cleaned = stripFences(text);
-        const json: unknown = JSON.parse(cleaned);
-        parsed = (Array.isArray(json) ? json[0] : json) as ClaudeExtractedJson;
-      } catch (e) {
-        vlog.error("parse", "Claude-Antwort war kein gültiges JSON — failed_parse_error", {
-          rawResponse: text,
-          ...errorDetail(e),
-        });
-        items.push({
-          voucherId: voucher.id,
-          outcome: "failed_parse_error",
-          errorDetail: `Claude-Antwort war kein gültiges JSON: ${text.slice(0, 200)}`,
-          tokensUsed,
-          inputTokens,
-          outputTokens,
-          model: claudeModel,
-        });
-        pdfsFailed++;
-        continue;
-      }
-
-      const inv = parseClaudeInvoice(parsed);
-      vlog.info("parse", `Schritt 4/8: Extrahiert — ${inv.vendorName ?? "unbekannter Lieferant"}`, {
-        vendorName: inv.vendorName,
-        vatId: inv.vatId,
-        iban: inv.iban,
-        taxNumber: inv.taxNumber,
-        invoiceNumber: inv.invoiceNumber,
-        invoiceDate: inv.invoiceDate,
-        dueDate: inv.dueDate,
-        totalGross: inv.totalGross,
-        totalTax: inv.totalTax,
-        taxItems: inv.taxItems,
-        taxType: inv.taxType,
-        categorySuggestion: inv.categorySuggestion,
-      });
-
-      // Claude answers with a short alias (C017); map back to the real
-      // UUID. A raw UUID is still accepted as a fallback in case the model
-      // ignores the alias instruction.
-      const rawCategory = (parsed.category_id ?? "").trim().replace(/^"|"$/g, "");
-      const resolvedCategoryId =
-        promptParts.aliasToId.get(rawCategory.toUpperCase()) ?? rawCategory;
-      const categoryWasValid = validCategoryIds.has(resolvedCategoryId);
-      let categoryId: string;
-      let categoryName: string;
-      if (categoryWasValid) {
-        const match = outgoCategories.find((c) => c.id === resolvedCategoryId);
-        categoryId = resolvedCategoryId;
-        categoryName = match?.name ?? "Zu prüfen";
-      } else {
-        categoryId = zuPruefenId;
-        categoryName = "Zu prüfen";
-      }
-      if (!categoryWasValid && rawCategory) {
-        vlog.warn(
-          "category",
-          `Schritt 5/8: Claude wählte unbekannte Kategorie — auf "Zu prüfen" gesetzt`,
-          {
-            claudeCategoryRaw: rawCategory,
-            claudeCategoryName: parsed.category_name ?? null,
-            resolvedCategoryId,
-            appliedCategoryId: categoryId,
-            appliedCategoryName: categoryName,
-          },
-        );
-      } else {
-        vlog.info("category", `Schritt 5/8: Kategorie gewählt — ${categoryName}`, {
-          claudeCategoryRaw: rawCategory || null,
-          claudeCategoryName: parsed.category_name ?? null,
-          resolvedCategoryId,
-          categoryWasValid,
-          appliedCategoryId: categoryId,
-          appliedCategoryName: categoryName,
-        });
-      }
-
-      // ── Contact lookup — DB only, no auto-creation ──────────────────
-      const lookup = lookupContactDebug(
-        { vendorName: inv.vendorName, iban: inv.iban, vatId: inv.vatId },
-        contacts ?? [],
-        client.own_vat_id ?? "",
+      await processVoucher({
+        supabase,
+        clientId,
+        apiKey,
+        anthropicKey,
+        geminiKey,
+        claudeModel,
+        client,
+        zuPruefenId,
+        ownNameNorm,
         ownIbans,
-      );
-      const contactId = lookup.contactId;
-      const matchedContact = contactId ? (contacts ?? []).find((c) => c.id === contactId) : null;
-      vlog.info(
-        "contact",
-        contactId
-          ? `Schritt 6/8: Kontakt gefunden via ${lookup.method} — ${matchedContact?.name ?? contactId}`
-          : "Schritt 6/8: Kein passender Kontakt gefunden",
-        {
-          ...lookup,
-          matchedContactName: matchedContact?.name ?? null,
+        contacts,
+        aliases,
+        outgoCategories,
+        categoryLookup,
+        categoryGroupLookup,
+        validCategoryIds,
+        combinedPrompt,
+        categorizeOnlyPrompt,
+        pricing,
+        voucher,
+        vlog,
+        items,
+        pendingContacts,
+        exceptions,
+        onTokens: (input, output) => {
+          tokensUsedTotal += input + output;
+          tokensInputTotal += input;
+          tokensOutputTotal += output;
         },
-      );
-
-      if (!contactId) {
-        vlog.warn("contact", "Übersprungen — wartet auf Kontakt (skipped_pending_contact)", {
-          vendorName: inv.vendorName,
-          hint: "Kontakt in Lexware anlegen oder Kontakte synchronisieren, dann erneut ausführen",
-        });
-        items.push({
-          voucherId: voucher.id,
-          vendorName: inv.vendorName ?? undefined,
-          categoryId,
-          categoryName,
-          totalGross: inv.totalGross ?? undefined,
-          taxType: inv.taxType,
-          outcome: "skipped_pending_contact",
-          errorDetail: "Kein passender Kontakt gefunden",
-          tokensUsed,
-          inputTokens,
-          outputTokens,
-          model: claudeModel,
-        });
-        if (inv.vendorName) pendingContacts.push({ vendorName: inv.vendorName, invoiceCount: 1 });
-        if (!inv.vatId) {
-          exceptions.push({
-            type: "missing_vat_id",
-            summary: `Keine USt-IdNr für Lieferant "${inv.vendorName ?? "unbekannt"}" gefunden`,
-          });
-        }
-        pdfsSkipped++;
-        continue;
-      }
-
-      if (!inv.invoiceNumber) {
-        vlog.error("parse", "Keine Rechnungsnummer extrahiert — failed_other", {
-          vendorName: inv.vendorName,
-        });
-        items.push({
-          voucherId: voucher.id,
-          vendorName: inv.vendorName ?? undefined,
-          categoryId,
-          categoryName,
-          outcome: "failed_other",
-          errorDetail: "Keine Rechnungsnummer gefunden",
-          tokensUsed,
-          inputTokens,
-          outputTokens,
-          model: claudeModel,
-        });
-        pdfsFailed++;
-        continue;
-      }
-
-      // Credit note detection — flip negative amounts, remark-only (PUT
-      // can't change voucher type).
-      let isCreditNote = false;
-      if (inv.totalGross != null && inv.totalGross < 0) {
-        isCreditNote = true;
-        inv.totalGross = Math.abs(inv.totalGross);
-        inv.totalTax = inv.totalTax != null ? Math.abs(inv.totalTax) : 0;
-        inv.taxItems = inv.taxItems.map((t) => ({
-          ...t,
-          gross: Math.abs(t.gross),
-          net: Math.abs(t.net),
-          tax: Math.abs(t.tax),
-        }));
-        vlog.info("math", "Gutschrift erkannt — Beträge auf positiv gedreht", {
-          totalGross: inv.totalGross,
-        });
-      }
-
-      const { ok: mathOk, reason: mathReason } = mathCheck(inv);
-      (mathOk ? vlog.info : vlog.warn)(
-        "math",
-        mathOk
-          ? "Schritt 7/8: Rechenprüfung OK"
-          : `Schritt 7/8: Rechenprüfung fehlgeschlagen — ${mathReason}`,
-        {
-          ok: mathOk,
-          reason: mathReason,
-          totalGross: inv.totalGross,
-          totalTax: inv.totalTax,
-          taxItems: inv.taxItems,
+        onOutcome: (o) => {
+          if (o === "booked") pdfsBooked++;
+          else if (
+            o === "failed_other" ||
+            o === "failed_math_check" ||
+            o === "failed_locked" ||
+            o === "failed_parse_error" ||
+            o === "unsupported_type"
+          )
+            pdfsFailed++;
+          else pdfsSkipped++;
         },
-      );
-
-      const payload = buildUpdatePayload({
-        inv,
-        contactId,
-        categoryId,
-        categoryName,
-        mathOk,
-        mathReason,
-        isCreditNote,
-        zuPruefenCategoryId: zuPruefenId,
       });
-
-      vlog.info("book", "Schritt 8/8: PUT an Lexware (unchecked → open)", {
-        payload: payload as unknown as Record<string, unknown>,
-      });
-      try {
-        await updateVoucherFull(apiKey, voucher.id, payload);
-      } catch (e) {
-        if (e instanceof LexwareVoucherLockedError) {
-          vlog.warn("book", "Beleg in Lexware gesperrt (403) — failed_locked", {
-            message: e.message,
-          });
-          items.push({
-            voucherId: voucher.id,
-            vendorName: inv.vendorName ?? undefined,
-            categoryId,
-            categoryName,
-            outcome: "failed_locked",
-            errorDetail: e.message,
-            tokensUsed,
-            inputTokens,
-            outputTokens,
-            model: claudeModel,
-          });
-          pdfsSkipped++;
-          continue;
-        }
-        vlog.error("book", "PUT an Lexware fehlgeschlagen", errorDetail(e));
-        throw e;
-      }
-      vlog.info("book", "PUT erfolgreich — gebucht ✓");
-
-      // Upload PDF into client-documents storage; best-effort signed URL.
-      let pdfUrl: string | undefined;
-      try {
-        const path = clientDocumentPath(clientId, `${voucher.id}.pdf`);
-        await uploadClientDocument(supabase, path, pdfBytes, "application/pdf");
-        const { data: signed } = await getSignedDocumentUrl(supabase, path);
-        pdfUrl = signed?.signedUrl;
-        vlog.info("storage", "PDF im Dokumentenspeicher abgelegt", {
-          path,
-          hasSignedUrl: Boolean(pdfUrl),
-        });
-      } catch (e) {
-        // Storage upload is best-effort — the voucher is already booked in Lexware.
-        vlog.warn(
-          "storage",
-          "PDF-Speicherung fehlgeschlagen (nicht kritisch, Beleg bereits gebucht)",
-          errorDetail(e),
-        );
-      }
-
-      items.push({
-        voucherId: voucher.id,
-        vendorName: inv.vendorName ?? undefined,
-        categoryId,
-        categoryName,
-        totalGross: inv.totalGross ?? undefined,
-        taxType: "gross",
-        outcome: "booked",
-        tokensUsed,
-        inputTokens,
-        outputTokens,
-        model: claudeModel,
-        ...(pdfUrl ? { pdfUrl } : {}),
-        ...(!mathOk ? { errorDetail: `Gebucht mit Hinweis: ${mathReason}` } : {}),
-      });
-      pdfsBooked++;
     } catch (e) {
       vlog.error("book", "Unbehandelter Fehler bei diesem Beleg — failed_other", errorDetail(e));
       items.push({
@@ -628,13 +477,10 @@ export async function runPipelineForClient(
     pdfsFailed > 0 ? "completed_with_errors" : "completed";
   log.info("report", `Lauf beendet: ${status}`, {
     status,
-    pdfsFound: vouchers.length,
     pdfsBooked,
     pdfsSkipped,
     pdfsFailed,
     tokensUsedTotal,
-    tokensInputTotal,
-    tokensOutputTotal,
   });
 
   try {
@@ -657,11 +503,867 @@ export async function runPipelineForClient(
       pendingContacts,
       exceptions,
     });
-    log.info("report", "Ergebnis-Report gespeichert");
   } catch (e) {
     log.error("report", "Ergebnis-Report konnte nicht gespeichert werden", errorDetail(e));
   }
   await log.flush();
 
   return { status, pdfsFound: vouchers.length, pdfsBooked, pdfsSkipped, pdfsFailed };
+}
+
+type VoucherContext = {
+  supabase: DB;
+  clientId: string;
+  apiKey: string;
+  anthropicKey: string;
+  geminiKey: string | null;
+  claudeModel: string;
+  client: { name: string; own_vat_id: string | null; supervised: boolean };
+  zuPruefenId: string;
+  ownNameNorm: string;
+  ownIbans: Set<string>;
+  contacts: ContactCandidate[];
+  aliases: Array<{ contactId: string; aliasNorm: string }>;
+  outgoCategories: Array<{ id: string; name: string; group_name: string }>;
+  categoryLookup: Map<string, string>;
+  categoryGroupLookup: Map<string, string>;
+  validCategoryIds: Set<string>;
+  combinedPrompt: ReturnType<typeof buildCachedPromptParts>;
+  categorizeOnlyPrompt: ReturnType<typeof buildCategorizeOnlyPromptParts>;
+  pricing: Map<string, ModelPricing>;
+  voucher: { id: string };
+  vlog: ItemLog;
+  items: ReportPayload["items"];
+  pendingContacts: ReportPayload["pendingContacts"];
+  exceptions: ReportPayload["exceptions"];
+  onTokens: (input: number, output: number) => void;
+  onOutcome: (outcome: string) => void;
+};
+
+/** Everything from "download this one voucher's PDF" through "record the
+ * result" — split out of the main loop purely for readability; still runs
+ * inline, sequentially, same as before. */
+async function processVoucher(ctx: VoucherContext): Promise<void> {
+  const {
+    supabase,
+    clientId,
+    apiKey,
+    anthropicKey,
+    geminiKey,
+    claudeModel,
+    client,
+    zuPruefenId,
+    ownNameNorm,
+    ownIbans,
+    contacts,
+    aliases,
+    outgoCategories,
+    categoryLookup,
+    categoryGroupLookup,
+    validCategoryIds,
+    combinedPrompt,
+    categorizeOnlyPrompt,
+    pricing,
+    voucher,
+    vlog,
+    items,
+    pendingContacts,
+    exceptions,
+    onTokens,
+    onOutcome,
+  } = ctx;
+
+  let claudeTokensIn = 0;
+  let claudeTokensOut = 0;
+  const pushItem = (item: (typeof items)[number]) => {
+    items.push(item);
+    onOutcome(item.outcome);
+  };
+
+  vlog.info("voucher_detail", "Schritt 1: Beleg-Details laden");
+  const detail = await getVoucherDetail(apiKey, voucher.id);
+  if (detail.files.length === 0) {
+    vlog.error("voucher_detail", "Beleg hat keine angehängte Datei — failed_other");
+    pushItem({
+      voucherId: voucher.id,
+      outcome: "failed_other",
+      errorDetail: "Beleg hat keine angehängte Datei",
+      tokensUsed: 0,
+      inputTokens: 0,
+      outputTokens: 0,
+    });
+    return;
+  }
+
+  vlog.info("download", "Schritt 2: PDF herunterladen");
+  const pdfBytes = await downloadVoucherFile(apiKey, detail.files[0]!.id);
+  const pdfHash = await sha256Hex(pdfBytes);
+  vlog.info("download", `PDF heruntergeladen (${pdfBytes.length} Bytes)`, {
+    pdfHash: pdfHash.slice(0, 12),
+  });
+
+  // ── Stage 1 dedupe + Stage 2 extraction cascade ─────────────────────────
+  let inv: InvoiceData;
+  let extractionSource: "zugferd" | "gemini" | "claude_fallback" | "cached";
+  let flags: string[] = [];
+  let categoryGroupHint: string | null = null;
+  let billKind = "";
+  let claudeCategoryGuess: CategoryDecision | null = null;
+  let vendorCountryHint: string | null = null;
+
+  const { data: cachedExtraction } = await supabase
+    .from("voucher_extractions")
+    .select("*")
+    .eq("client_id", clientId)
+    .eq("pdf_hash", pdfHash)
+    .maybeSingle();
+
+  if (cachedExtraction) {
+    vlog.info(
+      "claude",
+      "Stufe 2: bereits extrahiert (pdf_hash-Cache-Treffer) — kein erneuter Aufruf",
+      { source: cachedExtraction.source },
+    );
+    const cached = cachedExtraction.extracted as unknown as InvoiceData & {
+      flags?: string[];
+      vendorCountry?: string | null;
+    };
+    inv = cached;
+    extractionSource = "cached";
+    flags = cachedExtraction.flags ?? [];
+    categoryGroupHint = cachedExtraction.category_group;
+    billKind = cachedExtraction.bill_kind ?? "";
+    vendorCountryHint = cached.vendorCountry ?? null;
+  } else {
+    const extracted = await extractInvoice({
+      pdfBytes,
+      apiKey,
+      anthropicKey,
+      geminiKey,
+      claudeModel,
+      ownVat: client.own_vat_id ?? "",
+      combinedPrompt,
+      validCategoryIds,
+      zuPruefenId,
+      categoryLookup,
+      aliasToId: combinedPrompt.aliasToId,
+      vlog,
+    });
+    inv = extracted.invoice;
+    extractionSource = extracted.source;
+    flags = extracted.flags;
+    categoryGroupHint = extracted.categoryGroup;
+    billKind = extracted.billKind;
+    vendorCountryHint = extracted.vendorCountry;
+    claudeCategoryGuess = extracted.claudeCategoryGuess;
+    claudeTokensIn += extracted.inputTokens;
+    claudeTokensOut += extracted.outputTokens;
+    onTokens(extracted.inputTokens, extracted.outputTokens);
+
+    // Self-exclusion (§3 Stage 3 rule 5): one retry with an explicit hint if
+    // the "vendor" turned out to be the client itself.
+    const selfCheck = checkSelfExclusion({
+      extractedVat: inv.vatId,
+      extractedIban: inv.iban,
+      extractedName: inv.vendorName,
+      ownVat: client.own_vat_id ?? "",
+      ownIbans,
+      ownNameNorm,
+    });
+    if (selfCheck.isSelfMatch && extractionSource !== "zugferd") {
+      vlog.warn(
+        "parse",
+        `Selbstbezug erkannt (${selfCheck.reason}) — einmaliger Wiederholungsversuch`,
+        {},
+      );
+      const retry = await extractInvoice({
+        pdfBytes,
+        apiKey,
+        anthropicKey,
+        geminiKey,
+        claudeModel,
+        ownVat: client.own_vat_id ?? "",
+        combinedPrompt,
+        validCategoryIds,
+        zuPruefenId,
+        categoryLookup,
+        aliasToId: combinedPrompt.aliasToId,
+        vlog,
+        selfExclusionHint: client.name,
+      });
+      onTokens(retry.inputTokens, retry.outputTokens);
+      claudeTokensIn += retry.inputTokens;
+      claudeTokensOut += retry.outputTokens;
+      const retryCheck = checkSelfExclusion({
+        extractedVat: retry.invoice.vatId,
+        extractedIban: retry.invoice.iban,
+        extractedName: retry.invoice.vendorName,
+        ownVat: client.own_vat_id ?? "",
+        ownIbans,
+        ownNameNorm,
+      });
+      if (retryCheck.isSelfMatch) {
+        vlog.error("parse", "Selbstbezug bestätigt nach Wiederholung — self_match", {});
+        pushItem({
+          voucherId: voucher.id,
+          outcome: "self_match",
+          errorDetail: retryCheck.reason ?? undefined,
+          tokensUsed: claudeTokensIn + claudeTokensOut,
+          inputTokens: claudeTokensIn,
+          outputTokens: claudeTokensOut,
+          model: claudeModel,
+        });
+        return;
+      }
+      inv = retry.invoice;
+      extractionSource = retry.source;
+      flags = retry.flags;
+      claudeCategoryGuess = retry.claudeCategoryGuess;
+    } else if (selfCheck.isSelfMatch) {
+      vlog.error(
+        "parse",
+        "Selbstbezug in ZUGFeRD-Daten — deterministisch, kein Wiederholungsversuch möglich",
+        {},
+      );
+      pushItem({
+        voucherId: voucher.id,
+        outcome: "self_match",
+        errorDetail: selfCheck.reason ?? undefined,
+        tokensUsed: 0,
+        inputTokens: 0,
+        outputTokens: 0,
+      });
+      return;
+    }
+
+    // Cache the extraction regardless of source, so a re-scanned duplicate
+    // upload never triggers another model call.
+    await supabase
+      .from("voucher_extractions")
+      .insert({
+        client_id: clientId,
+        lexware_voucher_id: voucher.id,
+        pdf_hash: pdfHash,
+        source: extractionSource,
+        extracted: { ...inv, vendorCountry: vendorCountryHint } as unknown as Json,
+        category_group: categoryGroupHint,
+        bill_kind: billKind,
+        flags,
+        model: extractionSource === "gemini" ? "gemini" : claudeModel,
+        input_tokens: extracted.inputTokens,
+        output_tokens: extracted.outputTokens,
+      })
+      .then(({ error }) => {
+        if (error)
+          vlog.warn("claude", "Extraktions-Cache konnte nicht gespeichert werden", {
+            error: error.message,
+          });
+      });
+  }
+
+  if (!inv.invoiceNumber && extractionSource !== "cached") {
+    vlog.error("parse", "Keine Rechnungsnummer extrahiert — failed_other");
+    pushItem({
+      voucherId: voucher.id,
+      vendorName: inv.vendorName ?? undefined,
+      outcome: "failed_other",
+      errorDetail: "Keine Rechnungsnummer gefunden",
+      tokensUsed: claudeTokensIn + claudeTokensOut,
+      inputTokens: claudeTokensIn,
+      outputTokens: claudeTokensOut,
+      model: claudeModel,
+    });
+    return;
+  }
+
+  // ── Stage 3: identify vendor ─────────────────────────────────────────────
+  const vendorCountry = vendorCountryFromVat(inv.vatId, vendorCountryHint);
+  const lookup = lookupContactDebug(
+    {
+      vendorName: inv.vendorName,
+      iban: inv.iban,
+      vatId: inv.vatId,
+      taxNumber: inv.taxNumber,
+      country: vendorCountry === "UNKNOWN" ? null : vendorCountry,
+    },
+    contacts,
+    aliases,
+    client.own_vat_id ?? "",
+    ownIbans,
+    ownNameNorm,
+  );
+  vlog.info(
+    "contact",
+    lookup.contactId
+      ? `Kontakt gefunden via ${lookup.method}`
+      : lookup.borderline
+        ? "Grenzfall — Rückfrage nötig"
+        : "Kein Kontakt gefunden",
+    { method: lookup.method, score: lookup.bestNameScore, borderline: lookup.borderline },
+  );
+
+  let contactId = lookup.contactId;
+  if (!contactId && lookup.borderline) {
+    const candidate = contacts.find((c) => c.id === lookup.borderline!.contactId);
+    const same = await disambiguateSameEntity({
+      apiKey: anthropicKey,
+      model: claudeModel,
+      a: { name: inv.vendorName ?? "", country: vendorCountry },
+      b: {
+        name: candidate?.name ?? lookup.borderline.name,
+        country: candidate?.country_code ?? null,
+      },
+    });
+    onTokens(same.inputTokens, same.outputTokens);
+    if (same.sameEntity) {
+      contactId = lookup.borderline.contactId;
+      vlog.info("contact", "Rückfrage bestätigt: gleiche Entität — Alias gelernt", {});
+      await insertContactAlias(supabase, {
+        clientId,
+        contactId,
+        aliasNorm: normName(inv.vendorName),
+        source: "ai",
+      });
+    } else {
+      vlog.info(
+        "contact",
+        "Rückfrage: unterschiedliche Entitäten — als neuer Lieferant behandelt",
+        {},
+      );
+    }
+  }
+
+  if (!contactId) {
+    const gate = minimumDataGate({
+      legalName: inv.vendorName,
+      vatId: inv.vatId,
+      taxNumber: inv.taxNumber,
+      ownName: client.name,
+      kleinunternehmer: flags.includes("kleinunternehmer_19UStG"),
+    });
+    if (!gate.ok) {
+      vlog.warn(
+        "contact",
+        `Mindestdaten-Prüfung fehlgeschlagen — insufficient_data: ${gate.reason}`,
+        {},
+      );
+      pushItem({
+        voucherId: voucher.id,
+        vendorName: inv.vendorName ?? undefined,
+        outcome: "insufficient_data",
+        errorDetail: gate.reason,
+        tokensUsed: claudeTokensIn + claudeTokensOut,
+        inputTokens: claudeTokensIn,
+        outputTokens: claudeTokensOut,
+        model: claudeModel,
+      });
+      if (!inv.vatId)
+        exceptions.push({
+          type: "missing_vat_id",
+          summary: `Keine USt-IdNr. für "${inv.vendorName ?? "unbekannt"}" gefunden`,
+        });
+      return;
+    }
+    const dedupeKey = computeDedupeKey({
+      vatId: inv.vatId,
+      iban: inv.iban,
+      name: inv.vendorName ?? "",
+    });
+    const { data: existingRequest } = await findPendingCreationRequestByDedupeKey(
+      supabase,
+      clientId,
+      dedupeKey,
+    );
+    if (existingRequest) {
+      await appendVoucherToCreationRequest(supabase, existingRequest.id, [
+        ...existingRequest.voucher_ids,
+        voucher.id,
+      ]);
+      vlog.info("contact", "Zu bestehender Lieferanten-Anfrage hinzugefügt (dedupe)", {
+        dedupeKey,
+      });
+    } else {
+      await insertCreationRequest(supabase, {
+        clientId,
+        dedupeKey,
+        voucherIds: [voucher.id],
+        extractionIds: [],
+        proposedProfile: {
+          name: inv.vendorName,
+          vatId: inv.vatId,
+          taxNumber: inv.taxNumber,
+          iban: inv.iban,
+          country: vendorCountry,
+        } as unknown as Json,
+        validation: {
+          vatFormatValid: vatIdFormatValid(inv.vatId),
+          ibanChecksumValid: ibanChecksumValid(inv.iban),
+        } as unknown as Json,
+      });
+      vlog.info("contact", "Neue Lieferanten-Anfrage angelegt — wartet auf Freigabe", {
+        dedupeKey,
+      });
+    }
+    if (inv.vendorName) pendingContacts.push({ vendorName: inv.vendorName, invoiceCount: 1 });
+    pushItem({
+      voucherId: voucher.id,
+      vendorName: inv.vendorName ?? undefined,
+      outcome: "blocked_contact",
+      errorDetail: "Neuer Lieferant — wartet auf Freigabe",
+      tokensUsed: claudeTokensIn + claudeTokensOut,
+      inputTokens: claudeTokensIn,
+      outputTokens: claudeTokensOut,
+      model: claudeModel,
+    });
+    return;
+  }
+
+  // Enrichment diff — non-blocking, booking continues either way.
+  const localContact = contacts.find((c) => c.id === contactId);
+  if (localContact) {
+    const diffs = computeEnrichmentDiff(
+      {
+        vatId: localContact.vat_id,
+        iban: localContact.iban,
+        taxNumber: localContact.tax_number ?? null,
+      },
+      { vatId: inv.vatId, iban: inv.iban, taxNumber: inv.taxNumber },
+    );
+    if (diffs.length > 0) {
+      const valuesHash = hashEnrichmentValues(diffs);
+      const { data: existingSuggestion } = await findPendingEnrichment(
+        supabase,
+        clientId,
+        contactId,
+        valuesHash,
+      );
+      if (existingSuggestion) {
+        await bumpEnrichmentEvidence(
+          supabase,
+          existingSuggestion.id,
+          existingSuggestion.evidence_count + 1,
+          [...existingSuggestion.source_voucher_ids, voucher.id],
+        );
+      } else {
+        await insertEnrichmentSuggestion(supabase, {
+          clientId,
+          contactId,
+          diff: diffs as unknown as Json,
+          sourceVoucherIds: [voucher.id],
+          valuesHash,
+        });
+      }
+      vlog.info(
+        "contact",
+        `${diffs.length} Anreicherungsvorschlag/-vorschläge erfasst (nicht blockierend)`,
+        {},
+      );
+    }
+  }
+
+  // ── Stage 4 guard: duplicate invoice ────────────────────────────────────
+  const { data: duplicate } = await findBookedDuplicate(supabase, clientId, contactId, {
+    invoiceNumber: inv.invoiceNumber,
+    totalGross: inv.totalGross,
+    issueDate: inv.invoiceDate,
+  });
+  if (duplicate) {
+    vlog.warn(
+      "category",
+      "Möglicherweise bereits gebucht (gleiche Rechnungsnummer/Betrag+Datum) — possible_duplicate",
+      {},
+    );
+    pushItem({
+      voucherId: voucher.id,
+      vendorName: inv.vendorName ?? undefined,
+      contactId,
+      invoiceNumber: inv.invoiceNumber ?? undefined,
+      outcome: "possible_duplicate",
+      tokensUsed: claudeTokensIn + claudeTokensOut,
+      inputTokens: claudeTokensIn,
+      outputTokens: claudeTokensOut,
+      model: claudeModel,
+    });
+    return;
+  }
+
+  // ── Stage 4: categorise (tiers) ──────────────────────────────────────────
+  const vatTreatment = deriveVatTreatment({ taxItems: inv.taxItems, vendorCountry, flags });
+  const { data: patternRows } = await listPatternsForContact(supabase, clientId, contactId);
+  const patterns: BookingPatternRow[] = (patternRows ?? []).map((p) => ({
+    bill_kind: p.bill_kind,
+    vat_treatment: p.vat_treatment,
+    category_id: p.category_id,
+    category_group: p.category_group,
+    description_terms: p.description_terms,
+    amount_typical: p.amount_typical,
+    amount_cv: p.amount_cv,
+    hit_count: p.hit_count,
+    conflict_count: p.conflict_count,
+    flags_seen: p.flags_seen,
+  }));
+  const decision = decideTier({
+    patterns,
+    billKind: billKind || (inv.categorySuggestion ?? "unknown"),
+    vatTreatment,
+    categoryGroup: categoryGroupHint,
+    amount: inv.totalGross,
+    flags,
+    enabledCategoryIds: validCategoryIds,
+  });
+  vlog.info(
+    "category",
+    `Tier-Entscheidung: ${decision.tier}`,
+    decision.tier === "claude" ? { reason: decision.reason } : { categoryId: decision.categoryId },
+  );
+
+  let categoryId: string;
+  let categoryName: string;
+  let classificationTier: "pattern" | "vendor_dominant" | "claude" | "human" = "claude";
+  let needsSupervisedReview = false;
+  let blockedReason: string | null = null;
+
+  if (decision.tier === "pattern" || decision.tier === "vendor_dominant") {
+    categoryId = decision.categoryId;
+    categoryName = categoryLookup.get(categoryId) ?? "Zu prüfen";
+    classificationTier = decision.tier;
+  } else {
+    let catDecision = claudeCategoryGuess;
+    if (!catDecision) {
+      vlog.info("claude", "Tier C: Claude-Kategorisierung (kompakter Aufruf, kein PDF erneut)", {});
+      const userPrompt = buildCategorizeUserPrompt({
+        vendorName: inv.vendorName,
+        legalForm: null,
+        vendorCountry,
+        vatTreatment,
+        description: inv.categorySuggestion ?? billKind,
+        billKind: billKind || "unknown",
+        lineItems: [],
+        totalGross: inv.totalGross,
+        flags,
+        categoryGroupHint,
+        priorCategories: [],
+      });
+      const catRes = await callClaudeText({
+        apiKey: anthropicKey,
+        model: claudeModel,
+        system: categorizeOnlyPrompt.systemBlocks,
+        prompt: userPrompt,
+      });
+      onTokens(catRes.inputTokens, catRes.outputTokens);
+      claudeTokensIn += catRes.inputTokens;
+      claudeTokensOut += catRes.outputTokens;
+      try {
+        catDecision = parseCategoryJson(
+          catRes.text,
+          categorizeOnlyPrompt.aliasToId,
+          validCategoryIds,
+          zuPruefenId,
+          categoryLookup,
+        );
+      } catch (e) {
+        vlog.error("claude", "Tier-C-Antwort war kein gültiges JSON — failed_parse_error", {
+          raw: catRes.text.slice(0, 300),
+          ...errorDetail(e),
+        });
+        pushItem({
+          voucherId: voucher.id,
+          vendorName: inv.vendorName ?? undefined,
+          contactId,
+          outcome: "failed_parse_error",
+          tokensUsed: claudeTokensIn + claudeTokensOut,
+          inputTokens: claudeTokensIn,
+          outputTokens: claudeTokensOut,
+          model: claudeModel,
+        });
+        return;
+      }
+    }
+    categoryId = catDecision.categoryId;
+    categoryName = catDecision.categoryName;
+    classificationTier = "claude";
+
+    const firstEver = patterns.length === 0;
+    const tierDTriggered =
+      catDecision.needsHuman ||
+      catDecision.confidence < 0.6 ||
+      (firstEver && (flags.includes("reverse_charge_text") || flags.includes("foreign_vendor")));
+    if (tierDTriggered || client.supervised) {
+      needsSupervisedReview = true;
+      blockedReason = tierDTriggered
+        ? `Tier D: ${catDecision.reason || "niedrige Konfidenz"} (${catDecision.confidence})`
+        : "Supervised-Modus: Freigabe erforderlich";
+    }
+
+    // Write-back happens regardless of the review gate (§5.2) — the cache
+    // learns from the decision even while a human still confirms booking.
+    await upsertPattern(supabase, {
+      clientId,
+      contactId,
+      billKind: billKind || "unknown",
+      vatTreatment,
+      categoryId,
+      categoryGroup: categoryGroupLookup.get(categoryId) ?? null,
+      descriptionTerms: billKind || null,
+      amount: inv.totalGross,
+      source: "ai",
+      flags,
+    });
+  }
+
+  if (needsSupervisedReview) {
+    vlog.warn("category", `Zur Prüfung markiert: ${blockedReason}`, {});
+    pushItem({
+      voucherId: voucher.id,
+      vendorName: inv.vendorName ?? undefined,
+      contactId,
+      categoryId,
+      categoryName,
+      invoiceNumber: inv.invoiceNumber ?? undefined,
+      issueDate: inv.invoiceDate ?? undefined,
+      totalGross: inv.totalGross ?? undefined,
+      tier: classificationTier,
+      outcome: "pending_review",
+      blockedReason: blockedReason ?? undefined,
+      tokensUsed: claudeTokensIn + claudeTokensOut,
+      inputTokens: claudeTokensIn,
+      outputTokens: claudeTokensOut,
+      model: claudeModel,
+    });
+    return;
+  }
+
+  // ── Stage 5/6: validate + book ───────────────────────────────────────────
+  let isCreditNote = false;
+  if (inv.totalGross != null && inv.totalGross < 0) {
+    isCreditNote = true;
+    inv.totalGross = Math.abs(inv.totalGross);
+    inv.totalTax = inv.totalTax != null ? Math.abs(inv.totalTax) : 0;
+    inv.taxItems = inv.taxItems.map((t) => ({
+      ...t,
+      gross: Math.abs(t.gross),
+      net: Math.abs(t.net),
+      tax: Math.abs(t.tax),
+    }));
+  }
+  const { ok: mathOk, reason: mathReason } = mathCheck(inv);
+  const payload = buildUpdatePayload({
+    inv,
+    contactId,
+    categoryId,
+    categoryName,
+    mathOk,
+    mathReason,
+    isCreditNote,
+    zuPruefenCategoryId: zuPruefenId,
+  });
+
+  vlog.info("book", "PUT an Lexware", { payload: payload as unknown as Record<string, unknown> });
+  try {
+    await updateVoucherFull(apiKey, voucher.id, payload);
+  } catch (e) {
+    if (e instanceof LexwareVoucherLockedError) {
+      pushItem({
+        voucherId: voucher.id,
+        vendorName: inv.vendorName ?? undefined,
+        contactId,
+        categoryId,
+        categoryName,
+        outcome: "failed_locked",
+        errorDetail: e.message,
+        tier: classificationTier,
+        tokensUsed: claudeTokensIn + claudeTokensOut,
+        inputTokens: claudeTokensIn,
+        outputTokens: claudeTokensOut,
+        model: claudeModel,
+      });
+      return;
+    }
+    throw e;
+  }
+
+  let pdfUrl: string | undefined;
+  try {
+    const path = clientDocumentPath(clientId, `${voucher.id}.pdf`);
+    await uploadClientDocument(supabase, path, pdfBytes, "application/pdf");
+    const { data: signed } = await getSignedDocumentUrl(supabase, path);
+    pdfUrl = signed?.signedUrl;
+  } catch (e) {
+    vlog.warn("storage", "PDF-Speicherung fehlgeschlagen (nicht kritisch)", errorDetail(e));
+  }
+
+  const cost = computeCostUsd(
+    [{ model: claudeModel, inputTokens: claudeTokensIn, outputTokens: claudeTokensOut }],
+    pricing,
+  );
+  vlog.info("book", "Gebucht ✓", { costUsd: cost.fullyPriced ? cost.costUsd : null });
+  pushItem({
+    voucherId: voucher.id,
+    vendorName: inv.vendorName ?? undefined,
+    contactId,
+    categoryId,
+    categoryName,
+    invoiceNumber: inv.invoiceNumber ?? undefined,
+    issueDate: inv.invoiceDate ?? undefined,
+    totalGross: inv.totalGross ?? undefined,
+    taxType: "gross",
+    tier: classificationTier,
+    outcome: "booked",
+    tokensUsed: claudeTokensIn + claudeTokensOut,
+    inputTokens: claudeTokensIn,
+    outputTokens: claudeTokensOut,
+    model: claudeModel,
+    costUsd: cost.fullyPriced ? cost.costUsd : undefined,
+    ...(pdfUrl ? { pdfUrl } : {}),
+    ...(!mathOk ? { errorDetail: `Gebucht mit Hinweis: ${mathReason}` } : {}),
+  });
+  void outgoCategories; // kept in context for future use (e.g. group cross-checks)
+}
+
+type ExtractResult = {
+  invoice: InvoiceData;
+  source: "zugferd" | "gemini" | "claude_fallback";
+  flags: string[];
+  categoryGroup: string | null;
+  billKind: string;
+  vendorCountry: string | null;
+  claudeCategoryGuess: CategoryDecision | null;
+  inputTokens: number;
+  outputTokens: number;
+};
+
+/** Stage 2 extraction cascade: ZUGFeRD (zero tokens) → Gemini Flash (cheap)
+ * → Claude fallback (extraction + a category guess we can reuse for Tier
+ * C, avoiding a second Claude call). */
+async function extractInvoice(opts: {
+  pdfBytes: Uint8Array;
+  apiKey: string;
+  anthropicKey: string;
+  geminiKey: string | null;
+  claudeModel: string;
+  ownVat: string;
+  combinedPrompt: ReturnType<typeof buildCachedPromptParts>;
+  validCategoryIds: Set<string>;
+  zuPruefenId: string;
+  categoryLookup: Map<string, string>;
+  aliasToId: Map<string, string>;
+  vlog: ItemLog;
+  selfExclusionHint?: string;
+}): Promise<ExtractResult> {
+  const zugferd = await tryZugferdExtraction(opts.pdfBytes);
+  if (zugferd) {
+    opts.vlog.info("claude", "Stufe 2: ZUGFeRD/XRechnung erkannt — 0 Tokens", {
+      vendor: zugferd.invoice.vendorName,
+    });
+    return {
+      invoice: zugferd.invoice,
+      source: "zugferd",
+      flags: zugferd.flags,
+      categoryGroup: null,
+      billKind: zugferd.invoice.categorySuggestion ?? "",
+      vendorCountry: zugferd.vendorCountry,
+      claudeCategoryGuess: null,
+      inputTokens: 0,
+      outputTokens: 0,
+    };
+  }
+
+  if (opts.geminiKey) {
+    try {
+      const capped = await capPdfPages(opts.pdfBytes);
+      opts.vlog.info("claude", "Stufe 2: Gemini Flash Extraktion", {});
+      const { extraction, inputTokens, outputTokens } = await callGeminiExtract({
+        apiKey: opts.geminiKey,
+        pdfBase64: bytesToBase64(capped),
+      });
+      return {
+        invoice: invoiceFromGemini(extraction),
+        source: "gemini",
+        flags: extraction.flags,
+        categoryGroup: extraction.category_group,
+        billKind: extraction.bill_kind,
+        vendorCountry: extraction.vendor.address.country,
+        claudeCategoryGuess: null,
+        inputTokens,
+        outputTokens,
+      };
+    } catch (e) {
+      opts.vlog.warn(
+        "claude",
+        "Gemini-Extraktion fehlgeschlagen — Fallback auf Claude",
+        errorDetail(e),
+      );
+    }
+  }
+
+  const prompt = opts.selfExclusionHint
+    ? `${opts.combinedPrompt.userPrompt}\n\nHINWEIS: Der vorherige Versuch identifizierte fälschlicherweise "${opts.selfExclusionHint}" (unser eigenes Unternehmen) als Lieferant. Der Lieferant ist der AUSSTELLER der Rechnung, nicht der Empfänger.`
+    : opts.combinedPrompt.userPrompt;
+  const { text, inputTokens, outputTokens } = await callClaudeWithPdf({
+    apiKey: opts.anthropicKey,
+    model: opts.claudeModel,
+    system: opts.combinedPrompt.systemBlocks,
+    prompt,
+    pdfBase64: bytesToBase64(opts.pdfBytes),
+  });
+  const json = JSON.parse(stripFences(text)) as ClaudeExtractedJson;
+  const invoice = parseClaudeInvoice(json);
+  let claudeCategoryGuess: CategoryDecision | null = null;
+  try {
+    claudeCategoryGuess = parseCategoryJson(
+      text,
+      opts.aliasToId,
+      opts.validCategoryIds,
+      opts.zuPruefenId,
+      opts.categoryLookup,
+    );
+  } catch {
+    // Extraction JSON parsed but category sub-fields didn't — Tier C will
+    // just run its own lean call instead of reusing a guess.
+  }
+  return {
+    invoice,
+    source: "claude_fallback",
+    flags: [],
+    categoryGroup: json.category_group ?? null,
+    billKind: json.category_suggestion ?? "",
+    vendorCountry: null,
+    claudeCategoryGuess,
+    inputTokens,
+    outputTokens,
+  };
+}
+
+/** One cheap "are these the same legal entity?" call for a borderline
+ * name-similarity match (§3 Stage 3 step 6). */
+async function disambiguateSameEntity(opts: {
+  apiKey: string;
+  model: string;
+  a: { name: string; country: string | null };
+  b: { name: string; country: string | null };
+}): Promise<{ sameEntity: boolean; inputTokens: number; outputTokens: number }> {
+  const system: SystemBlock[] = [
+    {
+      type: "text",
+      text: "You determine whether two company name strings refer to the same real-world legal entity. Answer only in JSON.",
+    },
+  ];
+  const prompt = buildSameEntityPrompt(opts.a, opts.b);
+  try {
+    const res = await callClaudeText({
+      apiKey: opts.apiKey,
+      model: opts.model,
+      system,
+      prompt,
+      maxTokens: 50,
+    });
+    const json = JSON.parse(stripFences(res.text)) as { same_entity?: boolean };
+    return {
+      sameEntity: Boolean(json.same_entity),
+      inputTokens: res.inputTokens,
+      outputTokens: res.outputTokens,
+    };
+  } catch {
+    return { sameEntity: false, inputTokens: 0, outputTokens: 0 };
+  }
 }

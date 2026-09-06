@@ -165,12 +165,35 @@ Return a single JSON object:
   "category_suggestion": "One-line description of what this invoice is for",
   "category_id": "Alias code (e.g. C017) of the single best matching category from the AVAILABLE CATEGORIES list",
   "category_name": "Name of that category",
-  "category_group": "Group name of that category"
+  "category_group": "Group name of that category",
+  "confidence": 0.0,
+  "needs_human": false,
+  "reason": "≤40 words explaining the category choice, for the audit trail"
 }
 
 tax_type: gross (VAT included) | net (VAT on top) | vatfree (§4 UStG / Kleinunternehmer)
 tax_items: one entry per tax rate. If all items at same rate → one entry. Multiple rates → one per rate.
-If no tax_items can be extracted but you have total_gross and total_tax, infer one tax_item.`;
+If no tax_items can be extracted but you have total_gross and total_tax, infer one tax_item.
+confidence: your own confidence (0.0-1.0) that the category is correct.
+needs_human: true if you are genuinely unsure and a human should review this instead of trusting your pick.`;
+
+/** Lean categorize-only contract (§3 Stage 4 Tier C): used once extraction
+ * already happened via ZUGFeRD or Gemini — Claude only decides the
+ * category from structured data, never re-reads the PDF. */
+const CATEGORIZE_ONLY_SCHEMA = `\
+Return a single JSON object:
+
+{
+  "category_id": "Alias code (e.g. C017) of the single best matching category from the AVAILABLE CATEGORIES list",
+  "category_name": "Name of that category",
+  "category_group": "Group name of that category",
+  "confidence": 0.0,
+  "needs_human": false,
+  "reason": "≤40 words explaining the category choice, for the audit trail"
+}
+
+confidence: your own confidence (0.0-1.0) that the category is correct.
+needs_human: true if you are genuinely unsure and a human should review this instead of trusting your pick.`;
 
 export type CachedPromptParts = {
   /** System blocks with cache_control boundaries — passed straight to the
@@ -221,6 +244,91 @@ export function buildCachedPromptParts(opts: {
       "(by alias code). Return only the JSON object described in the system prompt.",
     aliasToId,
   };
+}
+
+/** Builds the categorize-only system blocks (shares the same tax-rules +
+ * category-alias caching as the combined prompt — only the schema and
+ * user turn differ) for Tier C when extraction already happened via
+ * ZUGFeRD or Gemini. */
+export function buildCategorizeOnlyPromptParts(opts: {
+  ownVat: string;
+  categories: Array<{ id: string; name: string; groupName: string }>;
+  zuPruefenUuid: string;
+  vendorRulesText: string;
+}): CachedPromptParts {
+  const { aliasToId, lines } = buildCategoryAliases(opts.categories, opts.zuPruefenUuid);
+  const vendorRules = opts.vendorRulesText.trim()
+    ? "\n\n═══ BUSINESS-SPECIFIC VENDOR RULES " +
+      "(highest priority — override all general rules above) ═══\n" +
+      opts.vendorRulesText.trim()
+    : "";
+  const rulesBlock =
+    "You are a German bookkeeping tax expert. You are given already-extracted invoice data " +
+    "(not the original document) and must pick the single best posting category.\n" +
+    "Return ONLY valid JSON — no markdown, no explanation, no prose.\n\n" +
+    `${CATEGORIZE_ONLY_SCHEMA}\n\n${CATEGORY_RULES(ZU_PRUEFEN_ALIAS)}`;
+  const categoriesBlock = `AVAILABLE CATEGORIES (alias | group > name):\n${lines}${vendorRules}`;
+
+  return {
+    systemBlocks: [
+      { type: "text", text: rulesBlock, cache_control: { type: "ephemeral" } },
+      { type: "text", text: categoriesBlock, cache_control: { type: "ephemeral" } },
+    ],
+    userPrompt: "",
+    aliasToId,
+  };
+}
+
+/** The compact per-voucher user turn for the categorize-only call — the
+ * doc's "~250–400 tokens" extracted-invoice JSON plus, if this vendor's
+ * history was inconsistent, the prior categories with counts. */
+export function buildCategorizeUserPrompt(opts: {
+  vendorName: string | null;
+  legalForm: string | null;
+  vendorCountry: string | null;
+  vatTreatment: string;
+  description: string;
+  billKind: string;
+  lineItems: Array<{ desc: string; net: number; rate: number }>;
+  totalGross: number | null;
+  flags: string[];
+  categoryGroupHint: string | null;
+  priorCategories: Array<{ categoryName: string; count: number }>;
+}): string {
+  const lines = [
+    `vendor: ${opts.vendorName ?? "unbekannt"}`,
+    opts.legalForm ? `legal_form: ${opts.legalForm}` : null,
+    opts.vendorCountry ? `vendor_country: ${opts.vendorCountry}` : null,
+    `vat_treatment: ${opts.vatTreatment}`,
+    `description: ${opts.description}`,
+    `bill_kind: ${opts.billKind}`,
+    opts.lineItems.length > 0
+      ? `line_items: ${opts.lineItems.map((li) => `${li.desc} (net ${li.net}, ${li.rate}%)`).join("; ")}`
+      : null,
+    opts.totalGross != null ? `total_gross: ${opts.totalGross}` : null,
+    opts.flags.length > 0 ? `flags: ${opts.flags.join(", ")}` : null,
+    opts.categoryGroupHint ? `stage2_group_hint: ${opts.categoryGroupHint}` : null,
+    opts.priorCategories.length > 0
+      ? `previously booked as: ${opts.priorCategories.map((p) => `${p.categoryName} ×${p.count}`).join(", ")}`
+      : null,
+  ].filter((l): l is string => l != null);
+  return `Pick the best category (by alias code) for this invoice:\n${lines.join("\n")}`;
+}
+
+/** One cheap "are these the same legal entity?" call for a borderline
+ * name-similarity match (§3 Stage 3 step 6). Kept separate from the
+ * category-decision prompt/schema entirely. */
+export function buildSameEntityPrompt(
+  a: { name: string; country?: string | null },
+  b: { name: string; country?: string | null },
+): string {
+  return (
+    "Are these two company names referring to the same real-world legal entity, " +
+    "just written slightly differently (typo, abbreviation, punctuation)? " +
+    'Answer with ONLY a JSON object: {"same_entity": true|false}\n\n' +
+    `A: "${a.name}"${a.country ? ` (${a.country})` : ""}\n` +
+    `B: "${b.name}"${b.country ? ` (${b.country})` : ""}`
+  );
 }
 
 /** Strips markdown code fences Claude sometimes wraps JSON in. */

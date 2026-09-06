@@ -63,6 +63,45 @@ export async function listRecentRunsForLastRun(supabase: DB) {
     .limit(1000);
 }
 
+/** §3 Stage 4 duplicate-invoice guard — before any tier: has this contact
+ * already had a *booked* voucher with the same invoice number, or the same
+ * gross amount on the same date? Catches a re-scanned/re-sent PDF that
+ * pdf_hash (byte-identical only) would miss. Contact-scoped, not
+ * client-wide, in case two different vendors happen to number invoices
+ * the same way. */
+export async function findBookedDuplicate(
+  supabase: DB,
+  clientId: string,
+  contactId: string,
+  opts: { invoiceNumber: string | null; totalGross: number | null; issueDate: string | null },
+) {
+  if (opts.invoiceNumber) {
+    const byNumber = await supabase
+      .from("run_items")
+      .select("id")
+      .eq("client_id", clientId)
+      .eq("contact_id", contactId)
+      .eq("outcome", "booked")
+      .eq("invoice_number", opts.invoiceNumber)
+      .limit(1)
+      .maybeSingle();
+    if (byNumber.data) return byNumber;
+  }
+  if (opts.totalGross != null && opts.issueDate) {
+    return supabase
+      .from("run_items")
+      .select("id")
+      .eq("client_id", clientId)
+      .eq("contact_id", contactId)
+      .eq("outcome", "booked")
+      .eq("total_gross", opts.totalGross)
+      .eq("issue_date", opts.issueDate)
+      .limit(1)
+      .maybeSingle();
+  }
+  return { data: null, error: null };
+}
+
 // ---- pipeline_run_logs ---------------------------------------------------
 
 /** Full step-by-step debug log of one run, in write order. 2000-row cap is

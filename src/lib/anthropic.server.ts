@@ -49,17 +49,19 @@ export type SystemBlock = {
   cache_control?: { type: "ephemeral" };
 };
 
-/** Sends a PDF (base64) + prompt to Claude in one combined call, with
- * exponential backoff on 429/5xx — mirrors processor.py's _claude_call.
- * `system` accepts either a plain string (uncached, legacy) or an array of
- * blocks with cache_control markers (prompt caching). */
-export async function callClaudeWithPdf(opts: {
+type ClaudeContentBlock =
+  | { type: "text"; text: string }
+  | { type: "document"; source: { type: "base64"; media_type: "application/pdf"; data: string } };
+
+/** Shared call + retry/backoff logic (mirrors processor.py's
+ * _claude_call), used by both the PDF-attached call and the lean
+ * text-only calls (categorize-only, same-entity disambiguation). */
+async function callClaudeMessages(opts: {
   apiKey: string;
-  model?: string;
+  model?: string | undefined;
   system: string | SystemBlock[];
-  prompt: string;
-  pdfBase64: string;
-  maxTokens?: number;
+  content: ClaudeContentBlock[];
+  maxTokens?: number | undefined;
 }): Promise<ClaudeExtractResult> {
   const model = opts.model ?? DEFAULT_CLAUDE_MODEL;
   let wait = 60_000;
@@ -77,18 +79,7 @@ export async function callClaudeWithPdf(opts: {
         model,
         max_tokens: opts.maxTokens ?? 1400,
         system: opts.system,
-        messages: [
-          {
-            role: "user",
-            content: [
-              {
-                type: "document",
-                source: { type: "base64", media_type: "application/pdf", data: opts.pdfBase64 },
-              },
-              { type: "text", text: opts.prompt },
-            ],
-          },
-        ],
+        messages: [{ role: "user", content: opts.content }],
       }),
     });
 
@@ -132,6 +123,52 @@ export async function callClaudeWithPdf(opts: {
     };
   }
   throw new Error("Claude retry loop exhausted");
+}
+
+/** Sends a PDF (base64) + prompt to Claude in one combined call. `system`
+ * accepts either a plain string (uncached, legacy) or an array of blocks
+ * with cache_control markers (prompt caching). */
+export async function callClaudeWithPdf(opts: {
+  apiKey: string;
+  model?: string;
+  system: string | SystemBlock[];
+  prompt: string;
+  pdfBase64: string;
+  maxTokens?: number;
+}): Promise<ClaudeExtractResult> {
+  return callClaudeMessages({
+    apiKey: opts.apiKey,
+    model: opts.model,
+    system: opts.system,
+    maxTokens: opts.maxTokens,
+    content: [
+      {
+        type: "document",
+        source: { type: "base64", media_type: "application/pdf", data: opts.pdfBase64 },
+      },
+      { type: "text", text: opts.prompt },
+    ],
+  });
+}
+
+/** Text-only call — no PDF attached. Used for the categorize-only Tier C
+ * call (extraction already happened via ZUGFeRD/Gemini) and the cheap
+ * "same entity?" borderline-match disambiguation, both far smaller and
+ * cheaper than re-sending the PDF. */
+export async function callClaudeText(opts: {
+  apiKey: string;
+  model?: string;
+  system: string | SystemBlock[];
+  prompt: string;
+  maxTokens?: number;
+}): Promise<ClaudeExtractResult> {
+  return callClaudeMessages({
+    apiKey: opts.apiKey,
+    model: opts.model,
+    system: opts.system,
+    maxTokens: opts.maxTokens,
+    content: [{ type: "text", text: opts.prompt }],
+  });
 }
 
 export type ClaudeModel = {
