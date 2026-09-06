@@ -104,10 +104,7 @@ async function handleLexwareResponse<T>(
     // as a 406 on every single voucher using it, with no other signal.
     // Give a clear, actionable message instead of raw JSON.
     if (res.status === 406 && body.includes("referenced_category_does_not_exist")) {
-      throw new Error(
-        "Kategorie-ID existiert nicht mehr in Lexware (vermutlich dort gelöscht/neu " +
-          `angelegt) — bitte auf der Kategorien-Seite neu synchronisieren. (${body.slice(0, 200)})`,
-      );
+      throw new LexwareCategoryNotFoundError(body);
     }
     throw new Error(`Lexware API-Fehler ${res.status}: ${body.slice(0, 200)}`);
   }
