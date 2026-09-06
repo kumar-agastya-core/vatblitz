@@ -541,6 +541,32 @@ export async function downloadVoucherFile(apiKey: string, fileId: string): Promi
   return new Uint8Array(buf);
 }
 
+/** POST /vouchers/{id}/files — multipart upload that assigns a PDF to an
+ * existing voucher. Lexware checksums every upload, so re-sending a file that
+ * is already attached is a no-op that returns the existing file id (safe to
+ * call after every booking). */
+export async function attachVoucherFile(
+  apiKey: string,
+  voucherId: string,
+  bytes: Uint8Array,
+  filename = `${voucherId}.pdf`,
+): Promise<string | null> {
+  await throttle();
+  const form = new FormData();
+  form.append("file", new Blob([bytes as unknown as BlobPart], { type: "application/pdf" }), filename);
+  const res = await fetch(`${LEXWARE_API_BASE}/vouchers/${voucherId}/files`, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${apiKey}`, Accept: "application/json" },
+    body: form,
+  });
+  if (!res.ok) {
+    const body = await res.text().catch(() => "");
+    throw new Error(`Lexware Datei-Upload-Fehler ${res.status}: ${body.slice(0, 200)}`);
+  }
+  const json = (await res.json().catch(() => null)) as { id?: string } | null;
+  return json?.id ?? null;
+}
+
 /** Thrown when Lexware accepts a voucher PUT (2xx, no error) but a later GET
  * shows voucherStatus never actually moved off "unchecked" — per Lexware's
  * own docs, sending voucherStatus:"open" in this same PUT is the documented
