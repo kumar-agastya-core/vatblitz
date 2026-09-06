@@ -1271,6 +1271,38 @@ export type Database = {
           },
         ]
       }
+      voucher_resets: {
+        Row: {
+          client_id: string
+          id: string
+          reset_at: string
+          reset_by: string | null
+          voucher_id: string
+        }
+        Insert: {
+          client_id: string
+          id?: string
+          reset_at?: string
+          reset_by?: string | null
+          voucher_id: string
+        }
+        Update: {
+          client_id?: string
+          id?: string
+          reset_at?: string
+          reset_by?: string | null
+          voucher_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "voucher_resets_client_id_fkey"
+            columns: ["client_id"]
+            isOneToOne: false
+            referencedRelation: "clients"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
     }
     Views: {
       [_ in never]: never
@@ -1321,6 +1353,7 @@ export type Database = {
         | "blocked_contact"
         | "pending_review"
         | "rejected"
+        | "permanently_failed"
       run_status: "running" | "completed" | "completed_with_errors" | "failed"
       staff_role: "owner" | "staff"
       verify_status: "ok" | "failed" | "never_tested"
@@ -1483,6 +1516,7 @@ export const Constants = {
         "blocked_contact",
         "pending_review",
         "rejected",
+        "permanently_failed",
       ],
       run_status: ["running", "completed", "completed_with_errors", "failed"],
       staff_role: ["owner", "staff"],
