@@ -5,7 +5,7 @@
 // structured detail (raw Claude response, contact-match trace, PUT payload).
 import { useQuery } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
-import { AlertTriangle, ChevronDown, ChevronRight, OctagonX, Search } from "lucide-react";
+import { AlertTriangle, ChevronDown, ChevronRight, Loader2, OctagonX, Search } from "lucide-react";
 import { Fragment, useEffect, useMemo, useState } from "react";
 
 import { EmptyState } from "@/components/page-header";
@@ -14,6 +14,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
+import { Progress } from "@/components/ui/progress";
 import {
   Select,
   SelectContent,
@@ -33,6 +34,131 @@ import { formatDateTime } from "@/lib/format";
 import { useT } from "@/lib/i18n/use-translation";
 import { listRunLogs } from "@/lib/runs.functions";
 import type { RunWithClient } from "@/lib/types";
+
+type LogRow = {
+  id: string;
+  level: string;
+  step: string | null;
+  voucher_id: string | null;
+  message: string;
+  detail: unknown;
+  created_at: string;
+};
+
+/** Derives a live "where exactly are we" summary purely from the same log
+ * rows the table below already renders — no extra query, no schema change.
+ * Approximate by nature (the pipeline doesn't stamp an explicit progress
+ * percentage anywhere), but every number here comes from a real log row
+ * that was actually written during this run, not a guess. */
+function computeLiveProgress(logs: LogRow[], status: string) {
+  if (logs.length === 0) return null;
+  const last = logs[logs.length - 1]!;
+  const running = status === "running";
+
+  const fetchRow = logs.find((r) => r.step === "fetch_vouchers");
+  const detail = fetchRow?.detail;
+  const total =
+    detail && typeof detail === "object" && "count" in (detail as Record<string, unknown>)
+      ? Number((detail as Record<string, unknown>)["count"])
+      : null;
+
+  // Each distinct voucher_id that has shown up in the log is (at least)
+  // being worked on — since processing is strictly one voucher at a time,
+  // "how many distinct vouchers seen so far" doubles as "which voucher
+  // ordinal we're currently on".
+  const voucherIds = new Set(logs.filter((r) => r.voucher_id).map((r) => r.voucher_id!));
+  const currentVoucherOrdinal = voucherIds.size;
+
+  // How long the current step has been running: walk back from the latest
+  // row while step + voucher stay the same, and take the earliest of that
+  // run's timestamps — that's when we actually entered this step.
+  let stepStartedAt = last.created_at;
+  for (let i = logs.length - 1; i >= 0; i--) {
+    const row = logs[i]!;
+    if (row.step !== last.step || row.voucher_id !== last.voucher_id) break;
+    stepStartedAt = row.created_at;
+  }
+
+  const progressPct =
+    !running || !total
+      ? running
+        ? null
+        : 100
+      : Math.min(99, Math.round(((currentVoucherOrdinal - 1) / total) * 100));
+
+  return {
+    running,
+    step: last.step,
+    message: last.message,
+    voucherId: last.voucher_id,
+    stepStartedAt,
+    total,
+    currentVoucherOrdinal,
+    progressPct,
+  };
+}
+
+function useTicker(enabled: boolean) {
+  const [, setTick] = useState(0);
+  useEffect(() => {
+    if (!enabled) return;
+    const id = setInterval(() => setTick((n) => n + 1), 1_000);
+    return () => clearInterval(id);
+  }, [enabled]);
+}
+
+const STUCK_THRESHOLD_MS = 90_000;
+
+function RunLiveProgress({ logs, status }: { logs: LogRow[]; status: RunWithClient["status"] }) {
+  const { t } = useT();
+  const progress = computeLiveProgress(logs, status);
+  useTicker(progress?.running ?? false); // re-render every second so the elapsed-time text ticks
+
+  if (!progress) return null;
+
+  const elapsedMs = Date.now() - new Date(progress.stepStartedAt).getTime();
+  const elapsedSec = Math.max(0, Math.round(elapsedMs / 1000));
+  const stuck = progress.running && elapsedMs > STUCK_THRESHOLD_MS;
+  const stepLabel = progress.step
+    ? t(`clientDetail.debug.stepLabels.${progress.step}`)
+    : progress.message;
+
+  return (
+    <div className="rounded-lg border border-border p-4">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex items-center gap-2 text-sm font-medium">
+          {progress.running && <Loader2 className="h-4 w-4 animate-spin text-primary" />}
+          {stepLabel}
+        </div>
+        <div className="flex items-center gap-2">
+          {stuck && (
+            <Badge
+              variant="outline"
+              className="border-amber-500/40 text-amber-600 dark:text-amber-400"
+            >
+              <AlertTriangle className="mr-1 h-3 w-3" />
+              {t("clientDetail.debug.stuck")}
+            </Badge>
+          )}
+          <span className="text-xs text-muted-foreground">
+            {progress.running
+              ? t("clientDetail.debug.elapsedInStep", { seconds: String(elapsedSec) })
+              : t("clientDetail.debug.done")}
+          </span>
+        </div>
+      </div>
+      <Progress value={progress.progressPct ?? (progress.running ? 5 : 100)} className="mt-3" />
+      <p className="mt-2 text-xs text-muted-foreground">
+        {progress.total &&
+          `${t("clientDetail.debug.voucherProgress", {
+            current: String(progress.currentVoucherOrdinal),
+            total: String(progress.total),
+          })} — `}
+        {progress.message}
+      </p>
+    </div>
+  );
+}
 
 type LevelFilter = "all" | "warn" | "error";
 
@@ -151,6 +277,12 @@ export function RunDebugLog({ runs }: { runs: RunWithClient[] }) {
             </Select>
           </div>
         </div>
+
+        {selectedRun && (logs ?? []).length > 0 && (
+          <div className="mt-3">
+            <RunLiveProgress logs={logs ?? []} status={selectedRun.status} />
+          </div>
+        )}
 
         <div className="mt-3 flex flex-wrap items-center gap-2">
           <div className="flex items-center gap-1">
