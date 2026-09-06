@@ -291,7 +291,8 @@ export async function getVoucherDetail(
         .map((f) => {
           if (typeof f === "string") return f.trim().split("/").pop() ?? "";
           if (f && typeof f === "object") {
-            const id = (f as { id?: unknown; fileId?: unknown }).id ?? (f as { fileId?: unknown }).fileId;
+            const id =
+              (f as { id?: unknown; fileId?: unknown }).id ?? (f as { fileId?: unknown }).fileId;
             return typeof id === "string" ? id : "";
           }
           return "";
@@ -352,22 +353,99 @@ export async function updateVoucherFull(
   });
 }
 
+export type VendorContactProfile = {
+  name: string;
+  vatId?: string | null;
+  taxNumber?: string | null;
+  street?: string | null;
+  zip?: string | null;
+  city?: string | null;
+  countryCode?: string | null;
+  email?: string | null;
+  phone?: string | null;
+};
+
+function vendorContactBody(input: VendorContactProfile): Record<string, unknown> {
+  const body: Record<string, unknown> = {
+    roles: { vendor: {} },
+    company: {
+      name: input.name,
+      ...(input.vatId ? { vatRegistrationId: input.vatId } : {}),
+      ...(input.taxNumber ? { taxNumber: input.taxNumber } : {}),
+      allowTaxFreeInvoices: false,
+    },
+  };
+  if (input.street || input.zip || input.city) {
+    body["addresses"] = {
+      billing: [
+        {
+          street: input.street ?? undefined,
+          zip: input.zip ?? undefined,
+          city: input.city ?? undefined,
+          countryCode: input.countryCode ?? "DE",
+        },
+      ],
+    };
+  }
+  if (input.email) body["emailAddresses"] = { business: [input.email] };
+  if (input.phone) body["phoneNumbers"] = { business: [input.phone] };
+  return body;
+}
+
+/** Search first, by VAT ID then by exact name — makes vendor creation
+ * idempotent under retry (§2.3 ContactApprovalWorkflow: a crash between
+ * "created in Lexware" and "written locally" must never create the vendor
+ * twice). Returns the existing contact if found, else null. */
+export async function searchLexwareContactByVat(
+  apiKey: string,
+  input: { vatId?: string | null; name: string },
+): Promise<LexwareContact | null> {
+  const all = await fetchLexwareContacts(apiKey);
+  if (input.vatId) {
+    const normalized = input.vatId.replace(/\s/g, "").toUpperCase();
+    const hit = all.find((c) => c.vatId?.replace(/\s/g, "").toUpperCase() === normalized);
+    if (hit) return hit;
+  }
+  const normalizedName = input.name.trim().toLowerCase();
+  const hit = all.find((c) => c.name.trim().toLowerCase() === normalizedName);
+  return hit ?? null;
+}
+
+/** Creates a vendor contact with the full proposed profile (address, VAT ID,
+ * tax number where supported — IBAN is not exposed by Lexware's contact
+ * schema, so it stays in the local `contacts` mirror only). Never call this
+ * without a searchLexwareContactByVat check first — see the doc's note on
+ * idempotency. */
 export async function createLexwareVendorContact(
   apiKey: string,
-  input: { name: string; vatId: string },
+  input: VendorContactProfile,
 ): Promise<{ id: string }> {
   const payload = await lexwareFetch<{ id?: string }>(apiKey, "/contacts", {
     method: "POST",
-    body: {
-      version: 0,
-      roles: { vendor: {} },
-      company: {
-        name: input.name,
-        vatRegistrationId: input.vatId,
-        allowTaxFreeInvoices: false,
-      },
-    },
+    body: { version: 0, ...vendorContactBody(input) },
   });
   if (!payload.id) throw new Error("Lexware hat keinen Kontakt zurückgegeben");
   return { id: payload.id };
+}
+
+/** Version-aware update (optimistic locking) — re-reads the contact's
+ * current version first, same pattern as updateVoucherFull. Used by the
+ * enrichment-approval flow (§4 "Enrich vendor" card). */
+export async function updateLexwareVendorContact(
+  apiKey: string,
+  contactId: string,
+  patch: Partial<VendorContactProfile>,
+): Promise<void> {
+  const current = await lexwareFetch<{ version?: number } & Record<string, unknown>>(
+    apiKey,
+    `/contacts/${contactId}`,
+  );
+  const currentName =
+    (current["company"] as { name?: string } | undefined)?.name ?? patch.name ?? "";
+  const body = vendorContactBody({ name: currentName, ...patch });
+  await lexwareFetch(apiKey, `/contacts/${contactId}`, {
+    method: "PUT",
+    body: { ...current, ...body, version: current.version ?? 0 },
+    accept: "*/*",
+  });
 }
