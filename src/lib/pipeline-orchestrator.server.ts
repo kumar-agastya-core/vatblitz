@@ -25,7 +25,11 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Database, Json } from "@/integrations/supabase/types";
 
 import { getClientById, getCredentialApiKeyEncrypted } from "@/lib/data/clients";
-import { getEnabledCategoryIds, listPostingCategories } from "@/lib/data/categories";
+import {
+  getEnabledCategoryIds,
+  getPostingCategoryByName,
+  listPostingCategories,
+} from "@/lib/data/categories";
 import { listContactsForClient } from "@/lib/data/contacts";
 import { listVendorRules } from "@/lib/data/rules";
 import { listModelPricing } from "@/lib/data/ai-pricing";
