@@ -25,7 +25,11 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Database, Json } from "@/integrations/supabase/types";
 
 import { getClientById, getCredentialApiKeyEncrypted } from "@/lib/data/clients";
-import { getEnabledCategoryIds, listPostingCategories } from "@/lib/data/categories";
+import {
+  getEnabledCategoryIds,
+  getPostingCategoryByName,
+  listPostingCategories,
+} from "@/lib/data/categories";
 import { listContactsForClient } from "@/lib/data/contacts";
 import { listVendorRules } from "@/lib/data/rules";
 import { listModelPricing } from "@/lib/data/ai-pricing";
@@ -53,6 +57,7 @@ import {
   getVoucherDetail,
   updateVoucherFull,
   LexwareVoucherLockedError,
+  LexwareCategoryNotFoundError,
 } from "@/lib/lexware.server";
 import {
   callClaudeWithPdf,
@@ -1267,7 +1272,66 @@ async function processVoucher(ctx: VoucherContext): Promise<void> {
   try {
     await updateVoucherFull(apiKey, voucher.id, payload);
   } catch (e) {
-    if (e instanceof LexwareVoucherLockedError) {
+    // Stale (deleted/recreated in Lexware) category UUID — most often coming
+    // from a cached extraction or a learned pattern. Re-resolve the category
+    // by NAME against our freshly synced posting_categories, retry once, and
+    // repair the cache so the next run doesn't hit the same 406.
+    if (e instanceof LexwareCategoryNotFoundError && categoryName) {
+      const { data: fresh } = await getPostingCategoryByName(supabase, categoryName);
+      if (fresh?.id && fresh.id !== categoryId) {
+        vlog.warn("book", `Kategorie-ID veraltet — erneuter Versuch mit "${categoryName}"`, {
+          staleCategoryId: categoryId,
+          newCategoryId: fresh.id,
+        });
+        const staleCategoryId = categoryId;
+        categoryId = fresh.id;
+        const retryPayload = buildUpdatePayload({
+          inv,
+          contactId,
+          categoryId,
+          categoryName,
+          mathOk,
+          mathReason,
+          isCreditNote,
+          zuPruefenCategoryId: zuPruefenId,
+        });
+        await updateVoucherFull(apiKey, voucher.id, retryPayload);
+        // Repair the caches that produced the stale id.
+        await supabase
+          .from("booking_patterns")
+          .update({ category_id: categoryId })
+          .eq("client_id", clientId)
+          .eq("category_id", staleCategoryId)
+          .then(({ error }) => {
+            if (error)
+              vlog.warn("book", "Muster-Cache-Update fehlgeschlagen", {
+                error: error.message,
+              });
+          });
+        const cachedJson = JSON.stringify(cachedExtraction?.extracted ?? null);
+        if (cachedExtraction?.id && cachedJson.includes(staleCategoryId)) {
+          await supabase
+            .from("voucher_extractions")
+            .update({
+              extracted: JSON.parse(
+                cachedJson.split(staleCategoryId).join(categoryId),
+              ) as unknown as Json,
+            })
+            .eq("id", cachedExtraction.id)
+            .then(({ error }) => {
+              if (error)
+                vlog.warn("book", "Extraktions-Cache-Update fehlgeschlagen", {
+                  error: error.message,
+                });
+            });
+        }
+        vlog.info("book", "Wiederholung mit korrigierter Kategorie erfolgreich ✓", {
+          categoryId,
+        });
+      } else {
+        throw e;
+      }
+    } else if (e instanceof LexwareVoucherLockedError) {
       pushItem({
         voucherId: voucher.id,
         vendorName: inv.vendorName ?? undefined,
@@ -1283,8 +1347,9 @@ async function processVoucher(ctx: VoucherContext): Promise<void> {
         model: primaryModel(),
       });
       return;
+    } else {
+      throw e;
     }
-    throw e;
   }
 
   let pdfUrl: string | undefined;

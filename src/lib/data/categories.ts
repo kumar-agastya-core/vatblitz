@@ -20,6 +20,18 @@ export async function getPostingCategoryById(supabase: DB, id: string) {
   return supabase.from("posting_categories").select("id, name").eq("id", id).maybeSingle();
 }
 
+/** Resolves a category by its (case-insensitive) name — used to repair a
+ * stale, cached category UUID that Lexware rejects with
+ * `referenced_category_does_not_exist`. */
+export async function getPostingCategoryByName(supabase: DB, name: string) {
+  return supabase
+    .from("posting_categories")
+    .select("id, name")
+    .ilike("name", name)
+    .limit(1)
+    .maybeSingle();
+}
+
 // ---- client_profiles (category bits) -------------------------------------
 
 /** enabled_category_ids for every client profile, used to compute "used by" counts. */

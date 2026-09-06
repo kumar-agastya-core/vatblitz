@@ -27,6 +27,19 @@ export class LexwareVoucherLockedError extends Error {
   }
 }
 
+/** Thrown for a 406 `referenced_category_does_not_exist` — the category UUID
+ * we sent was deleted/recreated in Lexware since our last sync. Callers can
+ * catch this specifically to re-resolve the category by name and retry. */
+export class LexwareCategoryNotFoundError extends Error {
+  constructor(public readonly body: string) {
+    super(
+      "Kategorie-ID existiert nicht mehr in Lexware (vermutlich dort gelöscht/neu " +
+        `angelegt) — bitte auf der Kategorien-Seite neu synchronisieren. (${body.slice(0, 200)})`,
+    );
+    this.name = "LexwareCategoryNotFoundError";
+  }
+}
+
 // The 1.1s throttle above only paces calls *within* one sequential caller —
 // it can't stop two overlapping requests (e.g. a scheduled run and a manual
 // approval landing at the same time, or several approve-clicks fired in a
@@ -91,10 +104,7 @@ async function handleLexwareResponse<T>(
     // as a 406 on every single voucher using it, with no other signal.
     // Give a clear, actionable message instead of raw JSON.
     if (res.status === 406 && body.includes("referenced_category_does_not_exist")) {
-      throw new Error(
-        "Kategorie-ID existiert nicht mehr in Lexware (vermutlich dort gelöscht/neu " +
-          `angelegt) — bitte auf der Kategorien-Seite neu synchronisieren. (${body.slice(0, 200)})`,
-      );
+      throw new LexwareCategoryNotFoundError(body);
     }
     throw new Error(`Lexware API-Fehler ${res.status}: ${body.slice(0, 200)}`);
   }
