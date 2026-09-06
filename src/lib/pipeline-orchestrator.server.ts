@@ -1303,9 +1303,10 @@ async function processVoucher(ctx: VoucherContext): Promise<void> {
           .eq("client_id", clientId)
           .eq("category_id", staleCategoryId)
           .then(({ error }) => {
-            if (error) vlog.warn("book", "Muster-Cache-Update fehlgeschlagen", {
-              error: error.message,
-            });
+            if (error)
+              vlog.warn("book", "Muster-Cache-Update fehlgeschlagen", {
+                error: error.message,
+              });
           });
         const cachedJson = JSON.stringify(cachedExtraction?.extracted ?? null);
         if (cachedExtraction?.id && cachedJson.includes(staleCategoryId)) {
@@ -1318,9 +1319,10 @@ async function processVoucher(ctx: VoucherContext): Promise<void> {
             })
             .eq("id", cachedExtraction.id)
             .then(({ error }) => {
-              if (error) vlog.warn("book", "Extraktions-Cache-Update fehlgeschlagen", {
-                error: error.message,
-              });
+              if (error)
+                vlog.warn("book", "Extraktions-Cache-Update fehlgeschlagen", {
+                  error: error.message,
+                });
             });
         }
         vlog.info("book", "Wiederholung mit korrigierter Kategorie erfolgreich ✓", {
