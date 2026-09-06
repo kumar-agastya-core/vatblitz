@@ -227,3 +227,22 @@ export async function updateRunItemCategoryFields(
     .update({ category_id: patch.categoryId, category_name: patch.categoryName })
     .eq("id", itemId);
 }
+
+/** Resolves a pending_review row's outcome once approve/reject actually
+ * decided its fate — resumeAndBookVoucher writes the real booking result as
+ * a *new* run_item (its own run row, so it shows up in run history like any
+ * other booking), which previously left the original pending_review row
+ * untouched forever: the Needs Review queue filters on outcome=
+ * "pending_review", so an approved-and-booked item kept reappearing there
+ * indefinitely. This closes that loop for both directions. */
+export async function updateRunItemOutcome(
+  supabase: DB,
+  itemId: string,
+  outcome: RunItemOutcome,
+  blockedReason?: string,
+) {
+  return supabase
+    .from("run_items")
+    .update({ outcome, ...(blockedReason !== undefined ? { blocked_reason: blockedReason } : {}) })
+    .eq("id", itemId);
+}

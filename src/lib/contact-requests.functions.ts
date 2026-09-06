@@ -26,7 +26,7 @@ import {
 } from "./lexware.server";
 import { normName } from "./pipeline-contacts.server";
 import { resumeAndBookVoucher, resumeWithCategorization } from "./resume-voucher.server";
-import { getRunItemsByIds, listRunItems } from "./data/runs";
+import { getRunItemsByIds, listRunItems, updateRunItemOutcome } from "./data/runs";
 
 // ---- New-vendor requests -------------------------------------------------
 
@@ -315,6 +315,17 @@ export const approvePendingReviewItem = createServerFn({ method: "POST" })
       item.category_id,
       item.category_name ?? "Zu prüfen",
     );
+    // resumeAndBookVoucher reports the actual booking result as a *new*
+    // run_item under its own run — this original pending_review row would
+    // otherwise sit there forever (the Needs Review queue filters on
+    // outcome="pending_review"), reappearing even after a successful
+    // approval. Close the loop on this row too.
+    await updateRunItemOutcome(
+      context.supabase,
+      data.itemId,
+      result.outcome,
+      result.ok ? undefined : result.error,
+    );
     await writeAudit(context.supabase, {
       actor: actorFromClaims(context.claims),
       action: "pending_review_approved",
@@ -331,6 +342,10 @@ export const rejectPendingReviewItem = createServerFn({ method: "POST" })
     const { data: items } = await getRunItemsByIds(context.supabase, [data.itemId]);
     const item = items?.[0];
     if (!item) throw new Error("Beleg nicht gefunden");
+    // Same fix as approve: without this, a rejected item kept reappearing
+    // in the Needs Review queue since nothing ever moved it out of
+    // outcome="pending_review".
+    await updateRunItemOutcome(context.supabase, data.itemId, "rejected");
     await writeAudit(context.supabase, {
       actor: actorFromClaims(context.claims),
       action: "pending_review_rejected",
