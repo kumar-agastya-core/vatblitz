@@ -1483,7 +1483,6 @@ export const Constants = {
         "blocked_contact",
         "pending_review",
         "rejected",
-        "rejected",
       ],
       run_status: ["running", "completed", "completed_with_errors", "failed"],
       staff_role: ["owner", "staff"],
