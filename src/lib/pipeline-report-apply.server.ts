@@ -173,37 +173,46 @@ export async function applyPipelineReport(payload: ReportPayload): Promise<{ run
       pdf_url: item.pdfUrl ?? null,
     }));
 
+    const insertRow = async (row: (typeof rows)[number]) => {
+      const { error } = await supabaseAdmin.from("run_items").insert(row);
+      if (!error) return null;
+      // The live database can lag behind the code for enum values (a newly
+      // added run_item_outcome such as "permanently_failed" before its
+      // migration reached this environment). Never lose the row over that:
+      // store it as failed_other and keep the intended outcome in the
+      // error detail so the run history still shows the voucher.
+      if (/invalid input value for enum run_item_outcome/i.test(error.message)) {
+        const fallback = {
+          ...row,
+          outcome: "failed_other" as const,
+          error_detail: [`[${row.outcome}]`, row.error_detail].filter(Boolean).join(" "),
+        };
+        const { error: retryError } = await supabaseAdmin.from("run_items").insert(fallback);
+        if (!retryError) return null;
+        return `${row.voucher_id ?? "?"}: ${retryError.message}`;
+      }
+      return `${row.voucher_id ?? "?"}: ${error.message}`;
+    };
+
     const { error: bulkError } = await supabaseAdmin.from("run_items").insert(rows);
     if (bulkError) {
-      // One bad row (e.g. an outcome value the live schema doesn't have yet —
-      // this is exactly what happened before a migration adding a new
-      // run_item_outcome value had been published) used to sink every other
-      // voucher's result for the whole run in one bulk insert. Fall back to
-      // one row at a time so a single failure can't take down the rest —
-      // only surface a real error if something is still left unwritten.
+      // One bad row used to sink every other voucher's result for the whole
+      // run in one bulk insert. Fall back to one row at a time so a single
+      // failure can't take down the rest — only surface a real error if
+      // something is still left unwritten.
       console.error("run_items bulk insert failed, falling back to per-row:", bulkError.message);
-      const results = await Promise.allSettled(
-        rows.map((row) => supabaseAdmin.from("run_items").insert(row)),
+      const results = await Promise.allSettled(rows.map(insertRow));
+      const failures = results.map((r) =>
+        r.status === "rejected" ? String(r.reason) : r.value,
       );
-      const failures = results
-        .map((r, i) => ({ r, row: rows[i]! }))
-        .filter(({ r }) => r.status === "rejected" || (r.status === "fulfilled" && r.value.error));
-      if (failures.length > 0) {
-        const detail = failures
-          .map(({ r, row }) => {
-            const msg =
-              r.status === "rejected"
-                ? String(r.reason)
-                : (r as PromiseFulfilledResult<{ error: { message: string } | null }>).value.error
-                    ?.message;
-            return `${row.voucher_id ?? "?"}: ${msg}`;
-          })
-          .join(" | ");
+      const unwritten = failures.filter((f): f is string => Boolean(f));
+      if (unwritten.length > 0) {
         throw new Error(
-          `${failures.length}/${rows.length} Belege konnten nicht gespeichert werden: ${detail}`,
+          `${unwritten.length}/${rows.length} Belege konnten nicht gespeichert werden: ${unwritten.join(" | ")}`,
         );
       }
     }
+
   }
 
   for (const pending of payload.pendingContacts) {
