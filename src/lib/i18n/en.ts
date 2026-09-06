@@ -702,6 +702,8 @@ export const en: Dictionary = {
     },
     toasts: {
       synced: "{{count}} categories synced from Lexware",
+      healedZuPruefen:
+        "{{count}} client(s) had a stale 'Zu prüfen' category ID — fixed automatically",
       syncFailed: "Sync failed",
       templateSaved: "Template saved",
       saveFailed: "Save failed",

@@ -10,7 +10,11 @@ import {
   updateBusinessTypeTemplate,
   upsertPostingCategories,
 } from "./data/categories";
-import { listCredentialsForSync } from "./data/clients";
+import {
+  listClientsWithZuPruefenCategory,
+  listCredentialsForSync,
+  updateClientZuPruefenCategory,
+} from "./data/clients";
 import { decryptSecret } from "./crypto.server";
 import { fetchLexwarePostingCategories } from "./lexware.server";
 
@@ -72,12 +76,35 @@ export const syncCategories = createServerFn({ method: "POST" })
       );
       if (upsertError) throw new Error(upsertError.message);
     }
+
+    // Self-heal a stale zu_pruefen_category_id — it's only ever set once,
+    // at credential-save time (testLexwareConnection's name-match), and
+    // never refreshed after. If Lexware's "Zu prüfen" category got deleted
+    // and recreated since (a new UUID), every fallback booking hits a
+    // 406 "referenced_category_does_not_exist" forever, with nothing else
+    // ever re-checking it. Re-resolve it here the same way, by name, for
+    // any client whose stored id no longer appears in the fresh sync.
+    let healedZuPruefen = 0;
+    if (remote.length > 0) {
+      const remoteIds = new Set(remote.map((c) => c.id));
+      const freshZuPruefen = remote.find((c) => c.name.toLowerCase().includes("zu prüfen"));
+      if (freshZuPruefen) {
+        const { data: clientsWithZp } = await listClientsWithZuPruefenCategory(supabase);
+        for (const c of clientsWithZp ?? []) {
+          if (c.zu_pruefen_category_id && !remoteIds.has(c.zu_pruefen_category_id)) {
+            await updateClientZuPruefenCategory(supabase, c.id, freshZuPruefen.id);
+            healedZuPruefen += 1;
+          }
+        }
+      }
+    }
+
     await writeAudit(supabase, {
       actor: actorFromClaims(context.claims),
       action: "categories_synced",
-      detail: { count: remote.length },
+      detail: { count: remote.length, healedZuPruefen },
     });
-    return { synced: remote.length };
+    return { synced: remote.length, healedZuPruefen };
   });
 
 export const listTemplates = createServerFn({ method: "GET" })

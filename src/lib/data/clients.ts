@@ -71,6 +71,18 @@ export async function updateClientZuPruefenCategory(
     .eq("id", id);
 }
 
+/** Every client with a zu_pruefen_category_id on file — used by
+ * syncCategories to detect one that's gone stale (points at a category
+ * UUID Lexware no longer recognizes, e.g. it was deleted/recreated there
+ * after the credential was first saved) and re-resolve it, instead of
+ * leaving every fallback booking to 406 forever with nothing to notice. */
+export async function listClientsWithZuPruefenCategory(supabase: DB) {
+  return supabase
+    .from("clients")
+    .select("id, zu_pruefen_category_id")
+    .not("zu_pruefen_category_id", "is", null);
+}
+
 export async function getClientNameById(supabase: DB, id: string) {
   return supabase.from("clients").select("name").eq("id", id).maybeSingle();
 }

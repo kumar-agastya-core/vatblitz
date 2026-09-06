@@ -104,6 +104,9 @@ function CategoriesPage() {
     try {
       const result = await runSync({ data: {} });
       toast.success(t("categories.toasts.synced", { count: result.synced }));
+      if (result.healedZuPruefen > 0) {
+        toast.info(t("categories.toasts.healedZuPruefen", { count: result.healedZuPruefen }));
+      }
       await queryClient.invalidateQueries({ queryKey: ["categories"] });
     } catch (error) {
       toast.error(error instanceof Error ? error.message : t("categories.toasts.syncFailed"));

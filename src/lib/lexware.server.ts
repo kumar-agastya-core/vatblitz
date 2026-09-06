@@ -85,6 +85,17 @@ async function handleLexwareResponse<T>(
     if (res.status === 401 || res.status === 403) {
       throw new Error("Ungültiger API-Schlüssel oder fehlende Berechtigung");
     }
+    // A category UUID that once existed but was deleted/recreated in
+    // Lexware since our last sync (its own "Zu prüfen" category included —
+    // see syncCategories' self-heal for that specific case) surfaces here
+    // as a 406 on every single voucher using it, with no other signal.
+    // Give a clear, actionable message instead of raw JSON.
+    if (res.status === 406 && body.includes("referenced_category_does_not_exist")) {
+      throw new Error(
+        "Kategorie-ID existiert nicht mehr in Lexware (vermutlich dort gelöscht/neu " +
+          `angelegt) — bitte auf der Kategorien-Seite neu synchronisieren. (${body.slice(0, 200)})`,
+      );
+    }
     throw new Error(`Lexware API-Fehler ${res.status}: ${body.slice(0, 200)}`);
   }
   if (res.status === 204 || !body_has_content(res)) return {} as T;

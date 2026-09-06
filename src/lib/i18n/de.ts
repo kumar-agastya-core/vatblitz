@@ -705,6 +705,8 @@ export const de = {
     },
     toasts: {
       synced: "{{count}} Kategorien aus Lexware synchronisiert",
+      healedZuPruefen:
+        "{{count}} Mandant(en) hatten eine veraltete 'Zu prüfen'-Kategorie-ID — automatisch korrigiert",
       syncFailed: "Sync fehlgeschlagen",
       templateSaved: "Vorlage gespeichert",
       saveFailed: "Speichern fehlgeschlagen",
