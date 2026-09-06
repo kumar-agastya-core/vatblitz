@@ -21,6 +21,25 @@ type ClientProfileInsert = Database["public"]["Tables"]["client_profiles"]["Inse
 // live before merging). Add that filter in a follow-up once the migration
 // is confirmed published, not bundled into the same window as the column
 // being created.
+/** §2.5 Scheduling: clients whose automation is due — active, not
+ * manual-only, and next_run_at has passed (or was never set, so a newly
+ * scheduled client runs on the very next cron tick instead of waiting a
+ * full cycle). The "not already running" half of the guard is applied by
+ * the caller (a separate pipeline_runs query), since Supabase's query
+ * builder can't express a clean NOT EXISTS subquery here. */
+export async function listDueClients(supabase: DB, nowIso: string) {
+  return supabase
+    .from("clients")
+    .select("id, name, automation_schedule, next_run_at, timezone")
+    .eq("status", "active")
+    .neq("automation_schedule", "manual_only")
+    .or(`next_run_at.is.null,next_run_at.lte.${nowIso}`);
+}
+
+export async function updateClientNextRunAt(supabase: DB, id: string, nextRunAt: string) {
+  return supabase.from("clients").update({ next_run_at: nextRunAt }).eq("id", id);
+}
+
 export async function listClientRows(supabase: DB) {
   return supabase.from("clients").select("*").order("name");
 }

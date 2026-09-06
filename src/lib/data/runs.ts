@@ -46,6 +46,14 @@ export async function listRunsTokensToday(supabase: DB, todayIso: string) {
   return supabase.from("pipeline_runs").select("tokens_used_total").gte("started_at", todayIso);
 }
 
+/** Client IDs with a currently-"running" pipeline_runs row — the cron
+ * dispatcher skips these (one-active-run-per-client, same guard the
+ * target-solution doc gives via a partial unique index; expressed here as
+ * an application-level check since this project has no such index). */
+export async function listRunningClientIds(supabase: DB) {
+  return supabase.from("pipeline_runs").select("client_id").eq("status", "running");
+}
+
 export async function listFailedRunsSince(supabase: DB, sinceIso: string) {
   return supabase
     .from("pipeline_runs")
@@ -100,6 +108,24 @@ export async function findBookedDuplicate(
       .maybeSingle();
   }
   return { data: null, error: null };
+}
+
+/** §5.3 CorrectionSyncWorkflow input: every booked run_item in the last N
+ * days, across all clients (the route filters/groups by client itself
+ * since each needs its own Lexware key). Capped per call to bound one
+ * cron invocation's duration — this project has no queue, so a very large
+ * backlog needs a few nightly runs to fully catch up, same accepted
+ * tradeoff as inline pipeline execution generally. */
+export async function listRecentBookedRunItems(supabase: DB, sinceIso: string, limit = 300) {
+  return supabase
+    .from("run_items")
+    .select("id, client_id, contact_id, category_id, voucher_id, created_at")
+    .eq("outcome", "booked")
+    .not("voucher_id", "is", null)
+    .not("contact_id", "is", null)
+    .gte("created_at", sinceIso)
+    .order("created_at", { ascending: true })
+    .limit(limit);
 }
 
 // ---- pipeline_run_logs ---------------------------------------------------

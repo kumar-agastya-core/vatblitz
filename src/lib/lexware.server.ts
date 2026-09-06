@@ -252,6 +252,45 @@ export async function fetchUncheckedVouchers(apiKey: string): Promise<LexwareVou
   return all;
 }
 
+/** Paginated GET /voucherlist for already-booked purchase vouchers ("open"
+ * is what this pipeline's own PUT sets a booked voucher to — see
+ * buildUpdatePayload) — used by the history bootstrap (§5.1). `page` lets
+ * the caller pull one bounded batch at a time rather than the whole
+ * history in one call. */
+export async function fetchBookedVouchersPage(
+  apiKey: string,
+  page: number,
+  size: number,
+): Promise<{ items: LexwareVoucherListItem[]; totalPages: number }> {
+  const payload = await lexwareFetch<
+    LexwareListResponse<{
+      id: string;
+      voucherType?: string;
+      voucherStatus?: string;
+      contactName?: string;
+      voucherDate?: string;
+      totalAmount?: number;
+    }>
+  >(
+    apiKey,
+    `/voucherlist?voucherType=purchaseinvoice&voucherStatus=open&page=${page}&size=${size}`,
+  );
+  const { items, totalPages } = extractContent(payload);
+  return {
+    items: items
+      .filter((raw) => raw.id)
+      .map((raw) => ({
+        id: raw.id,
+        voucherType: raw.voucherType ?? "unknown",
+        voucherStatus: raw.voucherStatus ?? "open",
+        contactName: raw.contactName ?? null,
+        voucherDate: raw.voucherDate ?? null,
+        totalAmount: raw.totalAmount ?? null,
+      })),
+    totalPages,
+  };
+}
+
 /** Cheap count-only variant of fetchUncheckedVouchers — one request,
  * size=1, reads totalElements instead of paginating through everything.
  * Used for the client detail page's live "bills uploaded" badge, which
@@ -311,6 +350,25 @@ export async function getVoucherDetail(
     files,
     raw,
   };
+}
+
+/** Extracts the currently-booked contactId/categoryId from a voucher's raw
+ * JSON — used by the correction sync (§5.3) to detect whether a human
+ * changed what the pipeline originally booked. */
+export function extractBookedDecision(raw: Record<string, unknown>): {
+  contactId: string | null;
+  categoryId: string | null;
+} {
+  const contactId = typeof raw["contactId"] === "string" ? (raw["contactId"] as string) : null;
+  const items = Array.isArray(raw["voucherItems"]) ? (raw["voucherItems"] as Array<unknown>) : [];
+  const first = items[0];
+  const categoryId =
+    first &&
+    typeof first === "object" &&
+    typeof (first as { categoryId?: unknown }).categoryId === "string"
+      ? ((first as { categoryId?: unknown }).categoryId as string)
+      : null;
+  return { contactId, categoryId };
 }
 
 /** GET /files/{id} with Accept: application/pdf — raw bytes, not JSON. Separate from lexwareFetch

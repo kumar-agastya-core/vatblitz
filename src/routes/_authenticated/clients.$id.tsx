@@ -20,6 +20,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Checkbox } from "@/components/ui/checkbox";
+import { Switch } from "@/components/ui/switch";
 import {
   Dialog,
   DialogContent,
@@ -82,6 +83,7 @@ import {
 import type { RunItemWithClient } from "@/lib/types";
 import { getPendingVoucherCount } from "@/lib/voucher-count.functions";
 import { listClaudeModels } from "@/lib/ai-models.functions";
+import { runHistoryBootstrapBatch } from "@/lib/history-bootstrap.functions";
 
 export const Route = createFileRoute("/_authenticated/clients/$id")({
   head: () => ({
@@ -214,6 +216,7 @@ function ClientDetailPage() {
     ownVatId: string;
     ownIbans: string;
     schedule: string;
+    supervised: boolean;
     claudeModel: string;
     monthlyFee: string;
     contactName: string;
@@ -242,6 +245,7 @@ function ClientDetailPage() {
         ownVatId: detail.client.own_vat_id ?? "",
         ownIbans: detail.client.own_ibans.join(", "),
         schedule: detail.client.automation_schedule,
+        supervised: detail.client.supervised,
         claudeModel: detail.client.claude_model ?? "",
         monthlyFee: detail.client.monthly_fee != null ? String(detail.client.monthly_fee) : "",
         contactName: detail.client.contact_name ?? "",
@@ -265,6 +269,40 @@ function ClientDetailPage() {
   }, [detail]);
 
   const [busy, setBusy] = useState(false);
+  const runHistoryBatch = useServerFn(runHistoryBootstrapBatch);
+  const [historyBusy, setHistoryBusy] = useState(false);
+  const [historyProgress, setHistoryProgress] = useState<{
+    page: number;
+    totalPages: number;
+    patternsWritten: number;
+  } | null>(null);
+  const handleImportHistory = async () => {
+    setHistoryBusy(true);
+    try {
+      const nextPage = historyProgress ? historyProgress.page + 1 : 0;
+      const result = await runHistoryBatch({ data: { clientId: id, page: nextPage } });
+      setHistoryProgress({
+        page: nextPage,
+        totalPages: result.totalPages,
+        patternsWritten: (historyProgress?.patternsWritten ?? 0) + result.patternsWritten,
+      });
+      if (!result.hasMore) {
+        toast.success(
+          t("clientDetail.historyBootstrap.toasts.done", { count: result.patternsWritten }),
+        );
+      } else {
+        toast.success(
+          t("clientDetail.historyBootstrap.toasts.batchDone", { count: result.processed }),
+        );
+      }
+    } catch (e) {
+      toast.error(
+        e instanceof Error ? e.message : t("clientDetail.historyBootstrap.toasts.failed"),
+      );
+    } finally {
+      setHistoryBusy(false);
+    }
+  };
   const [newKey, setNewKey] = useState("");
   const [keyDialogOpen, setKeyDialogOpen] = useState(false);
   const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
@@ -314,6 +352,7 @@ function ClientDetailPage() {
             .map((s) => s.trim())
             .filter(Boolean),
           schedule: form.schedule,
+          supervised: form.supervised,
           zuPruefenCategoryId: detail?.client.zu_pruefen_category_id ?? null,
           claudeModel: form.claudeModel || null,
           monthlyFee: form.monthlyFee.trim() ? Number(form.monthlyFee.trim()) : null,
@@ -724,6 +763,20 @@ function ClientDetailPage() {
                     </Select>
                   </div>
                   <div className="space-y-2">
+                    <Label>{t("clientDetail.masterData.supervised")}</Label>
+                    <div className="flex h-9 items-center gap-2">
+                      <Switch
+                        checked={form.supervised}
+                        onCheckedChange={(v) => setForm({ ...form, supervised: v })}
+                      />
+                      <span className="text-sm text-muted-foreground">
+                        {form.supervised
+                          ? t("clientDetail.masterData.supervisedOn")
+                          : t("clientDetail.masterData.supervisedOff")}
+                      </span>
+                    </div>
+                  </div>
+                  <div className="space-y-2">
                     <Label>{t("clientDetail.masterData.claudeModel")}</Label>
                     <Select
                       value={form.claudeModel || "__default"}
@@ -961,6 +1014,38 @@ function ClientDetailPage() {
               </CardContent>
             </Card>
           )}
+
+          <Card>
+            <CardHeader>
+              <CardTitle className="text-base">
+                {t("clientDetail.historyBootstrap.title")}
+              </CardTitle>
+              <p className="text-sm text-muted-foreground">
+                {t("clientDetail.historyBootstrap.description")}
+              </p>
+            </CardHeader>
+            <CardContent className="space-y-3">
+              {historyProgress && (
+                <p className="text-sm text-muted-foreground">
+                  {t("clientDetail.historyBootstrap.progress", {
+                    page: historyProgress.page + 1,
+                    totalPages: historyProgress.totalPages,
+                    patterns: historyProgress.patternsWritten,
+                  })}
+                </p>
+              )}
+              <Button
+                variant="outline"
+                onClick={() => void handleImportHistory()}
+                disabled={historyBusy}
+              >
+                {historyBusy && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
+                {historyProgress
+                  ? t("clientDetail.historyBootstrap.continueButton")
+                  : t("clientDetail.historyBootstrap.startButton")}
+              </Button>
+            </CardContent>
+          </Card>
 
           <Card>
             <CardHeader>

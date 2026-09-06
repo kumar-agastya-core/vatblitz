@@ -212,6 +212,19 @@ export const de = {
       reviewRejected: "Abgelehnt",
       totalWaiting: "{{count}} insgesamt in der Warteschlange",
     },
+    historyBootstrap: {
+      title: "Verlauf importieren",
+      description:
+        "Liest bereits gebuchte Belege aus Lexware und lernt daraus Kategorie-Muster — damit Tier B (bekannter Lieferant) schon beim ersten echten Lauf greift, statt erst nach Wochen. Verarbeitet 50 Belege pro Klick (jeder braucht einen eigenen Lexware-Aufruf); bei vielen Belegen mehrfach klicken.",
+      startButton: "Import starten",
+      continueButton: "Nächste 50 importieren",
+      progress: "Seite {{page}} von {{totalPages}} · {{patterns}} Muster gelernt",
+      toasts: {
+        batchDone: "{{count}} Belege verarbeitet — weiter geht's mit der nächsten Seite",
+        done: "Fertig — {{count}} Muster insgesamt gelernt",
+        failed: "Import fehlgeschlagen",
+      },
+    },
     debug: {
       title: "Pipeline-Protokoll",
       description:
@@ -245,6 +258,9 @@ export const de = {
       legalForm: "Rechtsform",
       businessType: "Geschäftstyp",
       automation: "Automatisierung",
+      supervised: "Supervised-Modus",
+      supervisedOn: "An — Tier-C-Kategorisierungen warten auf Freigabe, bevor gebucht wird",
+      supervisedOff: "Aus — Tier-C-Kategorisierungen werden automatisch gebucht",
       claudeModel: "KI-Modell",
       claudeModelDefault: "Standard (empfohlen)",
       claudeModelsError: "Modelle konnten nicht geladen werden: {{error}}",

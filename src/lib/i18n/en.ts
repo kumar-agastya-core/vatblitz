@@ -212,6 +212,19 @@ export const en: Dictionary = {
       reviewRejected: "Rejected",
       totalWaiting: "{{count}} total in the queue",
     },
+    historyBootstrap: {
+      title: "Import history",
+      description:
+        "Reads already-booked vouchers from Lexware and learns category patterns from them — so Tier B (known vendor) is live from the very first real run instead of weeks in. Processes 50 vouchers per click (each needs its own Lexware call); click again for a large backlog.",
+      startButton: "Start import",
+      continueButton: "Import next 50",
+      progress: "Page {{page}} of {{totalPages}} · {{patterns}} patterns learned",
+      toasts: {
+        batchDone: "{{count}} vouchers processed — click again for the next page",
+        done: "Done — {{count}} patterns learned in total",
+        failed: "Import failed",
+      },
+    },
     debug: {
       title: "Pipeline log",
       description:
@@ -244,6 +257,9 @@ export const en: Dictionary = {
       legalForm: "Legal form",
       businessType: "Business type",
       automation: "Automation",
+      supervised: "Supervised mode",
+      supervisedOn: "On — Tier-C categorizations wait for approval before booking",
+      supervisedOff: "Off — Tier-C categorizations book automatically",
       claudeModel: "AI model",
       claudeModelDefault: "Default (recommended)",
       claudeModelsError: "Could not load models: {{error}}",

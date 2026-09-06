@@ -24,6 +24,8 @@ import { Route as AuthenticatedSettingsRouteImport } from './routes/_authenticat
 import { Route as AuthenticatedClientsIndexRouteImport } from './routes/_authenticated/clients.index'
 import { Route as AuthenticatedClientsIdRouteImport } from './routes/_authenticated/clients.$id'
 import { Route as AuthenticatedClientsNewRouteImport } from './routes/_authenticated/clients.new'
+import { Route as ApiCronCorrectionSyncRouteImport } from './routes/api/cron/correction-sync'
+import { Route as ApiCronDispatchRunsRouteImport } from './routes/api/cron/dispatch-runs'
 import { Route as ApiPublicHooksPipelineReportRouteImport } from './routes/api/public/hooks/pipeline-report'
 
 const IndexRoute = IndexRouteImport.update({
@@ -102,6 +104,16 @@ const AuthenticatedClientsNewRoute = AuthenticatedClientsNewRouteImport.update({
   path: '/clients/new',
   getParentRoute: () => AuthenticatedRouteRoute,
 } as any)
+const ApiCronCorrectionSyncRoute = ApiCronCorrectionSyncRouteImport.update({
+  id: '/api/cron/correction-sync',
+  path: '/api/cron/correction-sync',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiCronDispatchRunsRoute = ApiCronDispatchRunsRouteImport.update({
+  id: '/api/cron/dispatch-runs',
+  path: '/api/cron/dispatch-runs',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const ApiPublicHooksPipelineReportRoute =
   ApiPublicHooksPipelineReportRouteImport.update({
     id: '/api/public/hooks/pipeline-report',
@@ -123,6 +135,8 @@ export interface FileRoutesByFullPath {
   '/settings': typeof AuthenticatedSettingsRoute
   '/clients/$id': typeof AuthenticatedClientsIdRoute
   '/clients/new': typeof AuthenticatedClientsNewRoute
+  '/api/cron/correction-sync': typeof ApiCronCorrectionSyncRoute
+  '/api/cron/dispatch-runs': typeof ApiCronDispatchRunsRoute
   '/clients/': typeof AuthenticatedClientsIndexRoute
   '/api/public/hooks/pipeline-report': typeof ApiPublicHooksPipelineReportRoute
 }
@@ -140,6 +154,8 @@ export interface FileRoutesByTo {
   '/settings': typeof AuthenticatedSettingsRoute
   '/clients/$id': typeof AuthenticatedClientsIdRoute
   '/clients/new': typeof AuthenticatedClientsNewRoute
+  '/api/cron/correction-sync': typeof ApiCronCorrectionSyncRoute
+  '/api/cron/dispatch-runs': typeof ApiCronDispatchRunsRoute
   '/clients': typeof AuthenticatedClientsIndexRoute
   '/api/public/hooks/pipeline-report': typeof ApiPublicHooksPipelineReportRoute
 }
@@ -159,6 +175,8 @@ export interface FileRoutesById {
   '/_authenticated/settings': typeof AuthenticatedSettingsRoute
   '/_authenticated/clients/$id': typeof AuthenticatedClientsIdRoute
   '/_authenticated/clients/new': typeof AuthenticatedClientsNewRoute
+  '/api/cron/correction-sync': typeof ApiCronCorrectionSyncRoute
+  '/api/cron/dispatch-runs': typeof ApiCronDispatchRunsRoute
   '/_authenticated/clients/': typeof AuthenticatedClientsIndexRoute
   '/api/public/hooks/pipeline-report': typeof ApiPublicHooksPipelineReportRoute
 }
@@ -178,6 +196,8 @@ export interface FileRouteTypes {
     | '/settings'
     | '/clients/$id'
     | '/clients/new'
+    | '/api/cron/correction-sync'
+    | '/api/cron/dispatch-runs'
     | '/clients/'
     | '/api/public/hooks/pipeline-report'
   fileRoutesByTo: FileRoutesByTo
@@ -195,6 +215,8 @@ export interface FileRouteTypes {
     | '/settings'
     | '/clients/$id'
     | '/clients/new'
+    | '/api/cron/correction-sync'
+    | '/api/cron/dispatch-runs'
     | '/clients'
     | '/api/public/hooks/pipeline-report'
   id:
@@ -213,6 +235,8 @@ export interface FileRouteTypes {
     | '/_authenticated/settings'
     | '/_authenticated/clients/$id'
     | '/_authenticated/clients/new'
+    | '/api/cron/correction-sync'
+    | '/api/cron/dispatch-runs'
     | '/_authenticated/clients/'
     | '/api/public/hooks/pipeline-report'
   fileRoutesById: FileRoutesById
@@ -221,6 +245,8 @@ export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
   AuthenticatedRouteRoute: typeof AuthenticatedRouteRouteWithChildren
   AuthRoute: typeof AuthRoute
+  ApiCronCorrectionSyncRoute: typeof ApiCronCorrectionSyncRoute
+  ApiCronDispatchRunsRoute: typeof ApiCronDispatchRunsRoute
   ApiPublicHooksPipelineReportRoute: typeof ApiPublicHooksPipelineReportRoute
 }
 
@@ -331,6 +357,20 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AuthenticatedClientsNewRouteImport
       parentRoute: typeof AuthenticatedRouteRoute
     }
+    '/api/cron/correction-sync': {
+      id: '/api/cron/correction-sync'
+      path: '/api/cron/correction-sync'
+      fullPath: '/api/cron/correction-sync'
+      preLoaderRoute: typeof ApiCronCorrectionSyncRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/cron/dispatch-runs': {
+      id: '/api/cron/dispatch-runs'
+      path: '/api/cron/dispatch-runs'
+      fullPath: '/api/cron/dispatch-runs'
+      preLoaderRoute: typeof ApiCronDispatchRunsRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/api/public/hooks/pipeline-report': {
       id: '/api/public/hooks/pipeline-report'
       path: '/api/public/hooks/pipeline-report'
@@ -378,6 +418,8 @@ const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
   AuthenticatedRouteRoute: AuthenticatedRouteRouteWithChildren,
   AuthRoute: AuthRoute,
+  ApiCronCorrectionSyncRoute: ApiCronCorrectionSyncRoute,
+  ApiCronDispatchRunsRoute: ApiCronDispatchRunsRoute,
   ApiPublicHooksPipelineReportRoute: ApiPublicHooksPipelineReportRoute,
 }
 export const routeTree = rootRouteImport
