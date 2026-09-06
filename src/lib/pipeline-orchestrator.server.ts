@@ -29,6 +29,7 @@ import {
   getEnabledCategoryIds,
   getPostingCategoryByName,
   listPostingCategories,
+  upsertPostingCategories,
 } from "@/lib/data/categories";
 import { listContactsForClient } from "@/lib/data/contacts";
 import { listVendorRules } from "@/lib/data/rules";
