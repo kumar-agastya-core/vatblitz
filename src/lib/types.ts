@@ -59,6 +59,10 @@ export type AnalyticsData = {
     booked: number;
     skipped: number;
     failed: number;
+    /** § "Claude calls per 100 vouchers" — the one graph the target-solution
+     * doc says proves the tiering design is working: 100 when every voucher
+     * still needs Claude, trending toward 0 as booking_patterns builds up. */
+    claudeCallsPer100: number | null;
   }>;
   byClient: Array<{
     clientId: string;

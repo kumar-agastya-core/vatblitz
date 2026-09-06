@@ -803,6 +803,9 @@ export const en: Dictionary = {
       avgCost: "Avg. cost per voucher (USD)",
     },
     dailyChartTitle: "Vouchers per day by outcome",
+    claudeShareChartTitle: "Claude calls per 100 vouchers",
+    claudeShareChartDescription:
+      "Should trend down over time as Tier A/B (the pattern cache) books more vouchers without Claude.",
     outcomeLabels: {
       booked: "Booked",
       skipped: "Skipped",

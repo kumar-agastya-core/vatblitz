@@ -3,7 +3,17 @@ import { createFileRoute, Link } from "@tanstack/react-router";
 import { useServerFn } from "@tanstack/react-start";
 import { useState } from "react";
 import { AlertTriangle } from "lucide-react";
-import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
+import {
+  Bar,
+  BarChart,
+  CartesianGrid,
+  Line,
+  LineChart,
+  ResponsiveContainer,
+  Tooltip,
+  XAxis,
+  YAxis,
+} from "recharts";
 
 import { EmptyState, PageHeader } from "@/components/page-header";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -159,6 +169,46 @@ function AnalyticsPage() {
                   <span className="inline-block h-2.5 w-2.5 rounded-sm bg-destructive" />{" "}
                   {t("analytics.outcomeLabels.failed")}
                 </span>
+              </div>
+            </CardContent>
+          </Card>
+
+          <Card className="mt-6">
+            <CardHeader>
+              <CardTitle className="text-base">{t("analytics.claudeShareChartTitle")}</CardTitle>
+              <p className="text-sm text-muted-foreground">
+                {t("analytics.claudeShareChartDescription")}
+              </p>
+            </CardHeader>
+            <CardContent>
+              <div className="h-56">
+                <ResponsiveContainer width="100%" height="100%">
+                  <LineChart data={data.daily}>
+                    <CartesianGrid strokeDasharray="3 3" className="stroke-border" />
+                    <XAxis
+                      dataKey="date"
+                      tickFormatter={(d: string) => d.slice(8, 10) + "." + d.slice(5, 7)}
+                      className="text-xs"
+                    />
+                    <YAxis domain={[0, 100]} allowDecimals={false} className="text-xs" />
+                    <Tooltip
+                      formatter={(value) =>
+                        value == null
+                          ? [t("common.none"), ""]
+                          : [`${String(value)}%`, t("analytics.claudeShareChartTitle")]
+                      }
+                      labelFormatter={(d) => t("analytics.dayLabel", { day: String(d) })}
+                    />
+                    <Line
+                      type="monotone"
+                      dataKey="claudeCallsPer100"
+                      stroke="var(--color-primary)"
+                      strokeWidth={2}
+                      dot={false}
+                      connectNulls
+                    />
+                  </LineChart>
+                </ResponsiveContainer>
               </div>
             </CardContent>
           </Card>

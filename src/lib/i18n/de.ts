@@ -807,6 +807,9 @@ export const de = {
       avgCost: "Ø Kosten pro Beleg (USD)",
     },
     dailyChartTitle: "Belege pro Tag nach Ergebnis",
+    claudeShareChartTitle: "Claude-Aufrufe pro 100 Belege",
+    claudeShareChartDescription:
+      "Sollte mit der Zeit sinken, sobald Tier A/B (Muster-Cache) mehr Belege ohne Claude bucht.",
     outcomeLabels: {
       booked: "Gebucht",
       skipped: "Übersprungen",
