@@ -27,6 +27,15 @@ export class LexwareVoucherLockedError extends Error {
   }
 }
 
+// The 1.1s throttle above only paces calls *within* one sequential caller —
+// it can't stop two overlapping requests (e.g. a scheduled run and a manual
+// approval landing at the same time, or several approve-clicks fired in a
+// row) from together bursting past the real 2 req/sec limit. Rather than
+// try to build a cross-request global limiter, treat a 429 as the
+// self-correcting transient it actually is: back off and retry a few times
+// (honoring Retry-After if Lexware sends one) before giving up for real.
+const RATE_LIMIT_MAX_RETRIES = 4;
+
 async function lexwareFetch<T>(
   apiKey: string,
   path: string,
@@ -38,16 +47,36 @@ async function lexwareFetch<T>(
     lockedVoucherId?: string;
   },
 ): Promise<T> {
-  await throttle();
-  const res = await fetch(`${LEXWARE_API_BASE}${path}`, {
-    method: init?.method ?? "GET",
-    headers: {
-      Authorization: `Bearer ${apiKey}`,
-      Accept: init?.accept ?? "application/json",
-      ...(init?.body ? { "Content-Type": "application/json" } : {}),
-    },
-    ...(init?.body ? { body: JSON.stringify(init.body) } : {}),
-  });
+  let attempt = 0;
+  for (;;) {
+    await throttle();
+    const res = await fetch(`${LEXWARE_API_BASE}${path}`, {
+      method: init?.method ?? "GET",
+      headers: {
+        Authorization: `Bearer ${apiKey}`,
+        Accept: init?.accept ?? "application/json",
+        ...(init?.body ? { "Content-Type": "application/json" } : {}),
+      },
+      ...(init?.body ? { body: JSON.stringify(init.body) } : {}),
+    });
+    if (res.status === 429 && attempt < RATE_LIMIT_MAX_RETRIES) {
+      const retryAfterHeader = Number(res.headers.get("retry-after"));
+      const waitMs =
+        Number.isFinite(retryAfterHeader) && retryAfterHeader > 0
+          ? retryAfterHeader * 1000
+          : 1000 * 2 ** attempt; // 1s, 2s, 4s, 8s
+      attempt += 1;
+      await new Promise((resolve) => setTimeout(resolve, waitMs));
+      continue;
+    }
+    return handleLexwareResponse<T>(res, init);
+  }
+}
+
+async function handleLexwareResponse<T>(
+  res: Response,
+  init?: { on403?: "invalid_key" | "locked"; lockedVoucherId?: string },
+): Promise<T> {
   if (!res.ok) {
     const body = await res.text().catch(() => "");
     if (res.status === 403 && init?.on403 === "locked") {
