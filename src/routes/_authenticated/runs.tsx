@@ -1,10 +1,12 @@
-import { useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { createFileRoute } from "@tanstack/react-router";
 import { useServerFn } from "@tanstack/react-start";
 import { useState } from "react";
+import { toast } from "sonner";
 
 import { EmptyState, PageHeader } from "@/components/page-header";
 import { OutcomeBadge, RunStatusBadge, TierBadge } from "@/components/status-badges";
+import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import {
   Select,
@@ -27,7 +29,7 @@ import { APP_NAME } from "@/lib/constants";
 import { listClients } from "@/lib/clients.functions";
 import { formatDateTime, formatDuration, formatEur, formatNumber } from "@/lib/format";
 import { useT } from "@/lib/i18n/use-translation";
-import { listRunItems, listRuns } from "@/lib/runs.functions";
+import { listRunItems, listRuns, resetPermanentlyFailedItem } from "@/lib/runs.functions";
 
 export const Route = createFileRoute("/_authenticated/runs")({
   head: () => ({
@@ -45,12 +47,29 @@ const RUN_STATUS_VALUES = ["running", "completed", "completed_with_errors", "fai
 
 function RunsPage() {
   const { t } = useT();
+  const queryClient = useQueryClient();
   const fetchRuns = useServerFn(listRuns);
   const fetchItems = useServerFn(listRunItems);
   const fetchClients = useServerFn(listClients);
+  const resetItem = useServerFn(resetPermanentlyFailedItem);
 
   const [clientFilter, setClientFilter] = useState<string>("all");
   const [statusFilter, setStatusFilter] = useState<string>("all");
+
+  const resetMutation = useMutation({
+    mutationFn: async (itemId: string) => {
+      const result = await resetItem({ data: { itemId } });
+      if (!result.ok) throw new Error("Reset failed");
+      return result;
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["run-items", clientFilter] });
+      toast.success(t("runs.toasts.resetDone"));
+    },
+    onError: () => {
+      toast.error(t("runs.toasts.resetFailed"));
+    },
+  });
 
   const { data: clients } = useQuery({
     queryKey: ["clients"],
@@ -209,7 +228,19 @@ function RunsPage() {
                         <TierBadge value={item.classification_tier} />
                       </TableCell>
                       <TableCell>
-                        <OutcomeBadge value={item.outcome} />
+                        <div className="flex items-center gap-2">
+                          <OutcomeBadge value={item.outcome} />
+                          {item.outcome === "permanently_failed" && item.voucher_id ? (
+                            <Button
+                              variant="outline"
+                              size="sm"
+                              disabled={resetMutation.isPending && resetMutation.variables === item.id}
+                              onClick={() => resetMutation.mutate(item.id)}
+                            >
+                              {t("runs.itemsTable.reset")}
+                            </Button>
+                          ) : null}
+                        </div>
                         {item.error_detail ? (
                           <p
                             className="mt-1 max-w-[220px] truncate text-xs text-muted-foreground"
