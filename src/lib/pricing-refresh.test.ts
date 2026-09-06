@@ -35,10 +35,20 @@ const GEMINI_PRO_EXCERPT = `<h2 id="gemini-2.5-pro" data-text="Gemini 2.5 Pro" t
 </table></section>
 <section><h3 id="batch_12" data-text="Batch" tabindex="-1">Batch</h3><table class="pricing-table">`;
 
-describe("parseAnthropicPricing (real page excerpt)", () => {
-  const result = parseAnthropicPricing(ANTHROPIC_TABLE_EXCERPT);
+// Stand-in for the live GET /v1/models response — a real account's model
+// list, name-matched against the pricing table exactly the way
+// refreshAllModelPricing does it (no hardcoded name list in the parser).
+const CLAUDE_NAME_TO_ID = new Map<string, string>([
+  ["claude fable 5", "claude-fable-5"],
+  ["claude opus 5", "claude-opus-5"],
+  ["claude sonnet 5", "claude-sonnet-5"],
+  ["claude haiku 4.5", "claude-haiku-4-5-20251001"],
+]);
 
-  it("finds every model this app has a confirmed real ID for", () => {
+describe("parseAnthropicPricing (real page excerpt)", () => {
+  const result = parseAnthropicPricing(ANTHROPIC_TABLE_EXCERPT, CLAUDE_NAME_TO_ID);
+
+  it("finds every model present in both the live model list and the pricing table", () => {
     expect(result.size).toBe(4);
   });
   it("gets claude-fable-5's base input and output price right", () => {
@@ -53,31 +63,35 @@ describe("parseAnthropicPricing (real page excerpt)", () => {
   it("gets claude-haiku-4-5-20251001 right", () => {
     expect(result.get("claude-haiku-4-5-20251001")).toEqual({ input: 1, output: 5 });
   });
-  it("skips rows with no confirmed real model ID (e.g. the retired Opus 4 row) rather than guessing", () => {
-    expect(result.size).toBe(4); // Opus 4's row is present in the excerpt but has no mapped ID
+  it("skips rows with no match in the live model list (e.g. the retired Opus 4 row, or Mythos which this account can't call) rather than guessing", () => {
+    expect(result.size).toBe(4); // Opus 4 and both Mythos rows are present in the excerpt but unmapped
   });
   it("never throws on unrelated/malformed HTML", () => {
-    expect(() => parseAnthropicPricing("<html>nothing here</html>")).not.toThrow();
-    expect(parseAnthropicPricing("").size).toBe(0);
+    expect(() =>
+      parseAnthropicPricing("<html>nothing here</html>", CLAUDE_NAME_TO_ID),
+    ).not.toThrow();
+    expect(parseAnthropicPricing("", CLAUDE_NAME_TO_ID).size).toBe(0);
   });
 });
 
+const GEMINI_MODEL_IDS = ["gemini-2.5-flash", "gemini-2.5-pro", "gemini-2.5-flash-lite"];
+
 describe("parseGeminiPricing (real page excerpts)", () => {
   it("gets gemini-2.5-flash's paid-tier input/output right, ignoring the free-tier column", () => {
-    const result = parseGeminiPricing(GEMINI_FLASH_EXCERPT);
+    const result = parseGeminiPricing(GEMINI_FLASH_EXCERPT, GEMINI_MODEL_IDS);
     expect(result.get("gemini-2.5-flash")).toEqual({ input: 0.3, output: 2.5 });
   });
   it("gets gemini-2.5-pro right, taking the first (<=200k) tier of a multi-tier price", () => {
-    const result = parseGeminiPricing(GEMINI_PRO_EXCERPT);
+    const result = parseGeminiPricing(GEMINI_PRO_EXCERPT, GEMINI_MODEL_IDS);
     expect(result.get("gemini-2.5-pro")).toEqual({ input: 1.25, output: 10 });
   });
   it("finds nothing for a model whose anchor isn't present, without throwing", () => {
-    const result = parseGeminiPricing(GEMINI_FLASH_EXCERPT);
+    const result = parseGeminiPricing(GEMINI_FLASH_EXCERPT, GEMINI_MODEL_IDS);
     expect(result.has("gemini-2.5-pro")).toBe(false);
     expect(result.size).toBe(1);
   });
   it("never throws on unrelated/malformed HTML", () => {
-    expect(() => parseGeminiPricing("<html>nothing here</html>")).not.toThrow();
-    expect(parseGeminiPricing("").size).toBe(0);
+    expect(() => parseGeminiPricing("<html>nothing here</html>", GEMINI_MODEL_IDS)).not.toThrow();
+    expect(parseGeminiPricing("", GEMINI_MODEL_IDS).size).toBe(0);
   });
 });

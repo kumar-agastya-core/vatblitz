@@ -9,6 +9,8 @@
 // Settings rather than silently wrong.
 import { listModelPricing, upsertModelPricing } from "./data/ai-pricing";
 import { updatePricingRefreshStatus } from "./data/admin";
+import { listAvailableModels, resolveAnthropicApiKey } from "./anthropic.server";
+import { listGeminiModels, resolveGeminiApiKey } from "./gemini.server";
 import type { Database } from "@/integrations/supabase/types";
 import type { SupabaseClient } from "@supabase/supabase-js";
 
@@ -17,22 +19,19 @@ type DB = SupabaseClient<Database>;
 const ANTHROPIC_PRICING_URL = "https://platform.claude.com/docs/en/about-claude/pricing";
 const GEMINI_PRICING_URL = "https://ai.google.dev/gemini-api/docs/pricing";
 
-// Real, confirmed model IDs only (from Anthropic's actual API and this
-// session's own environment) — mapped to the friendly names the pricing
-// page's table uses. Deliberately not guessing IDs for every row on the
-// page (e.g. "Claude Opus 4.8"'s exact API string isn't confirmed here) —
-// an unmapped row is just skipped, not fabricated.
-const CLAUDE_FRIENDLY_TO_ID: Record<string, string> = {
-  "Claude Fable 5": "claude-fable-5",
-  "Claude Opus 5": "claude-opus-5",
-  "Claude Sonnet 5": "claude-sonnet-5",
-  "Claude Haiku 4.5": "claude-haiku-4-5-20251001",
-};
-
-// Real Gemini model IDs worth pricing (whatever the live model picker in
-// Settings might offer) — matched directly against the page's own
-// `<h2 id="...">` anchors, which use the exact API model ID.
-const GEMINI_MODEL_IDS = ["gemini-2.5-flash", "gemini-2.5-pro", "gemini-2.5-flash-lite"];
+/** Builds a friendly-name -> real API model ID map from the live
+ * GET /v1/models list (Anthropic's own display_name field, which matches
+ * the pricing table's row names) rather than a hardcoded list of the few
+ * models this app happens to use today — this way every model actually
+ * available on the configured key gets priced, including ones added to
+ * the account/pricing page later, with zero manual updates here. A row on
+ * the pricing page with no match in this map (e.g. a model this account
+ * doesn't have access to) is just skipped, never fabricated. */
+function claudeNameToIdMap(models: { id: string; displayName: string }[]): Map<string, string> {
+  const map = new Map<string, string>();
+  for (const m of models) map.set(m.displayName.trim().toLowerCase(), m.id);
+  return map;
+}
 
 function stripTags(html: string): string {
   return html
@@ -51,8 +50,12 @@ export type ParsedPricing = Map<string, { input: number; output: number }>;
 /** Parses Anthropic's real pricing table: <table><thead>...Base input
  * tokens...</thead><tbody><tr><td>Model name</td><td>base input</td>
  * <td>5m write</td><td>1h write</td><td>cache hit</td><td>output</td>
- * </tr>...</tbody></table>. Verified against the real live page. */
-export function parseAnthropicPricing(html: string): ParsedPricing {
+ * </tr>...</tbody></table>. Verified against the real live page.
+ * `nameToId` maps the table's own friendly names (lowercased) to real API
+ * model IDs — build it from the live /v1/models list, not a hardcoded
+ * guess, so every model the account actually has gets priced. A row whose
+ * name isn't in the map is skipped, never fabricated. */
+export function parseAnthropicPricing(html: string, nameToId: Map<string, string>): ParsedPricing {
   const result: ParsedPricing = new Map();
   const tableMatch =
     /<table><thead><tr><th>Model<\/th><th>Base input tokens<\/th>.*?<\/table>/s.exec(html);
@@ -64,7 +67,7 @@ export function parseAnthropicPricing(html: string): ParsedPricing {
     const name = stripTags(cells[0]!)
       .replace(/\s*\([^)]*\)\s*$/, "")
       .trim();
-    const id = CLAUDE_FRIENDLY_TO_ID[name];
+    const id = nameToId.get(name.toLowerCase());
     if (!id) continue;
     const input = firstDollarAmount(stripTags(cells[1]!));
     const output = firstDollarAmount(stripTags(cells[5]!));
@@ -79,10 +82,13 @@ export function parseAnthropicPricing(html: string): ParsedPricing {
  * "Standard" pricing-table with "Input price"/"Output price" rows, each
  * with a Free-Tier cell and a Paid-Tier cell — the Paid-Tier cell's first
  * dollar figure is the one that matters here. Verified against the real
- * live page for gemini-2.5-flash and gemini-2.5-pro. */
-export function parseGeminiPricing(html: string): ParsedPricing {
+ * live page for gemini-2.5-flash and gemini-2.5-pro. `modelIds` should be
+ * the real, live model list for the configured key (not a hardcoded
+ * handful) — a model with no matching anchor on the page (no public
+ * per-token price, e.g. an embedding model) is just skipped. */
+export function parseGeminiPricing(html: string, modelIds: string[]): ParsedPricing {
   const result: ParsedPricing = new Map();
-  for (const modelId of GEMINI_MODEL_IDS) {
+  for (const modelId of modelIds) {
     const anchor = new RegExp(`<h2 id="${modelId}"[^>]*>.*?<\\/h2>`, "s").exec(html);
     if (!anchor) continue;
     const rest = html.slice(anchor.index + anchor[0].length);
@@ -118,13 +124,19 @@ export async function refreshAllModelPricing(supabase: DB): Promise<PricingRefre
 
   let claudePricing: ParsedPricing = new Map();
   try {
-    const res = await fetch(ANTHROPIC_PRICING_URL, { headers: { "user-agent": "Mozilla/5.0" } });
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    claudePricing = parseAnthropicPricing(await res.text());
-    const expected = Object.keys(CLAUDE_FRIENDLY_TO_ID).length;
-    notes.push(`Claude: ${claudePricing.size}/${expected} Modelle aktualisiert`);
-    if (claudePricing.size > 0) anyOk = true;
-    if (claudePricing.size < expected) anyFail = true;
+    const anthropicKey = await resolveAnthropicApiKey(supabase);
+    if (!anthropicKey) {
+      notes.push("Claude: kein API-Schlüssel hinterlegt, übersprungen");
+    } else {
+      const liveModels = await listAvailableModels(anthropicKey);
+      const nameToId = claudeNameToIdMap(liveModels);
+      const res = await fetch(ANTHROPIC_PRICING_URL, { headers: { "user-agent": "Mozilla/5.0" } });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      claudePricing = parseAnthropicPricing(await res.text(), nameToId);
+      notes.push(`Claude: ${claudePricing.size}/${liveModels.length} Modelle aktualisiert`);
+      if (claudePricing.size > 0) anyOk = true;
+      if (claudePricing.size < liveModels.length) anyFail = true;
+    }
   } catch (e) {
     notes.push(`Claude: Abruf fehlgeschlagen (${e instanceof Error ? e.message : String(e)})`);
     anyFail = true;
@@ -132,12 +144,19 @@ export async function refreshAllModelPricing(supabase: DB): Promise<PricingRefre
 
   let geminiPricing: ParsedPricing = new Map();
   try {
-    const res = await fetch(GEMINI_PRICING_URL, { headers: { "user-agent": "Mozilla/5.0" } });
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    geminiPricing = parseGeminiPricing(await res.text());
-    notes.push(`Gemini: ${geminiPricing.size}/${GEMINI_MODEL_IDS.length} Modelle aktualisiert`);
-    if (geminiPricing.size > 0) anyOk = true;
-    if (geminiPricing.size < GEMINI_MODEL_IDS.length) anyFail = true;
+    const geminiKey = await resolveGeminiApiKey(supabase);
+    if (!geminiKey) {
+      notes.push("Gemini: kein API-Schlüssel hinterlegt, übersprungen");
+    } else {
+      const liveModels = await listGeminiModels(geminiKey);
+      const modelIds = liveModels.map((m) => m.id);
+      const res = await fetch(GEMINI_PRICING_URL, { headers: { "user-agent": "Mozilla/5.0" } });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      geminiPricing = parseGeminiPricing(await res.text(), modelIds);
+      notes.push(`Gemini: ${geminiPricing.size}/${modelIds.length} Modelle aktualisiert`);
+      if (geminiPricing.size > 0) anyOk = true;
+      if (geminiPricing.size < modelIds.length) anyFail = true;
+    }
   } catch (e) {
     notes.push(`Gemini: Abruf fehlgeschlagen (${e instanceof Error ? e.message : String(e)})`);
     anyFail = true;
