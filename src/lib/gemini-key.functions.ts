@@ -72,7 +72,7 @@ export const saveGeminiApiKey = createServerFn({ method: "POST" })
     if (status === "failed") throw new Error(`Schlüssel ungültig: ${errorMessage}`);
 
 
-    const encrypted = await encryptSecret(data.apiKey);
+    const encrypted = await encryptSecret(apiKey);
     const { error } = await upsertGeminiKey(supabase, {
       encryptedKey: encrypted,
       lastVerifiedAt: new Date().toISOString(),
