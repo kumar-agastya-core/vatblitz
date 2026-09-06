@@ -55,22 +55,22 @@ export const saveGeminiApiKey = createServerFn({ method: "POST" })
       .object({ apiKey: z.string().transform((v) => v.trim()).pipe(z.string().min(8)) })
       .parse(input),
   )
-  .handler(async ({ data, context }) => {
+  .handler(async ({ data, context }): Promise<{ ok: boolean; error: string | null }> => {
     const { supabase } = context;
     const apiKey = data.apiKey.trim();
-    let status: "ok" | "failed" = "ok";
-    let errorMessage: string | null = null;
     try {
       await listGeminiModels(apiKey);
     } catch (error) {
-      status = "failed";
       const raw = error instanceof Error ? error.message : "Unbekannter Fehler";
-      errorMessage = /API key not valid|API_KEY_INVALID|\b400\b/.test(raw)
+      const message = /API key not valid|API_KEY_INVALID|\b400\b/.test(raw)
         ? "Google hat den Schlüssel abgelehnt. Bitte im Google AI Studio einen Gemini-API-Schlüssel (beginnt mit \u201eAIza\u201c) erstellen, die Generative Language API im zugehörigen Projekt aktivieren und den Schlüssel vollständig ohne Leerzeichen einfügen."
-        : raw;
+        : /\b403\b|PERMISSION_DENIED|SERVICE_DISABLED/.test(raw)
+          ? "Google verweigert den Zugriff: Die Generative Language API ist im Projekt des Schlüssels nicht aktiviert oder der Schlüssel ist eingeschränkt (API-/Referrer-Beschränkungen)."
+          : raw;
+      // Returned, not thrown: an invalid key is normal user input, and a
+      // thrown server-function error blanks the Settings page.
+      return { ok: false, error: message };
     }
-    if (status === "failed") throw new Error(`Schlüssel ungültig: ${errorMessage}`);
-
 
     const encrypted = await encryptSecret(apiKey);
     const { error } = await upsertGeminiKey(supabase, {
@@ -79,13 +79,13 @@ export const saveGeminiApiKey = createServerFn({ method: "POST" })
       lastVerifyStatus: "ok",
       lastVerifyError: null,
     });
-    if (error) throw new Error(error.message);
+    if (error) return { ok: false, error: error.message };
     await writeAudit(supabase, {
       actor: actorFromClaims(context.claims),
       action: "gemini_key_rotated",
       detail: null,
     });
-    return { ok: true };
+    return { ok: true, error: null };
   });
 
 export type GeminiKeyTestResult = {

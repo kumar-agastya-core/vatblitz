@@ -181,7 +181,11 @@ function SettingsPage() {
     if (!apiKey) return;
     setGeminiKeyBusy(true);
     try {
-      await runSaveGeminiKey({ data: { apiKey } });
+      const result = await runSaveGeminiKey({ data: { apiKey } });
+      if (!result.ok) {
+        toast.error(result.error ?? t("settings.geminiKey.toasts.saveFailed"));
+        return;
+      }
       toast.success(t("settings.geminiKey.toasts.saved"));
       setGeminiKeyInput("");
       await queryClient.invalidateQueries({ queryKey: ["gemini-key-status"] });
