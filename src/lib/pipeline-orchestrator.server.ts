@@ -1345,8 +1345,9 @@ async function processVoucher(ctx: VoucherContext): Promise<void> {
         model: primaryModel(),
       });
       return;
+    } else {
+      throw e;
     }
-    throw e;
   }
 
   let pdfUrl: string | undefined;
