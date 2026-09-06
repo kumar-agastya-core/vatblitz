@@ -63,7 +63,7 @@ export const saveGeminiApiKey = createServerFn({ method: "POST" })
     } catch (error) {
       const raw = error instanceof Error ? error.message : "Unbekannter Fehler";
       const message = /API key not valid|API_KEY_INVALID|\b400\b/.test(raw)
-        ? "Google hat den Schlüssel abgelehnt. Bitte im Google AI Studio einen Gemini-API-Schlüssel (beginnt mit \u201eAIza\u201c) erstellen, die Generative Language API im zugehörigen Projekt aktivieren und den Schlüssel vollständig ohne Leerzeichen einfügen."
+        ? "Google hat den Schlüssel abgelehnt. Bitte im Google AI Studio auf „Copy key“ klicken (die im Dialog angezeigte Zeichenfolge ist gekürzt) und den vollständigen Schlüssel ohne Leerzeichen einfügen. Beide Formate („AIza…“ und „AQ.…“) werden unterstützt; im zugehörigen Google-Projekt muss die Generative Language API aktiviert sein."
         : /\b403\b|PERMISSION_DENIED|SERVICE_DISABLED/.test(raw)
           ? "Google verweigert den Zugriff: Die Generative Language API ist im Projekt des Schlüssels nicht aktiviert oder der Schlüssel ist eingeschränkt (API-/Referrer-Beschränkungen)."
           : raw;
