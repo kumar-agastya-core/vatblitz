@@ -261,6 +261,7 @@ const BOOKING_FAILURE_OUTCOMES = new Set<string>([
   "failed_locked",
   "failed_parse_error",
   "failed_other",
+  "failed_category",
 ]);
 
 export type OrchestratorResult = {
@@ -529,6 +530,7 @@ export async function runPipelineForClient(
             o === "failed_math_check" ||
             o === "failed_locked" ||
             o === "failed_parse_error" ||
+            o === "failed_category" ||
             o === "unsupported_type"
           )
             pdfsFailed++;
@@ -1284,6 +1286,13 @@ async function processVoucher(ctx: VoucherContext): Promise<void> {
       // the local table while we're at it), then fall back to the local
       // lookup, then to "Zu prüfen" so the voucher still gets booked.
       let freshId: string | null = null;
+      // zuPruefenId (client.zu_pruefen_category_id) can be just as stale as
+      // the original categoryId — it's only ever set once, at credential-
+      // save time, and never refreshed after (see syncCategories' own
+      // zu_pruefen self-heal for the same problem elsewhere). Resolve the
+      // *live* "Zu prüfen" id here too instead of trusting that stored
+      // value blindly, so the fallback itself can't be the thing that 406s.
+      let livePruefenId: string = zuPruefenId;
       try {
         const remote = await fetchLexwarePostingCategories(apiKey);
         if (remote.length > 0) {
@@ -1301,6 +1310,8 @@ async function processVoucher(ctx: VoucherContext): Promise<void> {
           );
           const want = (categoryName ?? "").trim().toLowerCase();
           freshId = remote.find((c) => c.name.trim().toLowerCase() === want)?.id ?? null;
+          livePruefenId =
+            remote.find((c) => c.name.trim().toLowerCase() === "zu prüfen")?.id ?? zuPruefenId;
         }
       } catch (syncErr) {
         vlog.warn("book", "Kategorien-Neusynchronisierung fehlgeschlagen", errorDetail(syncErr));
@@ -1311,10 +1322,15 @@ async function processVoucher(ctx: VoucherContext): Promise<void> {
       }
       let retryName = categoryName;
       if (!freshId || freshId === categoryId) {
-        freshId = zuPruefenId;
+        freshId = livePruefenId;
         retryName = "Zu prüfen";
       }
-      if (freshId === categoryId) throw e;
+      // No "if freshId === categoryId, give up" guard here anymore — that
+      // used to skip the retry outright whenever the voucher was already
+      // pointed at a stale zuPruefenId (freshId ending up equal to the
+      // original categoryId in that exact case), instead of trying the
+      // now-live-resolved id. Let the retry actually run; its own try/catch
+      // below is what decides success or a real, visible failure.
 
       vlog.warn("book", `Kategorie-ID veraltet — erneuter Versuch mit "${retryName}"`, {
         staleCategoryId: categoryId,
@@ -1333,7 +1349,34 @@ async function processVoucher(ctx: VoucherContext): Promise<void> {
         isCreditNote,
         zuPruefenCategoryId: zuPruefenId,
       });
-      await updateVoucherFull(apiKey, voucher.id, retryPayload);
+      try {
+        await updateVoucherFull(apiKey, voucher.id, retryPayload);
+      } catch (retryErr) {
+        // Even the live-resolved fallback (including "Zu prüfen" itself)
+        // 406'd — a real, distinct failure mode from the original stale-id
+        // case, so it gets its own outcome instead of falling through to
+        // the generic per-voucher catch as an undifferentiated failed_other.
+        vlog.error(
+          "book",
+          "Wiederholung mit korrigierter Kategorie ebenfalls fehlgeschlagen",
+          errorDetail(retryErr),
+        );
+        pushItem({
+          voucherId: voucher.id,
+          vendorName: inv.vendorName ?? undefined,
+          contactId,
+          categoryId,
+          categoryName,
+          outcome: "failed_category",
+          errorDetail: retryErr instanceof Error ? retryErr.message : String(retryErr),
+          tier: classificationTier,
+          tokensUsed: totalTokensIn + totalTokensOut,
+          inputTokens: totalTokensIn,
+          outputTokens: totalTokensOut,
+          model: primaryModel(),
+        });
+        return;
+      }
       // Repair the caches that produced the stale id.
       await supabase
         .from("booking_patterns")

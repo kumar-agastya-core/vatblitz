@@ -45,6 +45,7 @@ export const reportItemSchema = z.object({
     "blocked_contact",
     "pending_review",
     "permanently_failed",
+    "failed_category",
   ]),
   errorDetail: z.string().optional(),
   blockedReason: z.string().optional(),
@@ -202,9 +203,7 @@ export async function applyPipelineReport(payload: ReportPayload): Promise<{ run
       // something is still left unwritten.
       console.error("run_items bulk insert failed, falling back to per-row:", bulkError.message);
       const results = await Promise.allSettled(rows.map(insertRow));
-      const failures = results.map((r) =>
-        r.status === "rejected" ? String(r.reason) : r.value,
-      );
+      const failures = results.map((r) => (r.status === "rejected" ? String(r.reason) : r.value));
       const unwritten = failures.filter((f): f is string => Boolean(f));
       if (unwritten.length > 0) {
         throw new Error(
@@ -212,7 +211,6 @@ export async function applyPipelineReport(payload: ReportPayload): Promise<{ run
         );
       }
     }
-
   }
 
   for (const pending of payload.pendingContacts) {

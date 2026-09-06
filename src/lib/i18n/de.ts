@@ -1085,6 +1085,7 @@ export const de = {
       pending_review: "Zur Prüfung",
       rejected: "Abgelehnt",
       permanently_failed: "Dauerhaft blockiert",
+      failed_category: "Kategorie-Fehler",
     },
     tier: {
       cache: "Cache",

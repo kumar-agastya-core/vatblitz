@@ -1080,6 +1080,7 @@ export const en: Dictionary = {
       pending_review: "Needs review",
       rejected: "Rejected",
       permanently_failed: "Permanently blocked",
+      failed_category: "Category error",
     },
     tier: {
       cache: "Cache",

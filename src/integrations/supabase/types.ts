@@ -1354,6 +1354,7 @@ export type Database = {
         | "pending_review"
         | "rejected"
         | "permanently_failed"
+        | "failed_category"
       run_status: "running" | "completed" | "completed_with_errors" | "failed"
       staff_role: "owner" | "staff"
       verify_status: "ok" | "failed" | "never_tested"
@@ -1517,6 +1518,7 @@ export const Constants = {
         "pending_review",
         "rejected",
         "permanently_failed",
+        "failed_category",
       ],
       run_status: ["running", "completed", "completed_with_errors", "failed"],
       staff_role: ["owner", "staff"],
