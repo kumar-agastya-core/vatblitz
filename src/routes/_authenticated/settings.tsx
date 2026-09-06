@@ -1,7 +1,7 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { createFileRoute } from "@tanstack/react-router";
 import { useServerFn } from "@tanstack/react-start";
-import { Loader2, Trash2 } from "lucide-react";
+import { CheckCircle2, Loader2, Trash2, XCircle } from "lucide-react";
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
 
@@ -23,8 +23,12 @@ import {
 import { Skeleton } from "@/components/ui/skeleton";
 import { Switch } from "@/components/ui/switch";
 import { getAdminPreferences, updateAdminPreferences } from "@/lib/admin.functions";
-import { getAnthropicKeyStatus, saveAnthropicApiKey } from "@/lib/anthropic-key.functions";
-import { getGeminiKeyStatus, saveGeminiApiKey } from "@/lib/gemini-key.functions";
+import {
+  getAnthropicKeyStatus,
+  saveAnthropicApiKey,
+  testAnthropicKeyNow,
+} from "@/lib/anthropic-key.functions";
+import { getGeminiKeyStatus, saveGeminiApiKey, testGeminiKeyNow } from "@/lib/gemini-key.functions";
 import {
   deleteAiModelPricing,
   listAiModelPricing,
@@ -65,8 +69,10 @@ function SettingsPage() {
   const runDeletePricing = useServerFn(deleteAiModelPricing);
   const fetchAnthropicKeyStatus = useServerFn(getAnthropicKeyStatus);
   const runSaveAnthropicKey = useServerFn(saveAnthropicApiKey);
+  const runTestAnthropicKey = useServerFn(testAnthropicKeyNow);
   const fetchGeminiKeyStatus = useServerFn(getGeminiKeyStatus);
   const runSaveGeminiKey = useServerFn(saveGeminiApiKey);
+  const runTestGeminiKey = useServerFn(testGeminiKeyNow);
 
   const { data: prefs, isLoading } = useQuery({
     queryKey: ["admin-preferences"],
@@ -94,8 +100,22 @@ function SettingsPage() {
 
   const [anthropicKeyInput, setAnthropicKeyInput] = useState("");
   const [anthropicKeyBusy, setAnthropicKeyBusy] = useState(false);
+  const [anthropicTestBusy, setAnthropicTestBusy] = useState(false);
+  const [anthropicTestResult, setAnthropicTestResult] = useState<{
+    ok: boolean;
+    error: string | null;
+    modelCount: number | null;
+    testedAt: string;
+  } | null>(null);
   const [geminiKeyInput, setGeminiKeyInput] = useState("");
   const [geminiKeyBusy, setGeminiKeyBusy] = useState(false);
+  const [geminiTestBusy, setGeminiTestBusy] = useState(false);
+  const [geminiTestResult, setGeminiTestResult] = useState<{
+    ok: boolean;
+    error: string | null;
+    modelCount: number | null;
+    testedAt: string;
+  } | null>(null);
 
   const handleSaveAnthropicKey = async () => {
     const apiKey = anthropicKeyInput.trim();
@@ -130,6 +150,60 @@ function SettingsPage() {
       );
     } finally {
       setGeminiKeyBusy(false);
+    }
+  };
+
+  const handleTestAnthropicKey = async () => {
+    setAnthropicTestBusy(true);
+    setAnthropicTestResult(null);
+    try {
+      const result = await runTestAnthropicKey();
+      setAnthropicTestResult(result);
+      if (result.ok) {
+        toast.success(t("settings.anthropicKey.toasts.testOk", { count: result.modelCount ?? 0 }));
+      } else {
+        toast.error(result.error ?? t("settings.anthropicKey.toasts.testFailed"));
+      }
+      await queryClient.invalidateQueries({ queryKey: ["anthropic-key-status"] });
+    } catch (error) {
+      const message =
+        error instanceof Error ? error.message : t("settings.anthropicKey.toasts.testFailed");
+      setAnthropicTestResult({
+        ok: false,
+        error: message,
+        modelCount: null,
+        testedAt: new Date().toISOString(),
+      });
+      toast.error(message);
+    } finally {
+      setAnthropicTestBusy(false);
+    }
+  };
+
+  const handleTestGeminiKey = async () => {
+    setGeminiTestBusy(true);
+    setGeminiTestResult(null);
+    try {
+      const result = await runTestGeminiKey();
+      setGeminiTestResult(result);
+      if (result.ok) {
+        toast.success(t("settings.geminiKey.toasts.testOk", { count: result.modelCount ?? 0 }));
+      } else {
+        toast.error(result.error ?? t("settings.geminiKey.toasts.testFailed"));
+      }
+      await queryClient.invalidateQueries({ queryKey: ["gemini-key-status"] });
+    } catch (error) {
+      const message =
+        error instanceof Error ? error.message : t("settings.geminiKey.toasts.testFailed");
+      setGeminiTestResult({
+        ok: false,
+        error: message,
+        modelCount: null,
+        testedAt: new Date().toISOString(),
+      });
+      toast.error(message);
+    } finally {
+      setGeminiTestBusy(false);
     }
   };
 
@@ -397,7 +471,7 @@ function SettingsPage() {
             </p>
           </CardHeader>
           <CardContent className="space-y-4">
-            <div className="flex items-center gap-3">
+            <div className="flex flex-wrap items-center gap-3">
               {anthropicKeyStatus?.maskedKey ? (
                 <>
                   <span className="font-mono text-sm">{anthropicKeyStatus.maskedKey}</span>
@@ -416,6 +490,18 @@ function SettingsPage() {
               ) : (
                 <Badge variant="destructive">{t("settings.anthropicKey.notConfigured")}</Badge>
               )}
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() => void handleTestAnthropicKey()}
+                disabled={
+                  anthropicTestBusy ||
+                  (!anthropicKeyStatus?.maskedKey && !anthropicKeyStatus?.envFallbackOnly)
+                }
+              >
+                {anthropicTestBusy && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
+                {t("settings.anthropicKey.testNow")}
+              </Button>
             </div>
             {anthropicKeyStatus?.lastVerifiedAt && (
               <p className="text-xs text-muted-foreground">
@@ -423,6 +509,36 @@ function SettingsPage() {
                   when: formatDateTime(anthropicKeyStatus.lastVerifiedAt),
                 })}
               </p>
+            )}
+            {anthropicTestResult && (
+              <div
+                className={`flex items-start gap-2 rounded-lg border p-3 text-sm ${
+                  anthropicTestResult.ok
+                    ? "border-success/30 bg-success/10 text-success"
+                    : "border-destructive/30 bg-destructive/10 text-destructive"
+                }`}
+              >
+                {anthropicTestResult.ok ? (
+                  <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0" />
+                ) : (
+                  <XCircle className="mt-0.5 h-4 w-4 shrink-0" />
+                )}
+                <div>
+                  <p className="font-medium">
+                    {anthropicTestResult.ok
+                      ? t("settings.anthropicKey.testResultOk", {
+                          count: anthropicTestResult.modelCount ?? 0,
+                        })
+                      : t("settings.anthropicKey.testResultFailed")}
+                  </p>
+                  {anthropicTestResult.error && <p className="mt-1">{anthropicTestResult.error}</p>}
+                  <p className="mt-1 text-xs opacity-80">
+                    {t("settings.anthropicKey.testedAt", {
+                      when: formatDateTime(anthropicTestResult.testedAt),
+                    })}
+                  </p>
+                </div>
+              </div>
             )}
             <div className="flex gap-2">
               <Input
@@ -451,7 +567,7 @@ function SettingsPage() {
             <p className="text-sm text-muted-foreground">{t("settings.geminiKey.description")}</p>
           </CardHeader>
           <CardContent className="space-y-4">
-            <div className="flex items-center gap-3">
+            <div className="flex flex-wrap items-center gap-3">
               {geminiKeyStatus?.maskedKey ? (
                 <>
                   <span className="font-mono text-sm">{geminiKeyStatus.maskedKey}</span>
@@ -468,6 +584,18 @@ function SettingsPage() {
               ) : (
                 <Badge variant="destructive">{t("settings.geminiKey.notConfigured")}</Badge>
               )}
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() => void handleTestGeminiKey()}
+                disabled={
+                  geminiTestBusy ||
+                  (!geminiKeyStatus?.maskedKey && !geminiKeyStatus?.envFallbackOnly)
+                }
+              >
+                {geminiTestBusy && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
+                {t("settings.geminiKey.testNow")}
+              </Button>
             </div>
             {geminiKeyStatus?.lastVerifiedAt && (
               <p className="text-xs text-muted-foreground">
@@ -475,6 +603,36 @@ function SettingsPage() {
                   when: formatDateTime(geminiKeyStatus.lastVerifiedAt),
                 })}
               </p>
+            )}
+            {geminiTestResult && (
+              <div
+                className={`flex items-start gap-2 rounded-lg border p-3 text-sm ${
+                  geminiTestResult.ok
+                    ? "border-success/30 bg-success/10 text-success"
+                    : "border-destructive/30 bg-destructive/10 text-destructive"
+                }`}
+              >
+                {geminiTestResult.ok ? (
+                  <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0" />
+                ) : (
+                  <XCircle className="mt-0.5 h-4 w-4 shrink-0" />
+                )}
+                <div>
+                  <p className="font-medium">
+                    {geminiTestResult.ok
+                      ? t("settings.geminiKey.testResultOk", {
+                          count: geminiTestResult.modelCount ?? 0,
+                        })
+                      : t("settings.geminiKey.testResultFailed")}
+                  </p>
+                  {geminiTestResult.error && <p className="mt-1">{geminiTestResult.error}</p>}
+                  <p className="mt-1 text-xs opacity-80">
+                    {t("settings.geminiKey.testedAt", {
+                      when: formatDateTime(geminiTestResult.testedAt),
+                    })}
+                  </p>
+                </div>
+              </div>
             )}
             <div className="flex gap-2">
               <Input

@@ -3,9 +3,13 @@ import { z } from "zod";
 
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
 import { actorFromClaims, writeAudit } from "./audit.server";
-import { getAnthropicKeyRow, upsertAnthropicKey } from "./data/admin";
+import {
+  getAnthropicKeyRow,
+  updateAnthropicKeyVerification,
+  upsertAnthropicKey,
+} from "./data/admin";
 import { decryptSecret, encryptSecret, maskSecret } from "./crypto.server";
-import { listAvailableModels } from "./anthropic.server";
+import { listAvailableModels, resolveAnthropicApiKey } from "./anthropic.server";
 
 export type AnthropicKeyStatus = {
   maskedKey: string | null;
@@ -81,4 +85,54 @@ export const saveAnthropicApiKey = createServerFn({ method: "POST" })
       detail: null,
     });
     return { ok: true };
+  });
+
+export type AnthropicKeyTestResult = {
+  ok: boolean;
+  error: string | null;
+  modelCount: number | null;
+  testedAt: string;
+};
+
+/** "Jetzt testen" — a real, on-demand call to Anthropic's live /v1/models
+ * right now, not a cached/save-time status. Works whichever way the key is
+ * actually configured (Settings-stored or ANTHROPIC_API_KEY env var), so
+ * an env-only setup gets a real status too instead of never being checked.
+ * Never touches the stored key itself — only the verify fields — so a
+ * failed test can't accidentally look like "no key configured". */
+export const testAnthropicKeyNow = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
+  .handler(async ({ context }): Promise<AnthropicKeyTestResult> => {
+    const { supabase } = context;
+    const testedAt = new Date().toISOString();
+    const apiKey = await resolveAnthropicApiKey(supabase);
+    if (!apiKey) {
+      return {
+        ok: false,
+        error: "Kein Schlüssel hinterlegt (weder Settings noch Umgebungsvariable)",
+        modelCount: null,
+        testedAt,
+      };
+    }
+    let status: "ok" | "failed" = "ok";
+    let errorMessage: string | null = null;
+    let modelCount: number | null = null;
+    try {
+      const models = await listAvailableModels(apiKey);
+      modelCount = models.length;
+    } catch (error) {
+      status = "failed";
+      errorMessage = error instanceof Error ? error.message : "Unbekannter Fehler";
+    }
+    await updateAnthropicKeyVerification(supabase, {
+      lastVerifiedAt: testedAt,
+      lastVerifyStatus: status,
+      lastVerifyError: errorMessage,
+    });
+    await writeAudit(supabase, {
+      actor: actorFromClaims(context.claims),
+      action: "anthropic_key_tested",
+      detail: { status },
+    });
+    return { ok: status === "ok", error: errorMessage, modelCount, testedAt };
   });

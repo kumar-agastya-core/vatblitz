@@ -907,9 +907,16 @@ export const de = {
       lastVerified: "Zuletzt geprüft: {{when}}",
       submit: "Schlüssel speichern",
       hint: "Wird vor dem Speichern gegen die echte Anthropic-API geprüft — ein ungültiger Schlüssel wird abgelehnt, nicht stillschweigend übernommen.",
+      testNow: "Jetzt testen",
+      testResultOk: "Live erreichbar — {{count}} Modell(e) über diesen Schlüssel verfügbar",
+      testResultFailed:
+        "Live-Test fehlgeschlagen — kein Fehler auf unserer Seite, sondern eine echte Antwort von Anthropics API",
+      testedAt: "Getestet: {{when}}",
       toasts: {
         saved: "Schlüssel gespeichert und geprüft",
         saveFailed: "Speichern fehlgeschlagen",
+        testOk: "Live getestet — {{count}} Modell(e) erreichbar",
+        testFailed: "Live-Test fehlgeschlagen",
       },
     },
     geminiKey: {
@@ -923,9 +930,16 @@ export const de = {
       lastVerified: "Zuletzt geprüft: {{when}}",
       submit: "Schlüssel speichern",
       hint: "Wird vor dem Speichern gegen die echte Gemini-API geprüft — ein ungültiger Schlüssel wird abgelehnt, nicht stillschweigend übernommen.",
+      testNow: "Jetzt testen",
+      testResultOk: "Live erreichbar — {{count}} Modell(e) über diesen Schlüssel verfügbar",
+      testResultFailed:
+        "Live-Test fehlgeschlagen — kein Fehler auf unserer Seite, sondern eine echte Antwort von Googles Gemini-API",
+      testedAt: "Getestet: {{when}}",
       toasts: {
         saved: "Schlüssel gespeichert und geprüft",
         saveFailed: "Speichern fehlgeschlagen",
+        testOk: "Live getestet — {{count}} Modell(e) erreichbar",
+        testFailed: "Live-Test fehlgeschlagen",
       },
     },
     aiPricing: {

@@ -903,9 +903,16 @@ export const en: Dictionary = {
       lastVerified: "Last verified: {{when}}",
       submit: "Save key",
       hint: "Checked against the real Anthropic API before saving — an invalid key is rejected, not silently accepted.",
+      testNow: "Test now",
+      testResultOk: "Live and reachable — {{count}} model(s) available on this key",
+      testResultFailed:
+        "Live test failed — not an error on our end, this is a real response from Anthropic's API",
+      testedAt: "Tested: {{when}}",
       toasts: {
         saved: "Key saved and verified",
         saveFailed: "Save failed",
+        testOk: "Tested live — {{count}} model(s) reachable",
+        testFailed: "Live test failed",
       },
     },
     geminiKey: {
@@ -919,9 +926,16 @@ export const en: Dictionary = {
       lastVerified: "Last verified: {{when}}",
       submit: "Save key",
       hint: "Checked against the real Gemini API before saving — an invalid key is rejected, not silently accepted.",
+      testNow: "Test now",
+      testResultOk: "Live and reachable — {{count}} model(s) available on this key",
+      testResultFailed:
+        "Live test failed — not an error on our end, this is a real response from Google's Gemini API",
+      testedAt: "Tested: {{when}}",
       toasts: {
         saved: "Key saved and verified",
         saveFailed: "Save failed",
+        testOk: "Tested live — {{count}} model(s) reachable",
+        testFailed: "Live test failed",
       },
     },
     aiPricing: {

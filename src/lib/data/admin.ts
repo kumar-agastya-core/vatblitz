@@ -57,6 +57,31 @@ export async function upsertAnthropicKey(
   );
 }
 
+/** Updates only the verify fields — used by the "test now" button, which
+ * must never touch anthropic_api_key_encrypted itself: sometimes there's
+ * nothing stored there at all (env-var-only setup) and a live test must
+ * still be able to record its result without silently creating a stored
+ * key where none exists. */
+export async function updateAnthropicKeyVerification(
+  supabase: DB,
+  patch: {
+    lastVerifiedAt: string;
+    lastVerifyStatus: "ok" | "failed";
+    lastVerifyError: string | null;
+  },
+) {
+  return supabase.from("admin_preferences").upsert(
+    {
+      singleton: true,
+      anthropic_key_last_verified_at: patch.lastVerifiedAt,
+      anthropic_key_last_verify_status: patch.lastVerifyStatus,
+      anthropic_key_last_verify_error: patch.lastVerifyError,
+      updated_at: new Date().toISOString(),
+    },
+    { onConflict: "singleton" },
+  );
+}
+
 /** Same pattern as the Anthropic key, for Gemini Flash (Stage 2 extraction —
  * see gemini.server.ts). */
 export async function getGeminiKeyRow(supabase: DB) {
@@ -67,6 +92,27 @@ export async function getGeminiKeyRow(supabase: DB) {
     )
     .eq("singleton", true)
     .maybeSingle();
+}
+
+/** Same as updateAnthropicKeyVerification, for Gemini. */
+export async function updateGeminiKeyVerification(
+  supabase: DB,
+  patch: {
+    lastVerifiedAt: string;
+    lastVerifyStatus: "ok" | "failed";
+    lastVerifyError: string | null;
+  },
+) {
+  return supabase.from("admin_preferences").upsert(
+    {
+      singleton: true,
+      gemini_key_last_verified_at: patch.lastVerifiedAt,
+      gemini_key_last_verify_status: patch.lastVerifyStatus,
+      gemini_key_last_verify_error: patch.lastVerifyError,
+      updated_at: new Date().toISOString(),
+    },
+    { onConflict: "singleton" },
+  );
 }
 
 export async function upsertGeminiKey(

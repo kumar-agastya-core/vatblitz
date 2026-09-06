@@ -3,9 +3,9 @@ import { z } from "zod";
 
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
 import { actorFromClaims, writeAudit } from "./audit.server";
-import { getGeminiKeyRow, upsertGeminiKey } from "./data/admin";
+import { getGeminiKeyRow, updateGeminiKeyVerification, upsertGeminiKey } from "./data/admin";
 import { decryptSecret, encryptSecret, maskSecret } from "./crypto.server";
-import { listGeminiModels } from "./gemini.server";
+import { listGeminiModels, resolveGeminiApiKey } from "./gemini.server";
 
 export type GeminiKeyStatus = {
   maskedKey: string | null;
@@ -77,4 +77,51 @@ export const saveGeminiApiKey = createServerFn({ method: "POST" })
       detail: null,
     });
     return { ok: true };
+  });
+
+export type GeminiKeyTestResult = {
+  ok: boolean;
+  error: string | null;
+  modelCount: number | null;
+  testedAt: string;
+};
+
+/** "Jetzt testen" — a real, on-demand call to Gemini's live /v1beta/models
+ * right now. Same reasoning as testAnthropicKeyNow: works for either
+ * storage path, never touches the stored key itself. */
+export const testGeminiKeyNow = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
+  .handler(async ({ context }): Promise<GeminiKeyTestResult> => {
+    const { supabase } = context;
+    const testedAt = new Date().toISOString();
+    const apiKey = await resolveGeminiApiKey(supabase);
+    if (!apiKey) {
+      return {
+        ok: false,
+        error: "Kein Schlüssel hinterlegt (weder Settings noch Umgebungsvariable)",
+        modelCount: null,
+        testedAt,
+      };
+    }
+    let status: "ok" | "failed" = "ok";
+    let errorMessage: string | null = null;
+    let modelCount: number | null = null;
+    try {
+      const models = await listGeminiModels(apiKey);
+      modelCount = models.length;
+    } catch (error) {
+      status = "failed";
+      errorMessage = error instanceof Error ? error.message : "Unbekannter Fehler";
+    }
+    await updateGeminiKeyVerification(supabase, {
+      lastVerifiedAt: testedAt,
+      lastVerifyStatus: status,
+      lastVerifyError: errorMessage,
+    });
+    await writeAudit(supabase, {
+      actor: actorFromClaims(context.claims),
+      action: "gemini_key_tested",
+      detail: { status },
+    });
+    return { ok: status === "ok", error: errorMessage, modelCount, testedAt };
   });
