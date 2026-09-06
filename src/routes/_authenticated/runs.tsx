@@ -47,12 +47,29 @@ const RUN_STATUS_VALUES = ["running", "completed", "completed_with_errors", "fai
 
 function RunsPage() {
   const { t } = useT();
+  const queryClient = useQueryClient();
   const fetchRuns = useServerFn(listRuns);
   const fetchItems = useServerFn(listRunItems);
   const fetchClients = useServerFn(listClients);
+  const resetItem = useServerFn(resetPermanentlyFailedItem);
 
   const [clientFilter, setClientFilter] = useState<string>("all");
   const [statusFilter, setStatusFilter] = useState<string>("all");
+
+  const resetMutation = useMutation({
+    mutationFn: async (itemId: string) => {
+      const result = await resetItem({ data: { itemId } });
+      if (!result.ok) throw new Error("Reset failed");
+      return result;
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["run-items", clientFilter] });
+      toast.success(t("runs.toasts.resetDone"));
+    },
+    onError: () => {
+      toast.error(t("runs.toasts.resetFailed"));
+    },
+  });
 
   const { data: clients } = useQuery({
     queryKey: ["clients"],
