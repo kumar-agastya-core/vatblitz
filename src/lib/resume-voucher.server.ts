@@ -164,14 +164,83 @@ export async function resumeAndBookVoucher(
   }
   const { ok: mathOk, reason: mathReason } = mathCheck(invCopy);
 
-  // This categoryId came from a run_item stored possibly days/weeks ago —
-  // if the category was since deleted/recreated in Lexware (or just pruned
-  // locally), re-sending it is a guaranteed 406. Check it against our
-  // current local copy right before use and fall back to "Zu prüfen"
-  // instead, same guard as the automated pipeline path.
+  // Stored category UUIDs go stale the moment someone deletes/recreates a
+  // category in Lexware, and a manual approval may run days after the id was
+  // cached — so resolve everything against a LIVE GET /posting-categories
+  // right here, by name, instead of trusting anything stored. The local
+  // mirror is refreshed with the same response so the next run starts clean.
+  let liveCategories: Array<{ id: string; name: string }> = [];
+  try {
+    const remote = await fetchLexwarePostingCategories(apiKey);
+    liveCategories = remote.map((c) => ({ id: c.id, name: c.name }));
+    if (remote.length > 0) {
+      await upsertPostingCategories(
+        supabase,
+        remote.map((c) => ({
+          id: c.id,
+          name: c.name,
+          type: c.type,
+          group_name: c.groupName,
+          split_allowed: c.splitAllowed,
+          contact_required: c.contactRequired,
+          last_synced_at: new Date().toISOString(),
+        })),
+      );
+    }
+  } catch (e) {
+    log.warn("book", "Live-Kategorien konnten nicht geladen werden", errorDetail(e));
+  }
+
+  const byName = (name: string | null | undefined) =>
+    name
+      ? (liveCategories.find((c) => c.name.toLowerCase() === name.trim().toLowerCase()) ?? null)
+      : null;
+
+  // "Zu prüfen" is always taken fresh by name — never the stored client UUID.
+  const freshZuPruefen =
+    byName("Zu prüfen") ??
+    liveCategories.find((c) => c.name.toLowerCase().includes("zu prüfen")) ??
+    null;
+  const effectiveZuPruefenId = freshZuPruefen?.id ?? zuPruefenId;
+  if (freshZuPruefen && freshZuPruefen.id !== zuPruefenId) {
+    log.warn("book", "Gespeicherte 'Zu prüfen'-ID war veraltet — frische ID verwendet", {
+      stored: zuPruefenId,
+      fresh: freshZuPruefen.id,
+    });
+    await supabase
+      .from("clients")
+      .update({ zu_pruefen_category_id: freshZuPruefen.id })
+      .eq("id", clientId);
+  }
+
   let resolvedCategoryId = categoryId;
   let resolvedCategoryName = categoryName;
-  if (categoryId !== zuPruefenId) {
+  if (categoryId === zuPruefenId) {
+    resolvedCategoryId = effectiveZuPruefenId;
+    resolvedCategoryName = freshZuPruefen?.name ?? categoryName;
+  } else if (liveCategories.length > 0) {
+    const liveMatch =
+      liveCategories.find((c) => c.id === categoryId) ?? byName(resolvedCategoryName);
+    if (liveMatch) {
+      if (liveMatch.id !== categoryId) {
+        log.warn("book", `Kategorie-ID veraltet — frische ID für "${liveMatch.name}" verwendet`, {
+          stale: categoryId,
+          fresh: liveMatch.id,
+        });
+      }
+      resolvedCategoryId = liveMatch.id;
+      resolvedCategoryName = liveMatch.name;
+    } else {
+      log.warn(
+        "book",
+        `Kategorie "${categoryName}" existiert nicht mehr in Lexware — Fallback auf Zu prüfen`,
+        { categoryId },
+      );
+      resolvedCategoryId = effectiveZuPruefenId;
+      resolvedCategoryName = "Zu prüfen";
+    }
+  } else {
+    // No live list available — keep the previous local-mirror guard.
     const { data: stillExists } = await getPostingCategoryById(supabase, categoryId);
     if (!stillExists) {
       log.warn(
@@ -179,7 +248,7 @@ export async function resumeAndBookVoucher(
         `Kategorie-ID nicht mehr lokal bekannt (${categoryId}) — Fallback auf Zu prüfen`,
         { categoryId },
       );
-      resolvedCategoryId = zuPruefenId;
+      resolvedCategoryId = effectiveZuPruefenId;
       resolvedCategoryName = "Zu prüfen";
     }
   }
@@ -192,7 +261,7 @@ export async function resumeAndBookVoucher(
     mathOk,
     mathReason,
     isCreditNote,
-    zuPruefenCategoryId: zuPruefenId,
+    zuPruefenCategoryId: effectiveZuPruefenId,
   });
 
   // Debug aid requested for verifying the categoryId sent on this exact PUT
