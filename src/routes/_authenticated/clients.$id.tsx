@@ -79,6 +79,7 @@ import {
   listRuns,
   rebookItem,
   resetPermanentlyFailedItem,
+  clearVoucherAiCache,
   triggerRun,
   updateRunItemCategory,
 } from "@/lib/runs.functions";
@@ -138,7 +139,9 @@ function ClientDetailPage() {
   const runRebookItem = useServerFn(rebookItem);
   const runUpdateItemCategory = useServerFn(updateRunItemCategory);
   const runResetPermanentlyFailed = useServerFn(resetPermanentlyFailedItem);
+  const runClearAiCache = useServerFn(clearVoucherAiCache);
   const [resetBusyId, setResetBusyId] = useState<string | null>(null);
+  const [cacheBusyId, setCacheBusyId] = useState<string | null>(null);
 
   const { data: detail, isLoading } = useQuery({
     queryKey: ["client", id],
@@ -559,6 +562,23 @@ function ClientDetailPage() {
       );
     } finally {
       setResetBusyId(null);
+    }
+  };
+
+  const handleClearAiCache = async (itemId: string) => {
+    setCacheBusyId(itemId);
+    try {
+      await runClearAiCache({ data: { itemId } });
+      toast.success(t("clientDetail.runsSection.itemsTable.cacheCleared"));
+      await invalidateAll();
+    } catch (error) {
+      toast.error(
+        error instanceof Error
+          ? error.message
+          : t("clientDetail.runsSection.itemsTable.cacheClearFailed"),
+      );
+    } finally {
+      setCacheBusyId(null);
     }
   };
 
@@ -1365,6 +1385,21 @@ function ClientDetailPage() {
                           <OutcomeBadge value={item.outcome} />
                         </TableCell>
                         <TableCell onClick={(e) => e.stopPropagation()}>
+                          <div className="flex flex-wrap justify-end gap-2">
+                          {item.outcome.startsWith("failed") ||
+                          item.outcome === "permanently_failed" ? (
+                            <Button
+                              size="sm"
+                              variant="ghost"
+                              disabled={cacheBusyId === item.id}
+                              onClick={() => void handleClearAiCache(item.id)}
+                            >
+                              {cacheBusyId === item.id && (
+                                <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+                              )}
+                              {t("clientDetail.runsSection.itemsTable.clearCache")}
+                            </Button>
+                          ) : null}
                           {item.outcome === "permanently_failed" && (
                             <Button
                               size="sm"
@@ -1378,6 +1413,7 @@ function ClientDetailPage() {
                               {t("clientDetail.runsSection.itemsTable.reset")}
                             </Button>
                           )}
+                          </div>
                         </TableCell>
                       </TableRow>
                     ))}

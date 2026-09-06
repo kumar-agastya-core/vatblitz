@@ -103,7 +103,9 @@ async function handleLexwareResponse<T>(
     // see syncCategories' self-heal for that specific case) surfaces here
     // as a 406 on every single voucher using it, with no other signal.
     // Give a clear, actionable message instead of raw JSON.
-    if (res.status === 406 && body.includes("referenced_category_does_not_exist")) {
+    // Lexware has sent this as 406 and (occasionally) 400/422 — key off the
+    // IssueList i18nKey, not the status code.
+    if (body.includes("referenced_category_does_not_exist")) {
       throw new LexwareCategoryNotFoundError(body);
     }
     throw new Error(`Lexware API-Fehler ${res.status}: ${body.slice(0, 200)}`);

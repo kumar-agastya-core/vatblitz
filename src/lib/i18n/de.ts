@@ -427,6 +427,9 @@ export const de = {
         resetDone:
           "Zurückgesetzt — wird beim nächsten Lauf erneut versucht (frühere Fehlversuche werden ignoriert)",
         resetFailed: "Zurücksetzen fehlgeschlagen",
+        clearCache: "KI-Cache leeren",
+        cacheCleared: "KI-Cache geleert — beim nächsten Lauf wird neu analysiert",
+        cacheClearFailed: "KI-Cache konnte nicht geleert werden",
       },
       openExceptionsNotice: "{{count}} offene Ausnahmen für diesen Mandanten —",
       openExceptionsLink: "zur Ausnahmen-Seite",
