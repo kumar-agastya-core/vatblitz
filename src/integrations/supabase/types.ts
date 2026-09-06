@@ -920,6 +920,60 @@ export type Database = {
           },
         ]
       }
+      pipeline_run_logs: {
+        Row: {
+          client_id: string
+          created_at: string
+          detail: Json | null
+          id: string
+          level: string
+          message: string
+          run_id: string
+          seq: number
+          step: string | null
+          voucher_id: string | null
+        }
+        Insert: {
+          client_id: string
+          created_at?: string
+          detail?: Json | null
+          id?: string
+          level?: string
+          message: string
+          run_id: string
+          seq: number
+          step?: string | null
+          voucher_id?: string | null
+        }
+        Update: {
+          client_id?: string
+          created_at?: string
+          detail?: Json | null
+          id?: string
+          level?: string
+          message?: string
+          run_id?: string
+          seq?: number
+          step?: string | null
+          voucher_id?: string | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "pipeline_run_logs_client_id_fkey"
+            columns: ["client_id"]
+            isOneToOne: false
+            referencedRelation: "clients"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "pipeline_run_logs_run_id_fkey"
+            columns: ["run_id"]
+            isOneToOne: false
+            referencedRelation: "pipeline_runs"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       pipeline_runs: {
         Row: {
           client_id: string
