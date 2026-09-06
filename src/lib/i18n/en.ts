@@ -529,6 +529,8 @@ export const en: Dictionary = {
     step2: {
       description: "Which categories may the automation use for this client?",
       applyTemplate: "Apply “{{label}}” template",
+      selectAll: "Select all",
+      deselectAll: "Deselect all",
       emptyCategories: "No categories yet — sync them later on the Categories page.",
       selectedCount: "{{count}} categories selected",
     },
