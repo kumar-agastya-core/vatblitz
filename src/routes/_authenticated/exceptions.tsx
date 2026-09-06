@@ -326,7 +326,7 @@ function ExceptionsPage() {
         <DialogContent>
           <DialogHeader>
             <DialogTitle>{t("exceptions.dialogs.vat.title")}</DialogTitle>
-            <DialogDescription>
+            <DialogDescription className="whitespace-pre-wrap break-all text-left">
               {t("exceptions.dialogs.vat.description", { summary: vatTarget?.summary ?? "" })}
             </DialogDescription>
           </DialogHeader>
@@ -358,7 +358,7 @@ function ExceptionsPage() {
         <DialogContent>
           <DialogHeader>
             <DialogTitle>{t("exceptions.dialogs.confidence.title")}</DialogTitle>
-            <DialogDescription>
+            <DialogDescription className="whitespace-pre-wrap break-all text-left">
               {t("exceptions.dialogs.confidence.description", {
                 summary: confidenceTarget?.summary ?? "",
               })}
@@ -398,7 +398,9 @@ function ExceptionsPage() {
         <DialogContent>
           <DialogHeader>
             <DialogTitle>{t("exceptions.dialogs.hard.title")}</DialogTitle>
-            <DialogDescription>{hardTarget?.summary}</DialogDescription>
+            <DialogDescription className="whitespace-pre-wrap break-all text-left">
+              {hardTarget?.summary}
+            </DialogDescription>
           </DialogHeader>
           <div className="space-y-2">
             <Label htmlFor="note">{t("exceptions.dialogs.hard.noteLabel")}</Label>
