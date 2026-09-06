@@ -879,6 +879,50 @@ export type Database = {
           },
         ]
       }
+      lexware_contacts: {
+        Row: {
+          client_id: string
+          created_at: string
+          email: string | null
+          id: string
+          name: string | null
+          raw: Json | null
+          synced_at: string
+          type: string | null
+          updated_at: string
+        }
+        Insert: {
+          client_id: string
+          created_at?: string
+          email?: string | null
+          id: string
+          name?: string | null
+          raw?: Json | null
+          synced_at?: string
+          type?: string | null
+          updated_at?: string
+        }
+        Update: {
+          client_id?: string
+          created_at?: string
+          email?: string | null
+          id?: string
+          name?: string | null
+          raw?: Json | null
+          synced_at?: string
+          type?: string | null
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "lexware_contacts_client_id_fkey"
+            columns: ["client_id"]
+            isOneToOne: false
+            referencedRelation: "clients"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       pending_contacts: {
         Row: {
           client_id: string
@@ -1354,6 +1398,7 @@ export type Database = {
         | "pending_review"
         | "rejected"
         | "permanently_failed"
+        | "failed_category"
       run_status: "running" | "completed" | "completed_with_errors" | "failed"
       staff_role: "owner" | "staff"
       verify_status: "ok" | "failed" | "never_tested"
@@ -1517,6 +1562,7 @@ export const Constants = {
         "pending_review",
         "rejected",
         "permanently_failed",
+        "failed_category",
       ],
       run_status: ["running", "completed", "completed_with_errors", "failed"],
       staff_role: ["owner", "staff"],
