@@ -429,8 +429,18 @@ export const en: Dictionary = {
     categoryEditor: {
       emptyTitle: "No categories available",
       emptyDescription: "First sync the booking categories on the Categories page.",
+      description:
+        "By default the AI can pick from every category — no manual enabling needed. Uncheck a box to deliberately exclude that category.",
       usedThisMonth: "{{count}}× this month",
-      selectedCount: "{{count}} selected",
+      selectedCount: "{{count}} of {{total}} active",
+    },
+    categoryRecommendations: {
+      title: "Recommendations",
+      description:
+        "Vendors that repeatedly landed in review — with Claude's own reasoning each time. A real signal of a missing or mismatched category, not a one-off (2+ occurrences shown). If a category is genuinely missing, create it in Lexware first, then sync on the Categories page.",
+      count: "{{count}}× sent to review",
+      lastSeen: "Last: {{when}}",
+      hint: "This list updates itself with every run — nothing to maintain by hand.",
     },
     dialogs: {
       replaceKey: {

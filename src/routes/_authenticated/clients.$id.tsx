@@ -8,6 +8,7 @@ import { toast } from "sonner";
 import { EmptyState, PageHeader } from "@/components/page-header";
 import { RunDebugLog } from "@/components/run-debug-log";
 import { ReviewQueue } from "@/components/review-queue";
+import { CategoryRecommendations } from "@/components/category-recommendations";
 import {
   ClientStatusBadge,
   InvoiceStatusBadge,
@@ -1118,6 +1119,7 @@ function ClientDetailPage() {
         </TabsContent>
 
         <TabsContent value="categories" className="mt-4">
+          <CategoryRecommendations clientId={id} />
           <CategoryEditor
             categories={profileCategories}
             enabledIds={enabledIds}
@@ -1758,12 +1760,20 @@ function CategoryEditor({
   onSave: (ids: string[]) => Promise<void>;
 }) {
   const { t } = useT();
-  const [selected, setSelected] = useState<string[]>(enabledIds);
-  const [saving, setSaving] = useState(false);
+  // enabledIds === [] means "no restriction on file" (every category goes to
+  // the AI) — show that honestly as every box checked, not every box empty,
+  // so this reads as an opt-out list rather than something that must be
+  // filled in before anything works. Saving with everything still checked
+  // is a no-op either way (same as staying empty); only unchecking something
+  // actually narrows what Claude is allowed to pick.
+  const allIds = categories.map((c) => c.id);
+  const [selected, setSelected] = useState<string[]>(enabledIds.length > 0 ? enabledIds : allIds);
 
   useEffect(() => {
-    setSelected(enabledIds);
+    setSelected(enabledIds.length > 0 ? enabledIds : allIds);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [enabledIds]);
+  const [saving, setSaving] = useState(false);
 
   if (categories.length === 0) {
     return (
@@ -1776,7 +1786,12 @@ function CategoryEditor({
 
   return (
     <Card>
-      <CardContent className="pt-6">
+      <CardHeader>
+        <p className="text-sm text-muted-foreground">
+          {t("clientDetail.categoryEditor.description")}
+        </p>
+      </CardHeader>
+      <CardContent className="pt-0">
         <div className="max-h-[28rem] space-y-1 overflow-y-auto pr-2">
           {categories.map((cat) => (
             <label
@@ -1807,7 +1822,10 @@ function CategoryEditor({
         </div>
         <div className="mt-4 flex items-center justify-between">
           <p className="text-xs text-muted-foreground">
-            {t("clientDetail.categoryEditor.selectedCount", { count: selected.length })}
+            {t("clientDetail.categoryEditor.selectedCount", {
+              count: selected.length,
+              total: allIds.length,
+            })}
           </p>
           <Button
             size="sm"

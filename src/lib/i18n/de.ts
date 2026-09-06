@@ -430,8 +430,18 @@ export const de = {
     categoryEditor: {
       emptyTitle: "Keine Kategorien verfügbar",
       emptyDescription: "Synchronisiere zuerst die Buchungskategorien auf der Kategorien-Seite.",
+      description:
+        "Standardmäßig stehen der KI alle Kategorien zur Auswahl — kein manuelles Freischalten nötig. Häkchen hier entfernen, um einzelne Kategorien bewusst auszuschließen.",
       usedThisMonth: "{{count}}× diesen Monat",
-      selectedCount: "{{count}} ausgewählt",
+      selectedCount: "{{count}} von {{total}} aktiv",
+    },
+    categoryRecommendations: {
+      title: "Empfehlungen",
+      description:
+        "Lieferanten, die wiederholt zur Prüfung landen — mit Claudes eigener Begründung. Ein echter Hinweis auf eine fehlende oder unpassende Kategorie, kein einmaliger Ausreißer (mind. 2 Vorkommen). Fehlt tatsächlich eine Kategorie, zuerst in Lexware anlegen und dann auf der Kategorien-Seite synchronisieren.",
+      count: "{{count}}× zur Prüfung",
+      lastSeen: "Zuletzt: {{when}}",
+      hint: "Diese Liste aktualisiert sich automatisch mit jedem Lauf — keine manuelle Pflege nötig.",
     },
     dialogs: {
       replaceKey: {

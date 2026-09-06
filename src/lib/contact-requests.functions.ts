@@ -237,6 +237,66 @@ export const listPendingReviewItems = createServerFn({ method: "GET" })
     return rows ?? [];
   });
 
+export type CategoryRecommendation = {
+  vendorName: string;
+  count: number;
+  lastReason: string | null;
+  lastCategoryName: string | null;
+  lastAt: string;
+};
+
+/** "The AI keeps landing on the same wall for the same vendor" recommendation
+ * feed — every enabled category is already sent to Claude by default (an
+ * empty enabled_category_ids list means "no restriction", not "nothing
+ * allowed"), so this isn't about categories Claude never saw. It's built
+ * entirely from real pending_review rows already on file (Tier D: Claude
+ * genuinely unsure, or low confidence) — grouped by vendor so a real,
+ * recurring pattern surfaces ("this vendor landed in review 4 times, here's
+ * Claude's own reasoning each time") instead of one-off noise. A vendor that
+ * only tripped this once is left out — not a pattern yet, just an outlier.
+ * Creating a missing Lexware category itself stays a human action (Kategorien
+ * page → Lexware) — this only surfaces the evidence, never invents an ID. */
+export const getCategoryRecommendations = createServerFn({ method: "GET" })
+  .middleware([requireSupabaseAuth])
+  .inputValidator((input: unknown) => z.object({ clientId: z.string().uuid() }).parse(input))
+  .handler(async ({ data, context }): Promise<CategoryRecommendation[]> => {
+    const { data: rows, error } = await listRunItems(context.supabase, {
+      clientId: data.clientId,
+      outcome: "pending_review",
+    });
+    if (error) throw new Error(error.message);
+
+    const groups = new Map<string, CategoryRecommendation & { key: string }>();
+    for (const r of rows ?? []) {
+      const vendorName = (r.vendor_name_extracted ?? "").trim() || "Unbekannter Lieferant";
+      const key = vendorName.toLowerCase();
+      const existing = groups.get(key);
+      if (existing) {
+        existing.count += 1;
+        if (r.created_at > existing.lastAt) {
+          existing.lastAt = r.created_at;
+          existing.lastReason = r.blocked_reason;
+          existing.lastCategoryName = r.category_name;
+        }
+      } else {
+        groups.set(key, {
+          key,
+          vendorName,
+          count: 1,
+          lastReason: r.blocked_reason,
+          lastCategoryName: r.category_name,
+          lastAt: r.created_at,
+        });
+      }
+    }
+
+    return [...groups.values()]
+      .filter((g) => g.count >= 2)
+      .sort((a, b) => b.count - a.count)
+      .slice(0, 15)
+      .map(({ key: _key, ...rest }) => rest);
+  });
+
 export const approvePendingReviewItem = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .inputValidator((input: unknown) => z.object({ itemId: z.string().uuid() }).parse(input))
