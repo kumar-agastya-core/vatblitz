@@ -41,7 +41,7 @@ import {
   bumpEnrichmentEvidence,
 } from "@/lib/data/identity";
 import { listPatternsForContact, upsertPattern } from "@/lib/data/booking-patterns";
-import { findBookedDuplicate } from "@/lib/data/runs";
+import { findBookedDuplicate, listRecentOutcomesForVoucher } from "@/lib/data/runs";
 import { decryptSecret } from "@/lib/crypto.server";
 import {
   downloadVoucherFile,
@@ -238,6 +238,20 @@ function parseCategoryJson(
   };
 }
 
+// A voucher that fails the same way N runs in a row (e.g. a stale category
+// or a permanently locked Lexware voucher) gets circuit-broken instead of
+// retried forever — otherwise it re-enters every single run, adding one
+// more failed run_item (and one more open exception) each time, forever,
+// with nothing ever actually fixing it. "Failure" here means a genuine
+// booking failure, not an open/awaiting-decision state like pending_review.
+const CIRCUIT_BREAKER_THRESHOLD = 3;
+const BOOKING_FAILURE_OUTCOMES = new Set<string>([
+  "failed_math_check",
+  "failed_locked",
+  "failed_parse_error",
+  "failed_other",
+]);
+
 export type OrchestratorResult = {
   status: "completed" | "completed_with_errors" | "failed";
   pdfsFound: number;
@@ -427,6 +441,42 @@ export async function runPipelineForClient(
 
   for (const voucher of vouchers) {
     const vlog = log.forVoucher(voucher.id);
+
+    const { data: recentItems } = await listRecentOutcomesForVoucher(
+      supabase,
+      clientId,
+      voucher.id,
+      CIRCUIT_BREAKER_THRESHOLD + 1,
+    );
+    const recentOutcomes = (recentItems ?? []).map((r) => r.outcome);
+    if (recentOutcomes[0] === "permanently_failed") {
+      vlog.info("book", "Bereits dauerhaft blockiert — kein weiterer Versuch");
+      pdfsSkipped++;
+      continue;
+    }
+    let consecutiveFailures = 0;
+    for (const outcome of recentOutcomes) {
+      if (BOOKING_FAILURE_OUTCOMES.has(outcome)) consecutiveFailures++;
+      else break;
+    }
+    if (consecutiveFailures >= CIRCUIT_BREAKER_THRESHOLD) {
+      vlog.error(
+        "book",
+        `${consecutiveFailures}× in Folge fehlgeschlagen — dauerhaft blockiert, bitte manuell in Lexware prüfen`,
+        { consecutiveFailures },
+      );
+      items.push({
+        voucherId: voucher.id,
+        outcome: "permanently_failed",
+        errorDetail: `Nach ${consecutiveFailures} aufeinanderfolgenden Fehlversuchen dauerhaft blockiert`,
+        tokensUsed: 0,
+        inputTokens: 0,
+        outputTokens: 0,
+      });
+      pdfsFailed++;
+      continue;
+    }
+
     try {
       await processVoucher({
         supabase,
@@ -1142,6 +1192,22 @@ async function processVoucher(ctx: VoucherContext): Promise<void> {
       source: "ai",
       flags,
     });
+  }
+
+  // Pattern-cache picks (Tier A/B) can go stale if a category was removed
+  // from posting_categories after the pattern was learned — Claude's own
+  // picks are already constrained to categoryLookup's current keys at parse
+  // time (parseCategoryJson), so this mainly guards Tier A/B. Catching a
+  // categoryId Lexware would 406 on here — falling back to the safe "Zu
+  // prüfen" bucket — beats sending a guaranteed-to-fail PUT.
+  if (categoryId !== zuPruefenId && !categoryLookup.has(categoryId)) {
+    vlog.warn(
+      "category",
+      `Kategorie-ID nicht mehr lokal bekannt (${categoryId}) — Fallback auf Zu prüfen`,
+      { categoryId, tier: classificationTier },
+    );
+    categoryId = zuPruefenId;
+    categoryName = categoryLookup.get(zuPruefenId) ?? "Zu prüfen";
   }
 
   if (needsSupervisedReview) {

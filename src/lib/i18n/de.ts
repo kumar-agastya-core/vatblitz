@@ -1072,6 +1072,7 @@ export const de = {
       blocked_contact: "Kontakt blockiert",
       pending_review: "Zur Prüfung",
       rejected: "Abgelehnt",
+      permanently_failed: "Dauerhaft blockiert",
     },
     tier: {
       cache: "Cache",

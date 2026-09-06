@@ -201,6 +201,24 @@ export async function getRunItemsByIds(supabase: DB, ids: string[]) {
   return supabase.from("run_items").select("*").in("id", ids);
 }
 
+/** Most recent run_items for one (client, Lexware voucher) pair, newest
+ * first — used to detect a voucher that keeps failing the same way run
+ * after run, so it can be circuit-broken instead of retried forever. */
+export async function listRecentOutcomesForVoucher(
+  supabase: DB,
+  clientId: string,
+  voucherId: string,
+  limit = 5,
+) {
+  return supabase
+    .from("run_items")
+    .select("outcome")
+    .eq("client_id", clientId)
+    .eq("voucher_id", voucherId)
+    .order("created_at", { ascending: false })
+    .limit(limit);
+}
+
 export async function getRunItemSummaryById(supabase: DB, itemId: string) {
   return supabase
     .from("run_items")

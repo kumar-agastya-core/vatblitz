@@ -1068,6 +1068,7 @@ export const en: Dictionary = {
       blocked_contact: "Contact blocked",
       pending_review: "Needs review",
       rejected: "Rejected",
+      permanently_failed: "Permanently blocked",
     },
     tier: {
       cache: "Cache",

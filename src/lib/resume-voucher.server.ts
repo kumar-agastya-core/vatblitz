@@ -22,7 +22,11 @@ import {
   uploadClientDocument,
 } from "@/lib/storage.server";
 import { createRunLogger, errorDetail } from "@/lib/pipeline-log.server";
-import { getEnabledCategoryIds, listPostingCategories } from "@/lib/data/categories";
+import {
+  getEnabledCategoryIds,
+  getPostingCategoryById,
+  listPostingCategories,
+} from "@/lib/data/categories";
 import { getDefaultModels } from "@/lib/data/admin";
 import { listVendorRules } from "@/lib/data/rules";
 import { listPatternsForContact, upsertPattern } from "@/lib/data/booking-patterns";
@@ -159,11 +163,32 @@ export async function resumeAndBookVoucher(
     }));
   }
   const { ok: mathOk, reason: mathReason } = mathCheck(invCopy);
+
+  // This categoryId came from a run_item stored possibly days/weeks ago —
+  // if the category was since deleted/recreated in Lexware (or just pruned
+  // locally), re-sending it is a guaranteed 406. Check it against our
+  // current local copy right before use and fall back to "Zu prüfen"
+  // instead, same guard as the automated pipeline path.
+  let resolvedCategoryId = categoryId;
+  let resolvedCategoryName = categoryName;
+  if (categoryId !== zuPruefenId) {
+    const { data: stillExists } = await getPostingCategoryById(supabase, categoryId);
+    if (!stillExists) {
+      log.warn(
+        "book",
+        `Kategorie-ID nicht mehr lokal bekannt (${categoryId}) — Fallback auf Zu prüfen`,
+        { categoryId },
+      );
+      resolvedCategoryId = zuPruefenId;
+      resolvedCategoryName = "Zu prüfen";
+    }
+  }
+
   const payload = buildUpdatePayload({
     inv: invCopy,
     contactId,
-    categoryId,
-    categoryName,
+    categoryId: resolvedCategoryId,
+    categoryName: resolvedCategoryName,
     mathOk,
     mathReason,
     isCreditNote,
@@ -180,7 +205,7 @@ export async function resumeAndBookVoucher(
   // not a wrong-endpoint bug — see syncCategories' zu_pruefen self-heal.
   log.info("book", "PUT an Lexware", {
     lexwareVoucherId,
-    categoryId,
+    categoryId: resolvedCategoryId,
     payload: payload as unknown as Record<string, unknown>,
   });
   try {

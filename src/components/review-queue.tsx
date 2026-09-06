@@ -92,11 +92,32 @@ export function ReviewQueue({ clientId }: { clientId: string }) {
     ]);
   };
 
+  // approvePendingReviewItem doesn't throw when the actual Lexware booking
+  // fails (a locked/406/etc. voucher is a normal, expected outcome, not a
+  // server error) — it resolves with { ok: false, error }. Trusting "the
+  // call didn't throw" as "it succeeded" meant the success toast fired
+  // even when the voucher was never actually booked. Check the resolved
+  // value for that shape before deciding which toast to show; anything
+  // that doesn't look like a ResumeResult (vendor/enrichment actions)
+  // keeps behaving exactly as before.
   const withBusy = async (id: string, fn: () => Promise<unknown>, successMsg: string) => {
     setBusyId(id);
     try {
-      await fn();
-      toast.success(successMsg);
+      const result = await fn();
+      if (
+        result &&
+        typeof result === "object" &&
+        "ok" in result &&
+        (result as { ok: unknown }).ok === false
+      ) {
+        const errMsg =
+          "error" in result && typeof (result as { error: unknown }).error === "string"
+            ? (result as { error: string }).error
+            : t("clientDetail.reviewQueue.actionFailed");
+        toast.error(errMsg);
+      } else {
+        toast.success(successMsg);
+      }
       await invalidate();
     } catch (e) {
       toast.error(e instanceof Error ? e.message : t("clientDetail.reviewQueue.actionFailed"));
