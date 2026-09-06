@@ -342,15 +342,34 @@ function NewClientWizard() {
 
           {step === 2 && (
             <>
-              <div className="flex items-center justify-between">
+              <div className="flex items-center justify-between gap-4">
                 <p className="text-sm text-muted-foreground">{t("clientNew.step2.description")}</p>
-                {businessType && (
-                  <Button variant="outline" size="sm" onClick={() => void handleApplyTemplate()}>
-                    {t("clientNew.step2.applyTemplate", {
-                      label: t(`constants.businessTypes.${businessType}`),
-                    })}
-                  </Button>
-                )}
+                <div className="flex items-center gap-2">
+                  {allCategories.length > 0 && (
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      onClick={() =>
+                        setCategoryIds(
+                          categoryIds.length === allCategories.length
+                            ? []
+                            : allCategories.map((c) => c.id),
+                        )
+                      }
+                    >
+                      {categoryIds.length === allCategories.length
+                        ? t("clientNew.step2.deselectAll")
+                        : t("clientNew.step2.selectAll")}
+                    </Button>
+                  )}
+                  {businessType && (
+                    <Button variant="outline" size="sm" onClick={() => void handleApplyTemplate()}>
+                      {t("clientNew.step2.applyTemplate", {
+                        label: t(`constants.businessTypes.${businessType}`),
+                      })}
+                    </Button>
+                  )}
+                </div>
               </div>
               <div className="max-h-80 space-y-1 overflow-y-auto rounded-lg border border-border p-3">
                 {allCategories.length === 0 ? (
