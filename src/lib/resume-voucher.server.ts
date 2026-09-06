@@ -170,6 +170,19 @@ export async function resumeAndBookVoucher(
     zuPruefenCategoryId: zuPruefenId,
   });
 
+  // Debug aid requested for verifying the categoryId sent on this exact PUT
+  // call — traced already (see comment on buildUpdatePayload's caller in
+  // pipeline-orchestrator.server.ts): this categoryId is a posting_categories.id,
+  // synced from Lexware's real /v1/posting-categories (the only categories
+  // endpoint that exists — verified against Lexware's actual docs, no
+  // separate "chart of accounts" endpoint/namespace exists to reconcile
+  // against). If this ID 406s, it's a stale/deleted category in Lexware,
+  // not a wrong-endpoint bug — see syncCategories' zu_pruefen self-heal.
+  log.info("book", "PUT an Lexware", {
+    lexwareVoucherId,
+    categoryId,
+    payload: payload as unknown as Record<string, unknown>,
+  });
   try {
     await updateVoucherFull(apiKey, lexwareVoucherId, payload);
   } catch (e) {
