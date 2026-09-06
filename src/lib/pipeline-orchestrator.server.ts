@@ -57,6 +57,7 @@ import {
   getVoucherDetail,
   updateVoucherFull,
   LexwareVoucherLockedError,
+  LexwareCategoryNotFoundError,
 } from "@/lib/lexware.server";
 import {
   callClaudeWithPdf,
