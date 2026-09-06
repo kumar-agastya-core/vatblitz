@@ -938,10 +938,40 @@ export const en: Dictionary = {
         testFailed: "Live test failed",
       },
     },
+    defaultModels: {
+      title: "Default AI models",
+      description:
+        "Which model invoice processing uses by default when a client hasn't set its own. The list comes live from the configured API key — no guessed model names.",
+      claudeLabel: "Claude model (categorization)",
+      claudeDefaultOption: "System default",
+      claudeError: "Couldn't load models: {{error}}",
+      geminiLabel: "Gemini model (extraction)",
+      geminiDefaultOption: "System default",
+      geminiError: "Couldn't load models: {{error}}",
+      hint: "A client with its own Claude model (client master data) still overrides this default — Gemini has no per-client choice, so this default always applies.",
+      submit: "Save default",
+      toasts: {
+        saved: "Default models saved",
+        saveFailed: "Save failed",
+      },
+    },
     aiPricing: {
       title: "AI model pricing",
       description:
-        "Price per million tokens (USD) for each AI model in use — both Claude (categorization stage) and Gemini (extraction stage, if a Gemini key is on file). Copy from each provider's own pricing page. Without an entry here, that model's cost stays incomplete on the Analytics page instead of being silently guessed.",
+        "Price per million tokens (USD) for each AI model in use — both Claude (categorization stage) and Gemini (extraction stage, if a Gemini key is on file). Refreshed automatically once a day from each provider's real pricing pages — can be run early any time below. Without an entry here, that model's cost stays incomplete on the Analytics page instead of being silently guessed.",
+      refresh: {
+        button: "Refresh prices now",
+        lastRefreshed: "Last refreshed: {{when}}",
+        neverRefreshed: "Never refreshed automatically yet",
+        statusOk: "Succeeded",
+        statusPartial: "Partially succeeded",
+        statusFailed: "Failed",
+        hint: "Best-effort scrape of Anthropic's and Google's public pricing pages — not an official pricing API. A model that can't be confidently matched simply keeps its last known price rather than being set to wrong/zero. Runs automatically once a day.",
+        toasts: {
+          done: "Prices refreshed",
+          failed: "Refresh failed",
+        },
+      },
       table: {
         model: "Model",
         inputPrice: "Input ($/M)",

@@ -82,6 +82,56 @@ export async function updateAnthropicKeyVerification(
   );
 }
 
+/** Settings-level default model choice for both providers — the fallback
+ * everyone uses unless a client has its own claude_model override (Gemini
+ * has no per-client override, so this is its only choice). */
+export async function getDefaultModels(supabase: DB) {
+  return supabase
+    .from("admin_preferences")
+    .select("default_claude_model, default_gemini_model")
+    .eq("singleton", true)
+    .maybeSingle();
+}
+
+export async function upsertDefaultModels(
+  supabase: DB,
+  patch: { defaultClaudeModel: string | null; defaultGeminiModel: string | null },
+) {
+  return supabase.from("admin_preferences").upsert(
+    {
+      singleton: true,
+      default_claude_model: patch.defaultClaudeModel,
+      default_gemini_model: patch.defaultGeminiModel,
+      updated_at: new Date().toISOString(),
+    },
+    { onConflict: "singleton" },
+  );
+}
+
+export async function getPricingRefreshStatus(supabase: DB) {
+  return supabase
+    .from("admin_preferences")
+    .select("pricing_last_refreshed_at, pricing_last_refresh_status, pricing_last_refresh_summary")
+    .eq("singleton", true)
+    .maybeSingle();
+}
+
+export async function updatePricingRefreshStatus(
+  supabase: DB,
+  patch: { refreshedAt: string; status: "ok" | "partial" | "failed"; summary: string },
+) {
+  return supabase.from("admin_preferences").upsert(
+    {
+      singleton: true,
+      pricing_last_refreshed_at: patch.refreshedAt,
+      pricing_last_refresh_status: patch.status,
+      pricing_last_refresh_summary: patch.summary,
+      updated_at: new Date().toISOString(),
+    },
+    { onConflict: "singleton" },
+  );
+}
+
 /** Same pattern as the Anthropic key, for Gemini Flash (Stage 2 extraction —
  * see gemini.server.ts). */
 export async function getGeminiKeyRow(supabase: DB) {

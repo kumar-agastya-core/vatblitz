@@ -14,6 +14,8 @@ export type Database = {
           anthropic_key_last_verified_at: string | null;
           anthropic_key_last_verify_error: string | null;
           anthropic_key_last_verify_status: string | null;
+          default_claude_model: string | null;
+          default_gemini_model: string | null;
           exception_age_threshold_days: number;
           gemini_api_key_encrypted: string | null;
           gemini_key_last_verified_at: string | null;
@@ -21,6 +23,9 @@ export type Database = {
           gemini_key_last_verify_status: string | null;
           id: string;
           notify_on_exceptions: boolean;
+          pricing_last_refresh_status: string | null;
+          pricing_last_refresh_summary: string | null;
+          pricing_last_refreshed_at: string | null;
           singleton: boolean;
           updated_at: string;
         };
@@ -29,6 +34,8 @@ export type Database = {
           anthropic_key_last_verified_at?: string | null;
           anthropic_key_last_verify_error?: string | null;
           anthropic_key_last_verify_status?: string | null;
+          default_claude_model?: string | null;
+          default_gemini_model?: string | null;
           exception_age_threshold_days?: number;
           gemini_api_key_encrypted?: string | null;
           gemini_key_last_verified_at?: string | null;
@@ -36,6 +43,9 @@ export type Database = {
           gemini_key_last_verify_status?: string | null;
           id?: string;
           notify_on_exceptions?: boolean;
+          pricing_last_refresh_status?: string | null;
+          pricing_last_refresh_summary?: string | null;
+          pricing_last_refreshed_at?: string | null;
           singleton?: boolean;
           updated_at?: string;
         };
@@ -44,6 +54,8 @@ export type Database = {
           anthropic_key_last_verified_at?: string | null;
           anthropic_key_last_verify_error?: string | null;
           anthropic_key_last_verify_status?: string | null;
+          default_claude_model?: string | null;
+          default_gemini_model?: string | null;
           exception_age_threshold_days?: number;
           gemini_api_key_encrypted?: string | null;
           gemini_key_last_verified_at?: string | null;
@@ -51,6 +63,9 @@ export type Database = {
           gemini_key_last_verify_status?: string | null;
           id?: string;
           notify_on_exceptions?: boolean;
+          pricing_last_refresh_status?: string | null;
+          pricing_last_refresh_summary?: string | null;
+          pricing_last_refreshed_at?: string | null;
           singleton?: boolean;
           updated_at?: string;
         };

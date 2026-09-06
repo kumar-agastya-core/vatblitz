@@ -29,6 +29,7 @@ import { getEnabledCategoryIds, listPostingCategories } from "@/lib/data/categor
 import { listContactsForClient } from "@/lib/data/contacts";
 import { listVendorRules } from "@/lib/data/rules";
 import { listModelPricing } from "@/lib/data/ai-pricing";
+import { getDefaultModels } from "@/lib/data/admin";
 import {
   listContactAliasesForClient,
   insertContactAlias,
@@ -335,7 +336,13 @@ export async function runPipelineForClient(
   if (!zuPruefenId)
     return fail("Keine 'Zu prüfen'-Kategorie hinterlegt — Kategorien zuerst synchronisieren");
 
-  const claudeModel = client.claude_model ?? DEFAULT_CLAUDE_MODEL;
+  const { data: defaultModels } = await getDefaultModels(supabase);
+  // Per-client override (existing) -> Settings-level default (new) ->
+  // hardcoded fallback, in that order. Gemini has no per-client override,
+  // so it only ever has the middle two.
+  const claudeModel =
+    client.claude_model ?? defaultModels?.default_claude_model ?? DEFAULT_CLAUDE_MODEL;
+  const geminiModel = defaultModels?.default_gemini_model ?? DEFAULT_GEMINI_MODEL;
   const ownNameNorm = normName(client.name);
 
   const { data: enabledRow } = await getEnabledCategoryIds(supabase, clientId);
@@ -428,6 +435,7 @@ export async function runPipelineForClient(
         anthropicKey,
         geminiKey,
         claudeModel,
+        geminiModel,
         client,
         zuPruefenId,
         ownNameNorm,
@@ -523,6 +531,7 @@ type VoucherContext = {
   anthropicKey: string;
   geminiKey: string | null;
   claudeModel: string;
+  geminiModel: string;
   client: { name: string; own_vat_id: string | null; supervised: boolean };
   zuPruefenId: string;
   ownNameNorm: string;
@@ -556,6 +565,7 @@ async function processVoucher(ctx: VoucherContext): Promise<void> {
     anthropicKey,
     geminiKey,
     claudeModel,
+    geminiModel,
     client,
     zuPruefenId,
     ownNameNorm,
@@ -668,6 +678,7 @@ async function processVoucher(ctx: VoucherContext): Promise<void> {
       anthropicKey,
       geminiKey,
       claudeModel,
+      geminiModel,
       ownVat: client.own_vat_id ?? "",
       combinedPrompt,
       validCategoryIds,
@@ -707,6 +718,7 @@ async function processVoucher(ctx: VoucherContext): Promise<void> {
         anthropicKey,
         geminiKey,
         claudeModel,
+        geminiModel,
         ownVat: client.own_vat_id ?? "",
         combinedPrompt,
         validCategoryIds,
@@ -1266,6 +1278,7 @@ async function extractInvoice(opts: {
   anthropicKey: string;
   geminiKey: string | null;
   claudeModel: string;
+  geminiModel: string;
   ownVat: string;
   combinedPrompt: ReturnType<typeof buildCachedPromptParts>;
   validCategoryIds: Set<string>;
@@ -1300,6 +1313,7 @@ async function extractInvoice(opts: {
       opts.vlog.info("claude", "Stufe 2: Gemini Flash Extraktion", {});
       const { extraction, inputTokens, outputTokens } = await callGeminiExtract({
         apiKey: opts.geminiKey,
+        model: opts.geminiModel,
         pdfBase64: bytesToBase64(capped),
       });
       return {
@@ -1310,7 +1324,7 @@ async function extractInvoice(opts: {
         billKind: extraction.bill_kind,
         vendorCountry: extraction.vendor.address.country,
         claudeCategoryGuess: null,
-        model: DEFAULT_GEMINI_MODEL,
+        model: opts.geminiModel,
         inputTokens,
         outputTokens,
       };

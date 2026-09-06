@@ -31,9 +31,24 @@ import {
 import { getGeminiKeyStatus, saveGeminiApiKey, testGeminiKeyNow } from "@/lib/gemini-key.functions";
 import {
   deleteAiModelPricing,
+  getPricingRefreshInfo,
   listAiModelPricing,
+  refreshAiModelPricingNow,
   saveAiModelPricing,
 } from "@/lib/ai-pricing.functions";
+import {
+  getDefaultModelSettings,
+  listClaudeModels,
+  listGeminiModelsForPicker,
+  saveDefaultModelSettings,
+} from "@/lib/ai-models.functions";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 import { getBillingProfile, updateBillingProfile } from "@/lib/billing.functions";
 import { APP_NAME } from "@/lib/constants";
 import { formatDateTime } from "@/lib/format";
@@ -73,6 +88,12 @@ function SettingsPage() {
   const fetchGeminiKeyStatus = useServerFn(getGeminiKeyStatus);
   const runSaveGeminiKey = useServerFn(saveGeminiApiKey);
   const runTestGeminiKey = useServerFn(testGeminiKeyNow);
+  const fetchClaudeModels = useServerFn(listClaudeModels);
+  const fetchGeminiModels = useServerFn(listGeminiModelsForPicker);
+  const fetchDefaultModels = useServerFn(getDefaultModelSettings);
+  const runSaveDefaultModels = useServerFn(saveDefaultModelSettings);
+  const fetchPricingRefreshInfo = useServerFn(getPricingRefreshInfo);
+  const runRefreshPricingNow = useServerFn(refreshAiModelPricingNow);
 
   const { data: prefs, isLoading } = useQuery({
     queryKey: ["admin-preferences"],
@@ -94,6 +115,26 @@ function SettingsPage() {
     queryKey: ["gemini-key-status"],
     queryFn: () => fetchGeminiKeyStatus(),
   });
+  const { data: claudeModelsResult } = useQuery({
+    queryKey: ["claude-models-picker"],
+    queryFn: () => fetchClaudeModels(),
+  });
+  const { data: geminiModelsResult } = useQuery({
+    queryKey: ["gemini-models-picker"],
+    queryFn: () => fetchGeminiModels(),
+  });
+  const { data: defaultModels, isLoading: defaultModelsLoading } = useQuery({
+    queryKey: ["default-models"],
+    queryFn: () => fetchDefaultModels(),
+  });
+  const { data: pricingRefreshInfo } = useQuery({
+    queryKey: ["pricing-refresh-info"],
+    queryFn: () => fetchPricingRefreshInfo(),
+  });
+  const claudeModels = claudeModelsResult?.models ?? [];
+  const claudeModelsError = claudeModelsResult?.error ?? null;
+  const geminiModels = geminiModelsResult?.models ?? [];
+  const geminiModelsError = geminiModelsResult?.error ?? null;
 
   const [pricingForm, setPricingForm] = useState({ model: "", inputPrice: "", outputPrice: "" });
   const [pricingBusy, setPricingBusy] = useState(false);
@@ -204,6 +245,63 @@ function SettingsPage() {
       toast.error(message);
     } finally {
       setGeminiTestBusy(false);
+    }
+  };
+
+  const [defaultModelForm, setDefaultModelForm] = useState({
+    claudeModel: "",
+    geminiModel: "",
+  });
+  const [defaultModelsBusy, setDefaultModelsBusy] = useState(false);
+
+  useEffect(() => {
+    if (defaultModels) {
+      setDefaultModelForm({
+        claudeModel: defaultModels.defaultClaudeModel ?? "",
+        geminiModel: defaultModels.defaultGeminiModel ?? "",
+      });
+    }
+  }, [defaultModels]);
+
+  const handleSaveDefaultModels = async () => {
+    setDefaultModelsBusy(true);
+    try {
+      await runSaveDefaultModels({
+        data: {
+          defaultClaudeModel: defaultModelForm.claudeModel || null,
+          defaultGeminiModel: defaultModelForm.geminiModel || null,
+        },
+      });
+      toast.success(t("settings.defaultModels.toasts.saved"));
+      await queryClient.invalidateQueries({ queryKey: ["default-models"] });
+    } catch (error) {
+      toast.error(
+        error instanceof Error ? error.message : t("settings.defaultModels.toasts.saveFailed"),
+      );
+    } finally {
+      setDefaultModelsBusy(false);
+    }
+  };
+
+  const [pricingRefreshBusy, setPricingRefreshBusy] = useState(false);
+
+  const handleRefreshPricingNow = async () => {
+    setPricingRefreshBusy(true);
+    try {
+      const result = await runRefreshPricingNow();
+      if (result.status === "failed") {
+        toast.error(t("settings.aiPricing.refresh.toasts.failed"));
+      } else {
+        toast.success(t("settings.aiPricing.refresh.toasts.done"));
+      }
+      await queryClient.invalidateQueries({ queryKey: ["ai-model-pricing"] });
+      await queryClient.invalidateQueries({ queryKey: ["pricing-refresh-info"] });
+    } catch (error) {
+      toast.error(
+        error instanceof Error ? error.message : t("settings.aiPricing.refresh.toasts.failed"),
+      );
+    } finally {
+      setPricingRefreshBusy(false);
     }
   };
 
@@ -652,6 +750,92 @@ function SettingsPage() {
         </Card>
       )}
 
+      {defaultModelsLoading ? (
+        <Skeleton className="mt-6 h-64 rounded-xl" />
+      ) : (
+        <Card className="mt-6">
+          <CardHeader>
+            <CardTitle className="text-base">{t("settings.defaultModels.title")}</CardTitle>
+            <p className="text-sm text-muted-foreground">
+              {t("settings.defaultModels.description")}
+            </p>
+          </CardHeader>
+          <CardContent className="space-y-4">
+            <div className="grid gap-4 sm:grid-cols-2">
+              <div className="space-y-2">
+                <Label>{t("settings.defaultModels.claudeLabel")}</Label>
+                <Select
+                  value={defaultModelForm.claudeModel || "__default"}
+                  onValueChange={(v) =>
+                    setDefaultModelForm({
+                      ...defaultModelForm,
+                      claudeModel: v === "__default" ? "" : v,
+                    })
+                  }
+                >
+                  <SelectTrigger>
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="__default">
+                      {t("settings.defaultModels.claudeDefaultOption")}
+                    </SelectItem>
+                    {claudeModelsError ? (
+                      <div className="px-2 py-1.5 text-xs text-destructive">
+                        {t("settings.defaultModels.claudeError", { error: claudeModelsError })}
+                      </div>
+                    ) : (
+                      claudeModels.map((m) => (
+                        <SelectItem key={m.id} value={m.id}>
+                          {m.displayName}
+                        </SelectItem>
+                      ))
+                    )}
+                  </SelectContent>
+                </Select>
+              </div>
+              <div className="space-y-2">
+                <Label>{t("settings.defaultModels.geminiLabel")}</Label>
+                <Select
+                  value={defaultModelForm.geminiModel || "__default"}
+                  onValueChange={(v) =>
+                    setDefaultModelForm({
+                      ...defaultModelForm,
+                      geminiModel: v === "__default" ? "" : v,
+                    })
+                  }
+                >
+                  <SelectTrigger>
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="__default">
+                      {t("settings.defaultModels.geminiDefaultOption")}
+                    </SelectItem>
+                    {geminiModelsError ? (
+                      <div className="px-2 py-1.5 text-xs text-destructive">
+                        {t("settings.defaultModels.geminiError", { error: geminiModelsError })}
+                      </div>
+                    ) : (
+                      geminiModels.map((m) => (
+                        <SelectItem key={m.id} value={m.id}>
+                          {m.displayName}
+                        </SelectItem>
+                      ))
+                    )}
+                  </SelectContent>
+                </Select>
+              </div>
+            </div>
+            <p className="text-xs text-muted-foreground">{t("settings.defaultModels.hint")}</p>
+            <Button onClick={() => void handleSaveDefaultModels()} disabled={defaultModelsBusy}>
+              {defaultModelsBusy && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
+              {t("settings.defaultModels.submit")}
+            </Button>
+          </CardContent>
+        </Card>
+      )}
+
       {aiPricingLoading ? (
         <Skeleton className="mt-6 h-64 rounded-xl" />
       ) : (
@@ -661,6 +845,45 @@ function SettingsPage() {
             <p className="text-sm text-muted-foreground">{t("settings.aiPricing.description")}</p>
           </CardHeader>
           <CardContent className="space-y-4">
+            <div className="flex flex-wrap items-center gap-3 rounded-lg border border-border px-4 py-3">
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() => void handleRefreshPricingNow()}
+                disabled={pricingRefreshBusy}
+              >
+                {pricingRefreshBusy && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
+                {t("settings.aiPricing.refresh.button")}
+              </Button>
+              {pricingRefreshInfo?.lastRefreshStatus && (
+                <Badge
+                  variant={
+                    pricingRefreshInfo.lastRefreshStatus === "ok" ? "outline" : "destructive"
+                  }
+                >
+                  {pricingRefreshInfo.lastRefreshStatus === "ok"
+                    ? t("settings.aiPricing.refresh.statusOk")
+                    : pricingRefreshInfo.lastRefreshStatus === "partial"
+                      ? t("settings.aiPricing.refresh.statusPartial")
+                      : t("settings.aiPricing.refresh.statusFailed")}
+                </Badge>
+              )}
+              <span className="text-xs text-muted-foreground">
+                {pricingRefreshInfo?.lastRefreshedAt
+                  ? t("settings.aiPricing.refresh.lastRefreshed", {
+                      when: formatDateTime(pricingRefreshInfo.lastRefreshedAt),
+                    })
+                  : t("settings.aiPricing.refresh.neverRefreshed")}
+              </span>
+              {pricingRefreshInfo?.lastRefreshSummary && (
+                <p className="w-full text-xs text-muted-foreground">
+                  {pricingRefreshInfo.lastRefreshSummary}
+                </p>
+              )}
+              <p className="w-full text-xs text-muted-foreground">
+                {t("settings.aiPricing.refresh.hint")}
+              </p>
+            </div>
             {(aiPricing ?? []).length > 0 && (
               <Table>
                 <TableHeader>

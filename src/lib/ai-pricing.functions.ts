@@ -4,6 +4,8 @@ import { z } from "zod";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
 import { actorFromClaims, writeAudit } from "./audit.server";
 import { deleteModelPricing, listModelPricing, upsertModelPricing } from "./data/ai-pricing";
+import { getPricingRefreshStatus } from "./data/admin";
+import { refreshAllModelPricing } from "./pricing-refresh.server";
 import type { AiModelPricing } from "./types";
 
 export const listAiModelPricing = createServerFn({ method: "GET" })
@@ -54,4 +56,37 @@ export const deleteAiModelPricing = createServerFn({ method: "POST" })
       detail: { model: data.model },
     });
     return { ok: true };
+  });
+
+export type PricingRefreshStatus = {
+  lastRefreshedAt: string | null;
+  lastRefreshStatus: string | null;
+  lastRefreshSummary: string | null;
+};
+
+export const getPricingRefreshInfo = createServerFn({ method: "GET" })
+  .middleware([requireSupabaseAuth])
+  .handler(async ({ context }): Promise<PricingRefreshStatus> => {
+    const { data } = await getPricingRefreshStatus(context.supabase);
+    return {
+      lastRefreshedAt: data?.pricing_last_refreshed_at ?? null,
+      lastRefreshStatus: data?.pricing_last_refresh_status ?? null,
+      lastRefreshSummary: data?.pricing_last_refresh_summary ?? null,
+    };
+  });
+
+/** "Preise jetzt aktualisieren" — runs the exact same best-effort refresh
+ * the daily cron route runs, on demand. See pricing-refresh.server.ts for
+ * what it actually does and its honesty caveat. */
+export const refreshAiModelPricingNow = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
+  .handler(async ({ context }) => {
+    const { supabase } = context;
+    const result = await refreshAllModelPricing(supabase);
+    await writeAudit(supabase, {
+      actor: actorFromClaims(context.claims),
+      action: "ai_model_pricing_refreshed",
+      detail: { status: result.status, summary: result.summary },
+    });
+    return result;
   });

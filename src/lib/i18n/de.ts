@@ -942,10 +942,40 @@ export const de = {
         testFailed: "Live-Test fehlgeschlagen",
       },
     },
+    defaultModels: {
+      title: "Standard-KI-Modelle",
+      description:
+        "Welches Modell die Belegverarbeitung standardmäßig verwendet, wenn ein Mandant keine eigene Wahl hinterlegt hat. Die Liste kommt live vom jeweils hinterlegten API-Schlüssel — keine geratenen Modellnamen.",
+      claudeLabel: "Claude-Modell (Kategorisierung)",
+      claudeDefaultOption: "Vorgabe des Systems",
+      claudeError: "Modelle konnten nicht geladen werden: {{error}}",
+      geminiLabel: "Gemini-Modell (Extraktion)",
+      geminiDefaultOption: "Vorgabe des Systems",
+      geminiError: "Modelle konnten nicht geladen werden: {{error}}",
+      hint: "Ein Mandant mit eigenem Claude-Modell (Mandanten-Stammdaten) überschreibt diese Vorgabe weiterhin — Gemini hat keine Mandanten-eigene Auswahl, hier gilt immer dieser Standard.",
+      submit: "Standard speichern",
+      toasts: {
+        saved: "Standard-Modelle gespeichert",
+        saveFailed: "Speichern fehlgeschlagen",
+      },
+    },
     aiPricing: {
       title: "KI-Modellpreise",
       description:
-        "Preis pro Million Tokens (USD) für jedes verwendete KI-Modell — sowohl Claude (Stufe: Kategorisierung) als auch Gemini (Stufe: Extraktion), falls ein Gemini-Schlüssel hinterlegt ist. Von der jeweils eigenen Preisseite des Anbieters übernehmen. Ohne Eintrag hier bleiben die Kosten für dieses Modell auf der Auswertungsseite unvollständig statt falsch geschätzt.",
+        "Preis pro Million Tokens (USD) für jedes verwendete KI-Modell — sowohl Claude (Stufe: Kategorisierung) als auch Gemini (Stufe: Extraktion), falls ein Gemini-Schlüssel hinterlegt ist. Wird automatisch einmal täglich von den echten Preisseiten der Anbieter aktualisiert — manuell unten jederzeit vorziehbar. Ohne Eintrag hier bleiben die Kosten für dieses Modell auf der Auswertungsseite unvollständig statt falsch geschätzt.",
+      refresh: {
+        button: "Preise jetzt aktualisieren",
+        lastRefreshed: "Letzte Aktualisierung: {{when}}",
+        neverRefreshed: "Noch nie automatisch aktualisiert",
+        statusOk: "Erfolgreich",
+        statusPartial: "Teilweise erfolgreich",
+        statusFailed: "Fehlgeschlagen",
+        hint: "Bestes-Bemühen-Abgleich der öffentlichen Preisseiten von Anthropic und Google — keine offizielle Preis-API. Ein Modell, das nicht sicher zugeordnet werden kann, behält einfach seinen letzten bekannten Preis statt auf falsch/0 gesetzt zu werden. Läuft automatisch einmal täglich.",
+        toasts: {
+          done: "Preise aktualisiert",
+          failed: "Aktualisierung fehlgeschlagen",
+        },
+      },
       table: {
         model: "Modell",
         inputPrice: "Input ($/Mio.)",

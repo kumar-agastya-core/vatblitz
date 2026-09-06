@@ -23,6 +23,7 @@ import {
 } from "@/lib/storage.server";
 import { createRunLogger, errorDetail } from "@/lib/pipeline-log.server";
 import { getEnabledCategoryIds, listPostingCategories } from "@/lib/data/categories";
+import { getDefaultModels } from "@/lib/data/admin";
 import { listVendorRules } from "@/lib/data/rules";
 import { listPatternsForContact, upsertPattern } from "@/lib/data/booking-patterns";
 import { decideTier, type BookingPatternRow } from "@/lib/pipeline-tiers";
@@ -284,6 +285,9 @@ export async function resumeWithCategorization(
   const anthropicKey = await resolveAnthropicApiKey(supabase);
   if (!anthropicKey)
     return { ok: false, outcome: "failed_other", error: "Kein Claude API-Schlüssel hinterlegt" };
+  const { data: defaultModels } = await getDefaultModels(supabase);
+  const claudeModel =
+    client.claude_model ?? defaultModels?.default_claude_model ?? DEFAULT_CLAUDE_MODEL;
 
   const { data: extractionRow } = await supabase
     .from("voucher_extractions")
@@ -370,7 +374,7 @@ export async function resumeWithCategorization(
     });
     const res = await callClaudeText({
       apiKey: anthropicKey,
-      model: client.claude_model ?? DEFAULT_CLAUDE_MODEL,
+      model: claudeModel,
       system: promptParts.systemBlocks,
       prompt: userPrompt,
     });
