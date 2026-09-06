@@ -1,0 +1,281 @@
+// Server functions backing the review queue (§4 "Human review — one
+// inbox, three card types"): new-vendor approval, enrichment approval,
+// and supervised/Tier-D pending-review approval. Every approve action
+// re-books through resumeAndBookVoucher — no re-extraction, no model call.
+import { createServerFn } from "@tanstack/react-start";
+import { z } from "zod";
+
+import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
+import { actorFromClaims, writeAudit } from "./audit.server";
+import { getCredentialApiKeyEncrypted } from "./data/clients";
+import { upsertContact } from "./data/contacts";
+import {
+  listPendingCreationRequests,
+  getCreationRequestById,
+  decideCreationRequest,
+  insertContactAlias,
+  listPendingEnrichments,
+  getEnrichmentById,
+  decideEnrichment,
+} from "./data/identity";
+import { decryptSecret } from "./crypto.server";
+import {
+  createLexwareVendorContact,
+  searchLexwareContactByVat,
+  updateLexwareVendorContact,
+} from "./lexware.server";
+import { normName } from "./pipeline-contacts.server";
+import { resumeAndBookVoucher, resumeWithCategorization } from "./resume-voucher.server";
+import { getRunItemsByIds, listRunItems } from "./data/runs";
+
+// ---- New-vendor requests -------------------------------------------------
+
+export const listVendorRequests = createServerFn({ method: "GET" })
+  .middleware([requireSupabaseAuth])
+  .inputValidator((input: unknown) => z.object({ clientId: z.string().uuid() }).parse(input))
+  .handler(async ({ data, context }) => {
+    const { data: rows, error } = await listPendingCreationRequests(
+      context.supabase,
+      data.clientId,
+    );
+    if (error) throw new Error(error.message);
+    return rows ?? [];
+  });
+
+export const approveVendorRequest = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
+  .inputValidator((input: unknown) => z.object({ requestId: z.string().uuid() }).parse(input))
+  .handler(async ({ data, context }) => {
+    const { supabase } = context;
+    const { data: request } = await getCreationRequestById(supabase, data.requestId);
+    if (!request) throw new Error("Anfrage nicht gefunden");
+    const profile = request.proposed_profile as unknown as {
+      name: string;
+      vatId: string | null;
+      taxNumber: string | null;
+      iban: string | null;
+      country: string | null;
+    };
+
+    const { data: credRow } = await getCredentialApiKeyEncrypted(supabase, request.client_id);
+    if (!credRow?.lexware_api_key_encrypted)
+      throw new Error("Kein Lexware-API-Schlüssel hinterlegt");
+    const apiKey = await decryptSecret(credRow.lexware_api_key_encrypted);
+
+    // Search-before-create — idempotent under retry (§2.3): a crash after
+    // "created in Lexware" but before "written locally" must never create
+    // the vendor twice.
+    let contactId: string;
+    const existing = await searchLexwareContactByVat(apiKey, {
+      vatId: profile.vatId,
+      name: profile.name,
+    });
+    if (existing) {
+      contactId = existing.id;
+    } else {
+      const created = await createLexwareVendorContact(apiKey, {
+        name: profile.name,
+        vatId: profile.vatId,
+        taxNumber: profile.taxNumber,
+      });
+      contactId = created.id;
+    }
+
+    await upsertContact(supabase, {
+      id: contactId,
+      client_id: request.client_id,
+      name: profile.name,
+      vat_id: profile.vatId,
+      tax_number: profile.taxNumber,
+      iban: profile.iban,
+      country_code: profile.country,
+      role_vendor: true,
+      source: "auto_created",
+    });
+    await insertContactAlias(supabase, {
+      clientId: request.client_id,
+      contactId,
+      aliasNorm: normName(profile.name),
+      source: "human",
+    });
+    await decideCreationRequest(supabase, data.requestId, {
+      status: "approved",
+      decidedBy: actorFromClaims(context.claims),
+      resultingContactId: contactId,
+    });
+
+    // Resume every voucher that was waiting on this vendor — categorisation
+    // never ran for these (blocked before Stage 4), so each one goes
+    // through Tier A/B/C for real now that the contact is known. None of
+    // them need re-extraction — the cached data from the original run is
+    // reused either way.
+    await Promise.allSettled(
+      request.voucher_ids.map((voucherId) =>
+        resumeWithCategorization(supabase, request.client_id, voucherId, contactId),
+      ),
+    );
+
+    await writeAudit(supabase, {
+      actor: actorFromClaims(context.claims),
+      action: "vendor_request_approved",
+      clientId: request.client_id,
+      detail: { requestId: data.requestId, contactId },
+    });
+    return { ok: true, contactId, voucherCount: request.voucher_ids.length };
+  });
+
+export const rejectVendorRequest = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
+  .inputValidator((input: unknown) => z.object({ requestId: z.string().uuid() }).parse(input))
+  .handler(async ({ data, context }) => {
+    const { data: request } = await getCreationRequestById(context.supabase, data.requestId);
+    if (!request) throw new Error("Anfrage nicht gefunden");
+    await decideCreationRequest(context.supabase, data.requestId, {
+      status: "rejected",
+      decidedBy: actorFromClaims(context.claims),
+    });
+    await writeAudit(context.supabase, {
+      actor: actorFromClaims(context.claims),
+      action: "vendor_request_rejected",
+      clientId: request.client_id,
+      detail: { requestId: data.requestId },
+    });
+    return { ok: true };
+  });
+
+// ---- Enrichment suggestions ----------------------------------------------
+
+export const listEnrichmentSuggestions = createServerFn({ method: "GET" })
+  .middleware([requireSupabaseAuth])
+  .inputValidator((input: unknown) => z.object({ clientId: z.string().uuid() }).parse(input))
+  .handler(async ({ data, context }) => {
+    const { data: rows, error } = await listPendingEnrichments(context.supabase, data.clientId);
+    if (error) throw new Error(error.message);
+    return rows ?? [];
+  });
+
+export const approveEnrichment = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
+  .inputValidator((input: unknown) => z.object({ suggestionId: z.string().uuid() }).parse(input))
+  .handler(async ({ data, context }) => {
+    const { supabase } = context;
+    const { data: suggestion } = await getEnrichmentById(supabase, data.suggestionId);
+    if (!suggestion) throw new Error("Vorschlag nicht gefunden");
+    const diffs = suggestion.diff as unknown as Array<{ field: string; proposed: string }>;
+
+    const { data: credRow } = await getCredentialApiKeyEncrypted(supabase, suggestion.client_id);
+    if (!credRow?.lexware_api_key_encrypted)
+      throw new Error("Kein Lexware-API-Schlüssel hinterlegt");
+    const apiKey = await decryptSecret(credRow.lexware_api_key_encrypted);
+
+    const patch: Record<string, string> = {};
+    for (const d of diffs) {
+      if (d.field === "vatId") patch["vatId"] = d.proposed;
+      else if (d.field === "taxNumber") patch["taxNumber"] = d.proposed;
+      else if (d.field === "street") patch["street"] = d.proposed;
+      else if (d.field === "zip") patch["zip"] = d.proposed;
+      else if (d.field === "city") patch["city"] = d.proposed;
+      else if (d.field === "email") patch["email"] = d.proposed;
+      else if (d.field === "phone") patch["phone"] = d.proposed;
+      // iban is deliberately excluded — Lexware's contact schema doesn't
+      // expose it, so it's applied to the local mirror only, below.
+    }
+    if (Object.keys(patch).length > 0) {
+      await updateLexwareVendorContact(apiKey, suggestion.contact_id, patch);
+    }
+    const ibanDiff = diffs.find((d) => d.field === "iban");
+    await upsertContact(supabase, {
+      id: suggestion.contact_id,
+      client_id: suggestion.client_id,
+      name: "", // upsert only patches provided columns via merge below
+      ...(ibanDiff ? { iban: ibanDiff.proposed } : {}),
+      ...(patch["vatId"] ? { vat_id: patch["vatId"] } : {}),
+      ...(patch["taxNumber"] ? { tax_number: patch["taxNumber"] } : {}),
+      ...(patch["street"] ? { street: patch["street"] } : {}),
+      ...(patch["zip"] ? { zip: patch["zip"] } : {}),
+      ...(patch["city"] ? { city: patch["city"] } : {}),
+      ...(patch["email"] ? { email: patch["email"] } : {}),
+      ...(patch["phone"] ? { phone: patch["phone"] } : {}),
+    });
+    await decideEnrichment(supabase, data.suggestionId, "approved");
+    await writeAudit(supabase, {
+      actor: actorFromClaims(context.claims),
+      action: "enrichment_approved",
+      clientId: suggestion.client_id,
+      detail: { suggestionId: data.suggestionId },
+    });
+    return { ok: true };
+  });
+
+export const rejectEnrichment = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
+  .inputValidator((input: unknown) => z.object({ suggestionId: z.string().uuid() }).parse(input))
+  .handler(async ({ data, context }) => {
+    const { data: suggestion } = await getEnrichmentById(context.supabase, data.suggestionId);
+    if (!suggestion) throw new Error("Vorschlag nicht gefunden");
+    await decideEnrichment(context.supabase, data.suggestionId, "rejected");
+    await writeAudit(context.supabase, {
+      actor: actorFromClaims(context.claims),
+      action: "enrichment_rejected",
+      clientId: suggestion.client_id,
+      detail: { suggestionId: data.suggestionId },
+    });
+    return { ok: true };
+  });
+
+// ---- Supervised / Tier-D pending review ----------------------------------
+
+export const listPendingReviewItems = createServerFn({ method: "GET" })
+  .middleware([requireSupabaseAuth])
+  .inputValidator((input: unknown) => z.object({ clientId: z.string().uuid() }).parse(input))
+  .handler(async ({ data, context }) => {
+    const { data: rows, error } = await listRunItems(context.supabase, {
+      clientId: data.clientId,
+      outcome: "pending_review",
+    });
+    if (error) throw new Error(error.message);
+    return rows ?? [];
+  });
+
+export const approvePendingReviewItem = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
+  .inputValidator((input: unknown) => z.object({ itemId: z.string().uuid() }).parse(input))
+  .handler(async ({ data, context }) => {
+    const { data: items } = await getRunItemsByIds(context.supabase, [data.itemId]);
+    const item = items?.[0];
+    if (!item) throw new Error("Beleg nicht gefunden");
+    if (!item.voucher_id || !item.contact_id || !item.category_id) {
+      throw new Error("Datensatz unvollständig — fehlende Beleg-/Kontakt-/Kategorie-ID");
+    }
+    const result = await resumeAndBookVoucher(
+      context.supabase,
+      item.client_id,
+      item.voucher_id,
+      item.contact_id,
+      item.category_id,
+      item.category_name ?? "Zu prüfen",
+    );
+    await writeAudit(context.supabase, {
+      actor: actorFromClaims(context.claims),
+      action: "pending_review_approved",
+      clientId: item.client_id,
+      detail: { itemId: data.itemId, outcome: result.outcome },
+    });
+    return result;
+  });
+
+export const rejectPendingReviewItem = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
+  .inputValidator((input: unknown) => z.object({ itemId: z.string().uuid() }).parse(input))
+  .handler(async ({ data, context }) => {
+    const { data: items } = await getRunItemsByIds(context.supabase, [data.itemId]);
+    const item = items?.[0];
+    if (!item) throw new Error("Beleg nicht gefunden");
+    await writeAudit(context.supabase, {
+      actor: actorFromClaims(context.claims),
+      action: "pending_review_rejected",
+      clientId: item.client_id,
+      detail: { itemId: data.itemId },
+    });
+    return { ok: true };
+  });

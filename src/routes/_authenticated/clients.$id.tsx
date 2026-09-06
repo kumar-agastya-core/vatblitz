@@ -7,6 +7,7 @@ import { toast } from "sonner";
 
 import { EmptyState, PageHeader } from "@/components/page-header";
 import { RunDebugLog } from "@/components/run-debug-log";
+import { ReviewQueue } from "@/components/review-queue";
 import {
   ClientStatusBadge,
   InvoiceStatusBadge,
@@ -642,6 +643,7 @@ function ClientDetailPage() {
           </TabsTrigger>
           <TabsTrigger value="runs">{t("clientDetail.tabs.runs")}</TabsTrigger>
           <TabsTrigger value="debug">{t("clientDetail.tabs.debug")}</TabsTrigger>
+          <TabsTrigger value="review">{t("clientDetail.tabs.review")}</TabsTrigger>
           <TabsTrigger value="notes">
             {t("clientDetail.tabs.notes")}
             {(notes?.length ?? 0) > 0 ? ` (${notes!.length})` : ""}
@@ -1274,6 +1276,10 @@ function ClientDetailPage() {
 
         <TabsContent value="debug" className="mt-4">
           <RunDebugLog runs={runs ?? []} />
+        </TabsContent>
+
+        <TabsContent value="review" className="mt-4">
+          <ReviewQueue clientId={id} />
         </TabsContent>
 
         <TabsContent value="notes" className="mt-4 space-y-4">
