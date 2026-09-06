@@ -807,7 +807,17 @@ export type Database = {
       next_invoice_number: { Args: never; Returns: string }
     }
     Enums: {
-      classification_tier: "cache" | "filtered" | "wide"
+      classification_tier:
+        | "cache"
+        | "filtered"
+        | "wide"
+        | "zugferd"
+        | "pattern"
+        | "vendor_dominant"
+        | "claude"
+        | "human"
+        | "blocked_contact"
+        | "exception"
       client_status: "onboarding" | "active" | "paused"
       contact_source: "synced_from_lexware" | "auto_created" | "manual"
       exception_type: "missing_vat_id" | "low_confidence" | "hard_failure"
@@ -821,6 +831,12 @@ export type Database = {
         | "failed_locked"
         | "failed_parse_error"
         | "failed_other"
+        | "possible_duplicate"
+        | "self_match"
+        | "insufficient_data"
+        | "unsupported_type"
+        | "blocked_contact"
+        | "pending_review"
       run_status: "running" | "completed" | "completed_with_errors" | "failed"
       staff_role: "owner" | "staff"
       verify_status: "ok" | "failed" | "never_tested"
@@ -951,7 +967,18 @@ export type CompositeTypes<
 export const Constants = {
   public: {
     Enums: {
-      classification_tier: ["cache", "filtered", "wide"],
+      classification_tier: [
+        "cache",
+        "filtered",
+        "wide",
+        "zugferd",
+        "pattern",
+        "vendor_dominant",
+        "claude",
+        "human",
+        "blocked_contact",
+        "exception",
+      ],
       client_status: ["onboarding", "active", "paused"],
       contact_source: ["synced_from_lexware", "auto_created", "manual"],
       exception_type: ["missing_vat_id", "low_confidence", "hard_failure"],
@@ -965,6 +992,12 @@ export const Constants = {
         "failed_locked",
         "failed_parse_error",
         "failed_other",
+        "possible_duplicate",
+        "self_match",
+        "insufficient_data",
+        "unsupported_type",
+        "blocked_contact",
+        "pending_review",
       ],
       run_status: ["running", "completed", "completed_with_errors", "failed"],
       staff_role: ["owner", "staff"],
