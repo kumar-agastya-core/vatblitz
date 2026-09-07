@@ -12,6 +12,7 @@ import {
   checkLexwareContactExists,
   downloadVoucherFile,
   fetchLexwarePostingCategories,
+  getCategoryUuidByName,
   getVoucherDetail,
   updateVoucherFull,
   LexwareVoucherLockedError,
@@ -27,7 +28,6 @@ import {
 import { createRunLogger, errorDetail } from "@/lib/pipeline-log.server";
 import {
   getEnabledCategoryIds,
-  getPostingCategoryById,
   listPostingCategories,
   upsertPostingCategories,
 } from "@/lib/data/categories";
@@ -192,11 +192,11 @@ export async function resumeAndBookVoucher(
   // category in Lexware, and a manual approval may run days after the id was
   // cached — so resolve everything against a LIVE GET /posting-categories
   // right here, by name, instead of trusting anything stored. The local
-  // mirror is refreshed with the same response so the next run starts clean.
-  let liveCategories: Array<{ id: string; name: string }> = [];
+  // mirror is refreshed with the same response so the next run starts clean
+  // (still useful for AI-category-name → Lexware-category-name mapping and
+  // the Categories UI page — just never trusted for the UUID itself below).
   try {
     const remote = await fetchLexwarePostingCategories(apiKey);
-    liveCategories = remote.map((c) => ({ id: c.id, name: c.name }));
     if (remote.length > 0) {
       await upsertPostingCategories(
         supabase,
@@ -212,71 +212,93 @@ export async function resumeAndBookVoucher(
       );
     }
   } catch (e) {
-    log.warn("book", "Live-Kategorien konnten nicht geladen werden", errorDetail(e));
+    log.warn(
+      "book",
+      "Kategorien-Mirror konnte nicht aktualisiert werden (nicht kritisch)",
+      errorDetail(e),
+    );
   }
 
-  const byName = (name: string | null | undefined) =>
-    name
-      ? (liveCategories.find((c) => c.name.toLowerCase() === name.trim().toLowerCase()) ?? null)
-      : null;
-
-  // "Zu prüfen" is always taken fresh by name — never the stored client UUID.
-  const freshZuPruefen =
-    byName("Zu prüfen") ??
-    liveCategories.find((c) => c.name.toLowerCase().includes("zu prüfen")) ??
-    null;
-  const effectiveZuPruefenId = freshZuPruefen?.id ?? zuPruefenId;
-  if (freshZuPruefen && freshZuPruefen.id !== zuPruefenId) {
-    log.warn("book", "Gespeicherte 'Zu prüfen'-ID war veraltet — frische ID verwendet", {
-      stored: zuPruefenId,
-      fresh: freshZuPruefen.id,
-    });
-    await supabase
-      .from("clients")
-      .update({ zu_pruefen_category_id: freshZuPruefen.id })
-      .eq("id", clientId);
-  }
-
+  // Never trust the stored UUID at booking time — resolve live by name
+  // through the same shared helper the automated pipeline uses
+  // (pipeline-orchestrator.server.ts), for every category including
+  // "Zu prüfen" itself.
   let resolvedCategoryId = categoryId;
   let resolvedCategoryName = categoryName;
-  if (categoryId === zuPruefenId) {
-    resolvedCategoryId = effectiveZuPruefenId;
-    resolvedCategoryName = freshZuPruefen?.name ?? categoryName;
-  } else if (liveCategories.length > 0) {
-    const liveMatch =
-      liveCategories.find((c) => c.id === categoryId) ?? byName(resolvedCategoryName);
-    if (liveMatch) {
-      if (liveMatch.id !== categoryId) {
-        log.warn("book", `Kategorie-ID veraltet — frische ID für "${liveMatch.name}" verwendet`, {
-          stale: categoryId,
-          fresh: liveMatch.id,
-        });
-      }
-      resolvedCategoryId = liveMatch.id;
-      resolvedCategoryName = liveMatch.name;
-    } else {
-      log.warn(
-        "book",
-        `Kategorie "${categoryName}" existiert nicht mehr in Lexware — Fallback auf Zu prüfen`,
-        { categoryId },
-      );
-      resolvedCategoryId = effectiveZuPruefenId;
-      resolvedCategoryName = "Zu prüfen";
-    }
-  } else {
-    // No live list available — keep the previous local-mirror guard.
-    const { data: stillExists } = await getPostingCategoryById(supabase, categoryId);
-    if (!stillExists) {
-      log.warn(
-        "book",
-        `Kategorie-ID nicht mehr lokal bekannt (${categoryId}) — Fallback auf Zu prüfen`,
-        { categoryId },
-      );
-      resolvedCategoryId = effectiveZuPruefenId;
-      resolvedCategoryName = "Zu prüfen";
-    }
+  let liveCategoryId: string | null = null;
+  let categoryFetchFailed = false;
+  try {
+    liveCategoryId = await getCategoryUuidByName(apiKey, categoryName);
+  } catch (e) {
+    categoryFetchFailed = true;
+    log.warn(
+      "book",
+      "Live-Kategorienabruf fehlgeschlagen — versuche 'Zu prüfen' erneut",
+      errorDetail(e),
+    );
   }
 
+  if (liveCategoryId) {
+    if (liveCategoryId !== categoryId) {
+      log.warn("book", `Kategorie-UUID live aufgelöst: "${categoryName}"`, {
+        stale: categoryId,
+        fresh: liveCategoryId,
+      });
+    }
+    resolvedCategoryId = liveCategoryId;
+  } else {
+    // Either the name genuinely doesn't exist in Lexware right now, or the
+    // live fetch itself just failed — either way, never fall back to the
+    // stale cached categoryId. Try one more fresh lookup for "Zu prüfen";
+    // if that also fails, fail this booking cleanly instead of guessing.
+    if (!categoryFetchFailed) {
+      log.warn(
+        "book",
+        `Kategorie "${categoryName}" nicht (mehr) in Lexware gefunden — Fallback auf Zu prüfen`,
+        { categoryName },
+      );
+    }
+    let liveZuPruefenId: string | null = null;
+    let zuPruefenFetchFailed = false;
+    try {
+      liveZuPruefenId = await getCategoryUuidByName(apiKey, "Zu prüfen");
+    } catch (e) {
+      zuPruefenFetchFailed = true;
+      log.error("book", "Live-Abruf für 'Zu prüfen' ebenfalls fehlgeschlagen", errorDetail(e));
+    }
+    if (!liveZuPruefenId) {
+      return fail(
+        zuPruefenFetchFailed
+          ? "Live-Kategorienabruf für 'Zu prüfen' fehlgeschlagen (Lexware nicht erreichbar?)"
+          : "Weder die AI-Kategorie noch 'Zu prüfen' konnten live in Lexware gefunden werden",
+      );
+    }
+    resolvedCategoryId = liveZuPruefenId;
+    resolvedCategoryName = "Zu prüfen";
+  }
+
+  // Keep the client's stored "Zu prüfen" id in sync whenever we resolve it
+  // live and it's drifted — so future defaults start closer to correct too,
+  // not just this one booking. Best-effort, never blocks the booking.
+  if (resolvedCategoryName === "Zu prüfen" && resolvedCategoryId !== zuPruefenId) {
+    await supabase
+      .from("clients")
+      .update({ zu_pruefen_category_id: resolvedCategoryId })
+      .eq("id", clientId)
+      .then(({ error }) => {
+        if (error)
+          log.warn("book", "'Zu prüfen'-ID im Mandanten konnte nicht aktualisiert werden", {
+            error: error.message,
+          });
+      });
+  }
+
+  // buildUpdatePayload only uses this to detect "is this booking going into
+  // the Zu-prüfen bucket" (categoryId === zuPruefenCategoryId) — when it is,
+  // resolvedCategoryId is already that live id; otherwise the exact value
+  // doesn't matter since it won't match a real category's resolvedCategoryId.
+  const effectiveZuPruefenId =
+    resolvedCategoryName === "Zu prüfen" ? resolvedCategoryId : zuPruefenId;
   const payload = buildUpdatePayload({
     inv: invCopy,
     contactId,

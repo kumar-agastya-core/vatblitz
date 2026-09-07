@@ -57,6 +57,7 @@ import {
   attachVoucherFile,
   fetchUncheckedVouchers,
   fetchLexwarePostingCategories,
+  getCategoryUuidByName,
   getVoucherDetail,
   updateVoucherFull,
   LexwareVoucherLockedError,
@@ -1271,6 +1272,84 @@ async function processVoucher(ctx: VoucherContext): Promise<void> {
     }));
   }
   const { ok: mathOk, reason: mathReason } = mathCheck(inv);
+
+  // Never trust a cached UUID at the moment of booking — Lexware issues a
+  // brand-new UUID whenever a category is deleted/recreated, even with the
+  // exact same name (e.g. "Porto und Versand"), so the local mirror check
+  // above (which only catches a category deleted from *our* copy) isn't
+  // enough. Resolve the live UUID by name right here, for every voucher
+  // that actually reaches a PUT, regardless of which tier picked the
+  // category — including "Zu prüfen" itself, which is just as capable of
+  // going stale as any other category. Supervised-review vouchers skip this
+  // (they return before this point) since resumeAndBookVoucher re-resolves
+  // live again at approval time anyway — no point paying for it twice.
+  let liveCategoryId: string | null = null;
+  let categoryFetchFailed = false;
+  try {
+    liveCategoryId = await getCategoryUuidByName(apiKey, categoryName);
+  } catch (e) {
+    categoryFetchFailed = true;
+    vlog.warn(
+      "category",
+      "Live-Kategorienabruf fehlgeschlagen — versuche 'Zu prüfen' erneut",
+      errorDetail(e),
+    );
+  }
+
+  if (liveCategoryId) {
+    if (liveCategoryId !== categoryId) {
+      vlog.info("category", `Kategorie-UUID live aufgelöst: "${categoryName}"`, {
+        cachedId: categoryId,
+        liveId: liveCategoryId,
+      });
+    }
+    categoryId = liveCategoryId;
+  } else {
+    // Either the name genuinely doesn't exist in Lexware right now, or the
+    // live fetch itself just failed (network/API down) — either way, never
+    // fall back to the stale cached categoryId. Try one more fresh lookup
+    // for "Zu prüfen"; if that also comes up empty, fail this voucher
+    // cleanly instead of guessing — never crash the run.
+    if (!categoryFetchFailed) {
+      vlog.warn(
+        "category",
+        `Kategorie "${categoryName}" nicht (mehr) in Lexware gefunden — Fallback auf Zu prüfen`,
+        { categoryName },
+      );
+    }
+    let liveZuPruefenId: string | null = null;
+    let zuPruefenFetchFailed = false;
+    try {
+      liveZuPruefenId = await getCategoryUuidByName(apiKey, "Zu prüfen");
+    } catch (e) {
+      zuPruefenFetchFailed = true;
+      vlog.error("category", "Live-Abruf für 'Zu prüfen' ebenfalls fehlgeschlagen", errorDetail(e));
+    }
+    if (!liveZuPruefenId) {
+      const errMsg = zuPruefenFetchFailed
+        ? "Live-Kategorienabruf für 'Zu prüfen' fehlgeschlagen (Lexware nicht erreichbar?)"
+        : "Weder die AI-Kategorie noch 'Zu prüfen' konnten live in Lexware gefunden werden";
+      vlog.error("category", `${errMsg} — Buchung abgebrochen`, {});
+      pushItem({
+        voucherId: voucher.id,
+        vendorName: inv.vendorName ?? undefined,
+        contactId,
+        categoryId,
+        categoryName,
+        outcome: "failed_category",
+        errorDetail: errMsg,
+        tier: classificationTier,
+        tokensUsed: totalTokensIn + totalTokensOut,
+        inputTokens: totalTokensIn,
+        outputTokens: totalTokensOut,
+        model: primaryModel(),
+      });
+      return;
+    }
+    categoryId = liveZuPruefenId;
+    categoryName = "Zu prüfen";
+  }
+
   const payload = buildUpdatePayload({
     inv,
     contactId,
@@ -1286,10 +1365,13 @@ async function processVoucher(ctx: VoucherContext): Promise<void> {
   try {
     await updateVoucherFull(apiKey, voucher.id, payload);
   } catch (e) {
-    // Stale (deleted/recreated in Lexware) category UUID — most often coming
-    // from a cached extraction or a learned pattern. Re-resolve the category
-    // by NAME against our freshly synced posting_categories, retry once, and
-    // repair the cache so the next run doesn't hit the same 406.
+    // Last-resort safety net, not the primary defense anymore — the live
+    // getCategoryUuidByName resolve right before buildUpdatePayload above
+    // should already prevent this 406 in the normal case. This only fires
+    // on a genuine race (the category got deleted/recreated again in the
+    // gap between that live GET and this PUT) or if the live resolve above
+    // itself failed and silently fell through to a stale id. Keeps the
+    // same retry-once-then-repair-the-cache behavior either way.
     if (e instanceof LexwareCategoryNotFoundError) {
       // Our *local* posting_categories copy can be just as stale as the
       // cached decision, so resolve against LIVE Lexware first (and refresh

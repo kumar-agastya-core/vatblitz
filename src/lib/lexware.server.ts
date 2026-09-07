@@ -364,6 +364,29 @@ export async function fetchLexwarePostingCategories(
   }));
 }
 
+/** Live-resolves a posting category's CURRENT UUID by name (case-
+ * insensitive, exact match) — the single source of truth both booking
+ * paths (pipeline-orchestrator.server.ts and resume-voucher.server.ts) must
+ * call right before building a PUT payload. Lexware issues a brand-new
+ * UUID whenever a category is deleted/recreated, even with the same name,
+ * so a UUID cached in Supabase (posting_categories.id) must never be
+ * trusted at booking time — that table stays useful for AI-category-name →
+ * Lexware-category-name mapping and the Categories UI, just not for the
+ * UUID itself. Returns null if no category with that name exists in
+ * Lexware right now (deleted, renamed, or never existed) — callers fall
+ * back to a *separate* live lookup for "Zu prüfen", never a hard-coded or
+ * cached id. Goes through fetchLexwarePostingCategories, so every call is
+ * throttled exactly like every other Lexware call in this file. */
+export async function getCategoryUuidByName(
+  apiKey: string,
+  categoryName: string,
+): Promise<string | null> {
+  const want = categoryName.trim().toLowerCase();
+  if (!want) return null;
+  const categories = await fetchLexwarePostingCategories(apiKey);
+  return categories.find((c) => c.name.trim().toLowerCase() === want)?.id ?? null;
+}
+
 export type LexwareVoucherListItem = {
   id: string;
   voucherType: string;
