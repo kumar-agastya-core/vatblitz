@@ -8,6 +8,7 @@ import { toast } from "sonner";
 import { EmptyState, PageHeader } from "@/components/page-header";
 import { RunDebugLog } from "@/components/run-debug-log";
 import { ReviewQueue } from "@/components/review-queue";
+import { ViewDocumentButton } from "@/components/view-document-button";
 import { CategoryRecommendations } from "@/components/category-recommendations";
 import {
   ClientStatusBadge,
@@ -74,6 +75,7 @@ import {
   markInvoiceAsSent,
 } from "@/lib/billing.functions";
 import { addClientNote, listClientNotes } from "@/lib/notes.functions";
+import { getRunItemDocument } from "@/lib/contact-requests.functions";
 import { SANDBOX_CLIENT_ID } from "@/lib/pipeline-lab.server";
 import {
   listRunItems,
@@ -120,6 +122,7 @@ function ClientDetailPage() {
   const isLabRoute = matches.some((m) => m.routeId === "/_authenticated/clients/$id/lab");
 
   const fetchDetail = useServerFn(getClientDetail);
+  const fetchRunItemDocument = useServerFn(getRunItemDocument);
   const fetchProfile = useServerFn(getCategoryProfile);
   const fetchContacts = useServerFn(listContacts);
   const fetchRuns = useServerFn(listRuns);
@@ -1773,15 +1776,10 @@ function ClientDetailPage() {
                   <p className="mb-1 text-xs text-muted-foreground">
                     {t("clientDetail.voucher.pdf")}
                   </p>
-                  {selectedItem.pdf_url?.startsWith("http") ? (
-                    <a
-                      href={selectedItem.pdf_url}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="text-sm text-primary underline"
-                    >
-                      {t("clientDetail.voucher.pdfOpen")}
-                    </a>
+                  {selectedItem.voucher_id ? (
+                    <ViewDocumentButton
+                      fetchDoc={() => fetchRunItemDocument({ data: { itemId: selectedItem.id } })}
+                    />
                   ) : (
                     <p className="text-sm text-muted-foreground">
                       {t("clientDetail.voucher.pdfMissing")}

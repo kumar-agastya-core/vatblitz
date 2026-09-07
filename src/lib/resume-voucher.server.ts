@@ -20,11 +20,6 @@ import {
 import { mathCheck, buildUpdatePayload, type InvoiceData } from "@/lib/pipeline-tax.server";
 import { insertRun } from "@/lib/data/runs";
 import { applyPipelineReport } from "@/lib/pipeline-report-apply.server";
-import {
-  clientDocumentPath,
-  getSignedDocumentUrl,
-  uploadClientDocument,
-} from "@/lib/storage.server";
 import { createRunLogger, errorDetail } from "@/lib/pipeline-log.server";
 import {
   getEnabledCategoryIds,
@@ -395,16 +390,15 @@ export async function resumeAndBookVoucher(
     return fail(e instanceof Error ? e.message : String(e));
   }
 
-  let pdfUrl: string | undefined;
+  // Deliberately not uploaded to Supabase Storage — nothing kept on our
+  // end; only downloaded here to re-attach to the Lexware voucher below if
+  // needed. The voucher detail drawer fetches the source document live
+  // from Lexware on demand instead of reading a stored copy.
   let pdfBytes: Uint8Array | null = null;
   try {
     pdfBytes = await downloadVoucherFile(apiKey, detail.files[0]?.id ?? "");
-    const path = clientDocumentPath(clientId, `${lexwareVoucherId}.pdf`);
-    await uploadClientDocument(supabase, path, pdfBytes, "application/pdf");
-    const { data: signed } = await getSignedDocumentUrl(supabase, path);
-    pdfUrl = signed?.signedUrl;
   } catch (e) {
-    log.warn("storage", "PDF-Speicherung fehlgeschlagen (nicht kritisch)", errorDetail(e));
+    log.warn("book", "PDF-Download fehlgeschlagen (nicht kritisch)", errorDetail(e));
   }
 
   // Re-assign the PDF to the booked voucher. Lexware checksums uploads and
@@ -456,7 +450,6 @@ export async function resumeAndBookVoucher(
           tokensUsed: 0,
           inputTokens: 0,
           outputTokens: 0,
-          ...(pdfUrl ? { pdfUrl } : {}),
         },
       ],
       pendingContacts: [],

@@ -110,11 +110,6 @@ import { computeCostUsd, type ModelPricing } from "@/lib/ai-cost";
 import { createRunLogger, errorDetail, type RunLogger } from "@/lib/pipeline-log.server";
 import { applyPipelineReport, type ReportPayload } from "@/lib/pipeline-report-apply.server";
 import { syncLexwareContactsAfterRun } from "@/lib/contact-sync.server";
-import {
-  clientDocumentPath,
-  getSignedDocumentUrl,
-  uploadClientDocument,
-} from "@/lib/storage.server";
 
 type DB = SupabaseClient<Database>;
 type ItemLog = ReturnType<RunLogger["forVoucher"]>;
@@ -1616,16 +1611,11 @@ async function processVoucher(ctx: VoucherContext): Promise<void> {
     vlog.info("book", "Beleg hat bereits eine angehängte Datei — kein erneuter Upload");
   }
 
-  let pdfUrl: string | undefined;
-  try {
-    const path = clientDocumentPath(clientId, `${voucher.id}.pdf`);
-    await uploadClientDocument(supabase, path, pdfBytes, "application/pdf");
-    const { data: signed } = await getSignedDocumentUrl(supabase, path);
-    pdfUrl = signed?.signedUrl;
-  } catch (e) {
-    vlog.warn("storage", "PDF-Speicherung fehlgeschlagen (nicht kritisch)", errorDetail(e));
-  }
-
+  // Deliberately not uploaded to Supabase Storage — the PDF is already
+  // attached to the Lexware voucher itself (above), which is the real
+  // system of record for it. Nothing is kept on our end; the voucher
+  // detail drawer and Approvals dialogs fetch the source document live
+  // from Lexware, on demand, instead of reading a stored copy.
   const cost = computeCostUsd(costItems, pricing);
   vlog.info("book", "Gebucht ✓", { costUsd: cost.fullyPriced ? cost.costUsd : null });
   pushItem({
@@ -1645,7 +1635,6 @@ async function processVoucher(ctx: VoucherContext): Promise<void> {
     outputTokens: totalTokensOut,
     model: primaryModel(),
     costUsd: cost.fullyPriced ? cost.costUsd : undefined,
-    ...(pdfUrl ? { pdfUrl } : {}),
     ...(!mathOk ? { errorDetail: `Gebucht mit Hinweis: ${mathReason}` } : {}),
   });
   void outgoCategories; // kept in context for future use (e.g. group cross-checks)

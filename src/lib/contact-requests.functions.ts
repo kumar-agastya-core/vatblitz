@@ -413,7 +413,10 @@ export const getEnrichmentDocument = createServerFn({ method: "POST" })
     return fetchVoucherPdfBase64(context.supabase, suggestion.client_id, voucherId);
   });
 
-export const getPendingReviewDocument = createServerFn({ method: "POST" })
+/** Not specific to pending_review — works for any run_item (booked,
+ * failed, pending_review, whatever), which is why the voucher detail
+ * drawer reuses this too. */
+export const getRunItemDocument = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .inputValidator((input: unknown) => z.object({ itemId: z.string().uuid() }).parse(input))
   .handler(async ({ data, context }) => {

@@ -360,7 +360,6 @@ export const de = {
       tokens: "Tokens",
       date: "Datum",
       pdf: "PDF",
-      pdfOpen: "PDF öffnen",
       pdfMissing: "Kein PDF hinterlegt",
       changeCategory: "Kategorie ändern",
       apply: "Übernehmen",

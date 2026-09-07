@@ -360,7 +360,6 @@ export const en: Dictionary = {
       tokens: "Tokens",
       date: "Date",
       pdf: "PDF",
-      pdfOpen: "Open PDF",
       pdfMissing: "No PDF on file",
       changeCategory: "Change category",
       apply: "Apply",
