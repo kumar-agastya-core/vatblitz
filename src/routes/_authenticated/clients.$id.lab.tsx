@@ -259,7 +259,13 @@ function PipelineLabPage() {
           </p>
         </div>
 
-        <FullChainCard onList={listPendingVouchers} onRun={fullChain} onPdf={pushPdf} />
+        <FullChainCard
+          onList={listPendingVouchers}
+          onRun={fullChain}
+          onPdf={pushPdf}
+          onCreateContactRequest={createContactRequest}
+          onApproveContactRequest={approveContactRequest}
+        />
 
         <Step0 onList={listPendingVouchers} onRun={fetchVoucher} onPdf={pushPdf} />
         <Step1 onRun={extract} onPdf={pushPdf} />
@@ -341,12 +347,18 @@ function FullChainCard({
   onList,
   onRun,
   onPdf,
+  onCreateContactRequest,
+  onApproveContactRequest,
 }: {
   onList: (a: { data: { clientId: string } }) => Promise<unknown>;
   onRun: (a: {
     data: { clientId: string; voucherId?: string; pdfBase64?: string; stopAfter?: string };
   }) => Promise<unknown>;
   onPdf: (b64: string | null) => void;
+  onCreateContactRequest: (a: { data: Record<string, unknown> }) => Promise<unknown>;
+  onApproveContactRequest: (a: {
+    data: { clientId: string; requestId: string };
+  }) => Promise<unknown>;
 }) {
   const [voucherId, setVoucherId] = useState("");
   const [file, setFile] = useState<File | null>(null);
@@ -553,6 +565,27 @@ function FullChainCard({
                   ) : (
                     <OutputBox output={stripPdfBase64(stage.data)} />
                   )}
+                  {name === "contactMatch" &&
+                  !stage.error &&
+                  !(stage.data as { contactId?: string } | undefined)?.contactId ? (
+                    <InlineContactRequestWidget
+                      voucherId={voucherId}
+                      extraction={
+                        (result.stages["extraction"] as ChainStageResult | undefined)?.data as
+                          | {
+                              result?: {
+                                vendorName?: string | null;
+                                vatId?: string | null;
+                                taxNumber?: string | null;
+                                iban?: string | null;
+                              };
+                            }
+                          | undefined
+                      }
+                      onCreate={onCreateContactRequest}
+                      onApprove={onApproveContactRequest}
+                    />
+                  ) : null}
                 </div>
               );
             })}
@@ -1135,6 +1168,108 @@ function MiniCard({
       </CardHeader>
       <CardContent>{children}</CardContent>
     </Card>
+  );
+}
+
+/** Sits right inside the Incremental Chain's contactMatch stage when it
+ * came back empty — creates the pending request and approves it (real
+ * Lexware contact write) using the vendor data extraction already found,
+ * no re-typing anything. After approving, the alias is live in the DB, so
+ * re-running the chain from the top picks up the match on its own — this
+ * widget doesn't try to hot-patch the already-rendered result. */
+function InlineContactRequestWidget({
+  voucherId,
+  extraction,
+  onCreate,
+  onApprove,
+}: {
+  voucherId: string;
+  extraction:
+    | {
+        result?: {
+          vendorName?: string | null;
+          vatId?: string | null;
+          taxNumber?: string | null;
+          iban?: string | null;
+        };
+      }
+    | undefined;
+  onCreate: (a: { data: Record<string, unknown> }) => Promise<unknown>;
+  onApprove: (a: { data: { clientId: string; requestId: string } }) => Promise<unknown>;
+}) {
+  const [status, setStatus] = useState<Status>("idle");
+  const [requestId, setRequestId] = useState<string | null>(null);
+  const [output, setOutput] = useState<unknown>(null);
+
+  const inv = extraction?.result;
+  const vendorName = inv?.vendorName ?? "";
+
+  async function create() {
+    setStatus("running");
+    try {
+      const r = (await onCreate({
+        data: {
+          clientId: SANDBOX_CLIENT_ID,
+          vendorName,
+          vatId: inv?.vatId ?? null,
+          taxNumber: inv?.taxNumber ?? null,
+          iban: inv?.iban ?? null,
+          country: null,
+          voucherId,
+        },
+      })) as { requestId: string };
+      setRequestId(r.requestId);
+      setOutput(r);
+      setStatus("pass");
+    } catch (e) {
+      setOutput(e instanceof Error ? e.message : String(e));
+      setStatus("fail");
+    }
+  }
+
+  async function approve() {
+    if (!requestId) return;
+    setStatus("running");
+    try {
+      const r = await onApprove({ data: { clientId: SANDBOX_CLIENT_ID, requestId } });
+      setOutput(r);
+      setStatus("pass");
+    } catch (e) {
+      setOutput(e instanceof Error ? e.message : String(e));
+      setStatus("fail");
+    }
+  }
+
+  return (
+    <div className="mt-2 rounded-md border border-amber-300 bg-amber-50 p-2 dark:bg-amber-950/20">
+      <p className="text-sm">
+        No contact matched for <strong>{vendorName || "this vendor"}</strong>. In production this
+        blocks and goes to Approvals. Test that loop right here:
+      </p>
+      <div className="mt-2 flex items-center gap-2">
+        <Button
+          size="sm"
+          onClick={() => void create()}
+          disabled={status === "running" || !vendorName}
+        >
+          1. Create Request
+        </Button>
+        <Button
+          size="sm"
+          onClick={() => void approve()}
+          disabled={status === "running" || !requestId}
+        >
+          2. Approve (creates real contact)
+        </Button>
+        {status !== "idle" ? statusBadge(status) : null}
+      </div>
+      {requestId && !output ? null : <OutputBox output={output} />}
+      {status === "pass" && output && (output as { contactId?: string }).contactId ? (
+        <p className="mt-1 text-xs text-muted-foreground">
+          Contact created — re-run the chain above from the top to see it match now.
+        </p>
+      ) : null}
+    </div>
   );
 }
 
