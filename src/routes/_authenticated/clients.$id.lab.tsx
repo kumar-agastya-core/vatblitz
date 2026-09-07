@@ -279,7 +279,7 @@ function FullChainCard({
 }: {
   onList: (a: { data: { clientId: string } }) => Promise<unknown>;
   onRun: (a: {
-    data: { clientId: string; voucherId?: string; pdfBase64?: string };
+    data: { clientId: string; voucherId?: string; pdfBase64?: string; stopAfter?: string };
   }) => Promise<unknown>;
   onPdf: (b64: string | null) => void;
 }) {
@@ -288,9 +288,14 @@ function FullChainCard({
   const [status, setStatus] = useState<Status>("idle");
   const [listStatus, setListStatus] = useState<Status>("idle");
   const [pending, setPending] = useState<PendingVoucher[] | null>(null);
+  // How many stages to run this time — the whole point is growing this by
+  // one at a time, reading the real output at each boundary, and only then
+  // deciding the next stage is worth trusting.
+  const [stopAfterIndex, setStopAfterIndex] = useState(0);
   const [result, setResult] = useState<{
     stages: Record<string, ChainStageResult>;
     stoppedAt: string | null;
+    haltedByRequest: string | null;
   } | null>(null);
 
   async function loadZuPruefen() {
@@ -309,14 +314,20 @@ function FullChainCard({
     setStatus("running");
     setResult(null);
     try {
-      const data: { clientId: string; voucherId?: string; pdfBase64?: string } = {
-        clientId: SANDBOX_CLIENT_ID,
-      };
-      if (vId) data.voucherId = vId;
+      const data: { clientId: string; voucherId?: string; pdfBase64?: string; stopAfter?: string } =
+        {
+          clientId: SANDBOX_CLIENT_ID,
+          stopAfter: CHAIN_STAGE_ORDER[stopAfterIndex] ?? "payload",
+        };
+      if (vId) {
+        data.voucherId = vId;
+        setVoucherId(vId);
+      } else if (voucherId) data.voucherId = voucherId;
       else if (file) data.pdfBase64 = await fileToBase64(file);
       const r = (await onRun({ data })) as {
         stages: Record<string, ChainStageResult>;
         stoppedAt: string | null;
+        haltedByRequest: string | null;
       };
       setResult(r);
       const fetchStage = r.stages["fetch"] as ChainStageResult | undefined;
@@ -333,12 +344,13 @@ function FullChainCard({
     <Card className="border-2 border-primary/30">
       <CardHeader>
         <CardTitle className="flex items-center gap-2 text-base">
-          <Badge>Full Chain</Badge>
-          Fetch → Extraction → Match → Rules → Categorize → Category Resolve → Payload
+          <Badge>Incremental Chain</Badge>
+          Grow the tested prefix one stage at a time
         </CardTitle>
         <p className="text-sm text-muted-foreground">
-          Always starts from pulling the voucher — runs each stage in order and stops at the first
-          one that breaks, so you can see exactly how far it gets.
+          Always starts from pulling the voucher. Pick how many stages to run below, read the real
+          output, judge if it's actually correct yourself — then bump it up by one and re-run to
+          check the next stage against real data from the last one, not hand-typed input.
         </p>
       </CardHeader>
       <CardContent>
@@ -358,12 +370,9 @@ function FullChainCard({
             {pending.map((v) => (
               <button
                 key={v.id}
-                onClick={() => {
-                  setVoucherId(v.id);
-                  void run(v.id);
-                }}
+                onClick={() => setVoucherId(v.id)}
                 disabled={status === "running"}
-                className="flex w-full items-center justify-between gap-2 border-b px-3 py-2 text-left text-sm last:border-b-0 hover:bg-muted disabled:opacity-50"
+                className={`flex w-full items-center justify-between gap-2 border-b px-3 py-2 text-left text-sm last:border-b-0 hover:bg-muted disabled:opacity-50 ${voucherId === v.id ? "bg-muted" : ""}`}
               >
                 <span className="truncate">{v.contactName ?? "Unbekannt"}</span>
                 <span className="shrink-0 text-xs text-muted-foreground">
@@ -375,9 +384,9 @@ function FullChainCard({
           </div>
         ) : null}
 
-        <details className="mt-3">
+        <details className="mt-3" open={!voucherId}>
           <summary className="cursor-pointer text-xs text-muted-foreground">
-            Or run against a voucher ID / uploaded PDF directly
+            Or set a voucher ID / uploaded PDF directly
           </summary>
           <div className="mt-2 flex flex-wrap gap-2">
             <Input
@@ -391,22 +400,44 @@ function FullChainCard({
               accept="application/pdf"
               onChange={(e) => setFile(e.target.files?.[0] ?? null)}
             />
-            <Button
-              onClick={() => void run(voucherId || undefined)}
-              disabled={status === "running" || (!voucherId && !file)}
-            >
-              {status === "running" ? (
-                <Loader2 className="h-4 w-4 animate-spin" />
-              ) : (
-                "Run Full Chain"
-              )}
-            </Button>
-            {status !== "idle" ? statusBadge(status) : null}
           </div>
         </details>
 
+        <div className="mt-3">
+          <p className="mb-1 text-xs font-medium text-muted-foreground">Run through:</p>
+          <div className="flex flex-wrap gap-1">
+            {CHAIN_STAGE_ORDER.map((name, i) => (
+              <button
+                key={name}
+                onClick={() => setStopAfterIndex(i)}
+                className={`rounded-md border px-2 py-1 text-xs ${
+                  i === stopAfterIndex
+                    ? "border-primary bg-primary text-primary-foreground"
+                    : "hover:bg-muted"
+                }`}
+              >
+                {i + 1}. {CHAIN_STAGE_LABELS[name]}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <div className="mt-3 flex items-center gap-2">
+          <Button
+            onClick={() => void run()}
+            disabled={status === "running" || (!voucherId && !file)}
+          >
+            {status === "running" ? (
+              <Loader2 className="h-4 w-4 animate-spin" />
+            ) : (
+              `Run through "${CHAIN_STAGE_LABELS[CHAIN_STAGE_ORDER[stopAfterIndex] ?? "payload"]}"`
+            )}
+          </Button>
+          {status !== "idle" ? statusBadge(status) : null}
+        </div>
+
         {result ? (
-          <div className="mt-4 space-y-2">
+          <div className="mt-4 space-y-3">
             <div className="flex flex-wrap gap-2">
               {CHAIN_STAGE_ORDER.map((name) => {
                 const stage = result.stages[name];
@@ -423,15 +454,35 @@ function FullChainCard({
             </div>
             {result.stoppedAt ? (
               <p className="text-sm font-semibold text-destructive">
-                Stopped at "{CHAIN_STAGE_LABELS[result.stoppedAt] ?? result.stoppedAt}" —{" "}
+                ✗ Broke at "{CHAIN_STAGE_LABELS[result.stoppedAt] ?? result.stoppedAt}" —{" "}
                 {(result.stages[result.stoppedAt] as ChainStageResult | undefined)?.error}
               </p>
             ) : (
               <p className="text-sm font-semibold text-green-600">
-                Made it through every stage to the final payload.
+                ✓ Ran cleanly through "{CHAIN_STAGE_LABELS[result.haltedByRequest ?? ""] ?? "—"}" —
+                read the output below and judge if it's actually right.
               </p>
             )}
-            <OutputBox output={result} />
+
+            {/* Each stage that ran gets its own visible output — this is
+                the part that matters: judge correctness yourself, per
+                stage, not just "did it throw". */}
+            {CHAIN_STAGE_ORDER.map((name) => {
+              const stage = result.stages[name];
+              if (!stage) return null;
+              return (
+                <div key={name} className="rounded-md border p-2">
+                  <div className="mb-1 flex items-center gap-2 text-sm font-medium">
+                    {CHAIN_STAGE_LABELS[name]} {statusBadge(stage.status)}
+                  </div>
+                  {stage.error ? (
+                    <p className="text-sm text-destructive">{stage.error}</p>
+                  ) : (
+                    <OutputBox output={stage.data} />
+                  )}
+                </div>
+              );
+            })}
           </div>
         ) : null}
       </CardContent>

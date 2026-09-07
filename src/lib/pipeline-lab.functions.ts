@@ -36,6 +36,17 @@ export const labFullChainFn = createServerFn({ method: "POST" })
         clientId: z.string(),
         voucherId: z.string().optional(),
         pdfBase64: z.string().optional(),
+        stopAfter: z
+          .enum([
+            "fetch",
+            "extraction",
+            "contactMatch",
+            "vendorRules",
+            "categorize",
+            "categoryResolve",
+            "payload",
+          ])
+          .optional(),
       })
       .parse(input),
   )
@@ -43,6 +54,7 @@ export const labFullChainFn = createServerFn({ method: "POST" })
     labFullChain(context.supabase, data.clientId, {
       voucherId: data.voucherId,
       pdfBase64: data.pdfBase64,
+      stopAfter: data.stopAfter,
     }),
   );
 

@@ -569,21 +569,46 @@ export type ChainStage<T> =
 export async function labFullChain(
   supabase: DB,
   clientId: string,
-  opts: { voucherId?: string | undefined; pdfBase64?: string | undefined },
+  opts: {
+    voucherId?: string | undefined;
+    pdfBase64?: string | undefined;
+    stopAfter?: ChainStageName | undefined;
+  },
 ): Promise<Json> {
   const result = await labFullChainInner(supabase, clientId, opts);
   return result as unknown as Json;
 }
 
+const CHAIN_STAGE_ORDER: ChainStageName[] = [
+  "fetch",
+  "extraction",
+  "contactMatch",
+  "vendorRules",
+  "categorize",
+  "categoryResolve",
+  "payload",
+];
+
 async function labFullChainInner(
   supabase: DB,
   clientId: string,
-  opts: { voucherId?: string | undefined; pdfBase64?: string | undefined },
+  opts: {
+    voucherId?: string | undefined;
+    pdfBase64?: string | undefined;
+    /** Run only through this stage, then stop cleanly — this is a
+     * requested boundary, not a failure. Lets you grow the tested prefix
+     * one stage at a time (run just "extraction", read it, decide if it's
+     * correct, then re-run through "contactMatch", etc.) instead of an
+     * all-or-nothing run where "didn't throw" gets called a pass even
+     * when the data itself is wrong. */
+    stopAfter?: ChainStageName | undefined;
+  },
 ) {
   assertSandbox(clientId);
   if (!opts.voucherId && !opts.pdfBase64) {
     throw new Error("labFullChain needs either a voucherId or a pdfBase64");
   }
+  const stopAfterIndex = opts.stopAfter ? CHAIN_STAGE_ORDER.indexOf(opts.stopAfter) : -1;
 
   const stages: Partial<Record<ChainStageName, ChainStage<unknown>>> = {};
   const stoppedAt: ChainStageName | null = null;
@@ -591,9 +616,20 @@ async function labFullChainInner(
   function fail(
     stage: ChainStageName,
     e: unknown,
-  ): { stages: typeof stages; stoppedAt: ChainStageName } {
+  ): { stages: typeof stages; stoppedAt: ChainStageName; haltedByRequest: null } {
     stages[stage] = { status: "fail", error: e instanceof Error ? e.message : String(e) };
-    return { stages, stoppedAt: stage };
+    return { stages, stoppedAt: stage, haltedByRequest: null };
+  }
+
+  /** Returns a stop result if the caller only asked to run through this
+   * stage; otherwise null (keep going). */
+  function requestedStop(
+    stage: ChainStageName,
+  ): { stages: typeof stages; stoppedAt: null; haltedByRequest: ChainStageName } | null {
+    if (stopAfterIndex >= 0 && CHAIN_STAGE_ORDER.indexOf(stage) >= stopAfterIndex) {
+      return { stages, stoppedAt: null, haltedByRequest: stage };
+    }
+    return null;
   }
 
   // Stage 1: fetch (same call as Step 0) — skipped if a PDF was uploaded directly.
@@ -605,13 +641,18 @@ async function labFullChainInner(
         status: fetched.hasFile ? "pass" : "warn",
         data: { hasFile: fetched.hasFile, voucherId: opts.voucherId },
       };
-      if (!fetched.pdfBase64) return { stages, stoppedAt: "fetch" };
+      if (!fetched.pdfBase64)
+        return { stages, stoppedAt: "fetch" as ChainStageName, haltedByRequest: null };
       pdfBase64 = fetched.pdfBase64;
     } catch (e) {
       return fail("fetch", e);
     }
   }
   if (!pdfBase64) return fail("fetch", new Error("no PDF available (voucher has no file)"));
+  {
+    const stop = requestedStop("fetch");
+    if (stop) return stop;
+  }
 
   // Stage 2: extraction
   let extraction: Awaited<ReturnType<typeof labExtract>>;
@@ -623,6 +664,10 @@ async function labFullChainInner(
     };
   } catch (e) {
     return fail("extraction", e);
+  }
+  {
+    const stop = requestedStop("extraction");
+    if (stop) return stop;
   }
   const inv = extraction.result;
 
@@ -668,6 +713,10 @@ async function labFullChainInner(
   } catch (e) {
     return fail("contactMatch", e);
   }
+  {
+    const stop = requestedStop("contactMatch");
+    if (stop) return stop;
+  }
 
   // Stage 4: vendor rules (informational — same as Step 3).
   let vendorRuleBlock: string | null = null;
@@ -680,6 +729,10 @@ async function labFullChainInner(
     stages.vendorRules = { status: "pass", data: { vendorRuleBlock } };
   } catch (e) {
     return fail("vendorRules", e);
+  }
+  {
+    const stop = requestedStop("vendorRules");
+    if (stop) return stop;
   }
 
   // Stage 5: categorize — reuses labCategorize's own tier ladder wholesale.
@@ -704,6 +757,10 @@ async function labFullChainInner(
   } catch (e) {
     return fail("categorize", e);
   }
+  {
+    const stop = requestedStop("categorize");
+    if (stop) return stop;
+  }
 
   // Stage 6: live category resolution (same call Step 7 makes), plus
   // "Durchlaufende Posten" if this invoice has a deposit-hinted line.
@@ -727,6 +784,10 @@ async function labFullChainInner(
     };
   } catch (e) {
     return fail("categoryResolve", e);
+  }
+  {
+    const stop = requestedStop("categoryResolve");
+    if (stop) return stop;
   }
 
   // Stage 7: assemble the payload (never sent).
@@ -756,7 +817,7 @@ async function labFullChainInner(
     return fail("payload", e);
   }
 
-  return { stages, stoppedAt };
+  return { stages, stoppedAt, haltedByRequest: null };
 }
 
 // ─────────────────────────────────────────────────────────────────────────
