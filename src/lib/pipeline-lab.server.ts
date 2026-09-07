@@ -127,6 +127,10 @@ export async function labExtract(supabase: DB, clientId: string, pdfBase64: stri
     };
   }
 
+  // Diagnostics for why extraction fell through to Claude — the real
+  // pipeline swallows this on purpose (fail-soft), but the lab exists to
+  // show exactly what happened, so surface it instead of hiding it.
+  let geminiError: string | null = null;
   const geminiKey = await resolveGeminiApiKey(supabase);
   if (geminiKey) {
     try {
@@ -145,8 +149,10 @@ export async function labExtract(supabase: DB, clientId: string, pdfBase64: stri
         outputTokens,
       };
     } catch (e) {
-      // fall through to Claude — same as the real pipeline
+      geminiError = e instanceof Error ? e.message : String(e);
     }
+  } else {
+    geminiError = "No Gemini API key configured (Settings, or GEMINI_API_KEY env var)";
   }
 
   const client = await getClientById(supabase, clientId);
@@ -170,6 +176,7 @@ export async function labExtract(supabase: DB, clientId: string, pdfBase64: stri
     result: parseClaudeInvoice(json),
     flags: [],
     fallbackUsed: true,
+    geminiError,
     rawResponse: text,
     inputTokens,
     outputTokens,
