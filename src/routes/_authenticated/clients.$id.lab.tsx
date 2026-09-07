@@ -1,0 +1,726 @@
+// Pipeline Lab — sandbox-only isolated pipeline test panel.
+//
+// HARD GATE: this page renders for exactly one client id. Not a feature
+// flag, not a DB column — a hardcoded string check, first thing in the
+// component. It is also not linked from any nav/sidebar — reachable only
+// by typing the URL.
+import { createFileRoute, redirect } from "@tanstack/react-router";
+import { useServerFn } from "@tanstack/react-start";
+import { Loader2, Trash2 } from "lucide-react";
+import { type ReactNode, useState } from "react";
+import { toast } from "sonner";
+
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+  AlertDialogTrigger,
+} from "@/components/ui/alert-dialog";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Input } from "@/components/ui/input";
+import { Textarea } from "@/components/ui/textarea";
+import {
+  labFetchVoucherFn,
+  labExtractFn,
+  labMatchContactFn,
+  labVendorRulesFn,
+  labCategorizeFn,
+  labDuplicateCheckFn,
+  labMathCheckFn,
+  labResolveCategoryFn,
+  labPreviewPayloadFn,
+  labAttachPdfFn,
+  labClearTestDataFn,
+} from "@/lib/pipeline-lab.functions";
+import { SANDBOX_CLIENT_ID } from "@/lib/pipeline-lab.server";
+
+export const Route = createFileRoute("/_authenticated/clients/$id/lab")({
+  // Hard gate, not a feature flag: any client id other than the sandbox one
+  // is redirected away before the page (or any of its data calls) ever
+  // renders. This runs in beforeLoad, not inline in the component, so the
+  // gate can't be bypassed by a conditional-hooks edge case.
+  beforeLoad: ({ params }) => {
+    if (params.id !== SANDBOX_CLIENT_ID) {
+      throw redirect({ to: "/clients/$id", params: { id: params.id } });
+    }
+  },
+  component: PipelineLabPage,
+});
+
+type Status = "idle" | "running" | "pass" | "fail" | "warn";
+
+function statusBadge(status: Status) {
+  const map: Record<Status, { label: string; className: string }> = {
+    idle: { label: "IDLE", className: "bg-muted text-muted-foreground" },
+    running: { label: "RUNNING", className: "bg-blue-500/15 text-blue-600" },
+    pass: { label: "PASS", className: "bg-green-500/15 text-green-600" },
+    fail: { label: "FAIL", className: "bg-destructive/15 text-destructive" },
+    warn: { label: "WARN", className: "bg-amber-500/15 text-amber-600" },
+  };
+  const s = map[status];
+  return (
+    <Badge className={s.className}>
+      {status === "running" ? <Loader2 className="mr-1 h-3 w-3 animate-spin" /> : null}
+      {s.label}
+    </Badge>
+  );
+}
+
+function OutputBox({ output }: { output: unknown }) {
+  if (output === null || output === undefined) return null;
+  return (
+    <pre className="mt-3 max-h-96 overflow-auto rounded-md border bg-muted p-3 text-xs">
+      {typeof output === "string" ? output : JSON.stringify(output, null, 2)}
+    </pre>
+  );
+}
+
+function StepCard({
+  number,
+  title,
+  description,
+  children,
+}: {
+  number: number;
+  title: string;
+  description: string;
+  children: ReactNode;
+}) {
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle className="flex items-center gap-2 text-base">
+          <Badge variant="outline">Step {number}</Badge>
+          {title}
+        </CardTitle>
+        <p className="text-sm text-muted-foreground">{description}</p>
+      </CardHeader>
+      <CardContent>{children}</CardContent>
+    </Card>
+  );
+}
+
+function fileToBase64(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const result = reader.result as string;
+      resolve(result.split(",")[1] ?? "");
+    };
+    reader.onerror = reject;
+    reader.readAsDataURL(file);
+  });
+}
+
+function PipelineLabPage() {
+  const [pdfBlobUrl, setPdfBlobUrl] = useState<string | null>(null);
+  const [clearOpen, setClearOpen] = useState(false);
+  const [clearing, setClearing] = useState(false);
+
+  const fetchVoucher = useServerFn(labFetchVoucherFn);
+  const extract = useServerFn(labExtractFn);
+  const matchContact = useServerFn(labMatchContactFn);
+  const vendorRules = useServerFn(labVendorRulesFn);
+  const categorize = useServerFn(labCategorizeFn);
+  const duplicateCheck = useServerFn(labDuplicateCheckFn);
+  const mathCheckFn = useServerFn(labMathCheckFn);
+  const resolveCategory = useServerFn(labResolveCategoryFn);
+  const previewPayload = useServerFn(labPreviewPayloadFn);
+  const attachPdf = useServerFn(labAttachPdfFn);
+  const clearTestData = useServerFn(labClearTestDataFn);
+
+  function pushPdf(base64: string | null) {
+    if (!base64) return;
+    const bytes = Uint8Array.from(atob(base64), (c) => c.charCodeAt(0));
+    const blob = new Blob([bytes as unknown as BlobPart], { type: "application/pdf" });
+    setPdfBlobUrl(URL.createObjectURL(blob));
+  }
+
+  async function handleClear() {
+    setClearing(true);
+    try {
+      const result = await clearTestData({ data: { clientId: SANDBOX_CLIENT_ID } });
+      if (result.ok) toast.success(`Cleared: ${result.tablesCleared.join(", ")}`);
+      else toast.error(`Some tables failed to clear: ${JSON.stringify(result.tablesFailed)}`);
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : "Clear failed");
+    } finally {
+      setClearing(false);
+      setClearOpen(false);
+    }
+  }
+
+  return (
+    <div className="flex h-[calc(100vh-4rem)] gap-4 p-4">
+      {/* Left panel — PDF viewer */}
+      <div className="w-[38%] shrink-0">
+        <Card className="h-full">
+          <CardHeader>
+            <CardTitle className="text-base">PDF Viewer</CardTitle>
+          </CardHeader>
+          <CardContent className="h-[calc(100%-4rem)]">
+            {pdfBlobUrl ? (
+              <iframe
+                src={pdfBlobUrl}
+                className="h-full w-full rounded border"
+                title="PDF preview"
+              />
+            ) : (
+              <div className="flex h-full items-center justify-center rounded border border-dashed text-sm text-muted-foreground">
+                PDF will appear here when a step produces one
+              </div>
+            )}
+          </CardContent>
+        </Card>
+      </div>
+
+      {/* Right panel — steps */}
+      <div className="flex-1 space-y-4 overflow-y-auto pr-2">
+        <div>
+          <div className="mb-1 flex items-center justify-between">
+            <h1 className="text-2xl font-bold">🧪 Pipeline Lab</h1>
+            <AlertDialog open={clearOpen} onOpenChange={setClearOpen}>
+              <AlertDialogTrigger asChild>
+                <Button variant="destructive" size="sm">
+                  <Trash2 className="mr-1 h-4 w-4" /> Clear Test Data
+                </Button>
+              </AlertDialogTrigger>
+              <AlertDialogContent>
+                <AlertDialogHeader>
+                  <AlertDialogTitle>Clear all sandbox pipeline data?</AlertDialogTitle>
+                  <AlertDialogDescription>
+                    Deletes pipeline_runs, run_items, pipeline_run_logs, voucher_extractions,
+                    pending_contacts, contact_enrichment_suggestions, booking_patterns, and
+                    contact_aliases — scoped strictly to the sandbox client only. Lexware data is
+                    not affected. Cannot be undone.
+                  </AlertDialogDescription>
+                </AlertDialogHeader>
+                <AlertDialogFooter>
+                  <AlertDialogCancel>Cancel</AlertDialogCancel>
+                  <AlertDialogAction onClick={handleClear} disabled={clearing}>
+                    {clearing ? <Loader2 className="mr-1 h-4 w-4 animate-spin" /> : null}
+                    Yes, clear it
+                  </AlertDialogAction>
+                </AlertDialogFooter>
+              </AlertDialogContent>
+            </AlertDialog>
+          </div>
+          <p className="text-sm text-muted-foreground">
+            Sandbox testing environment — each step runs independently and calls the same production
+            helpers the real pipeline uses.
+          </p>
+        </div>
+
+        <Step0 onRun={fetchVoucher} onPdf={pushPdf} />
+        <Step1 onRun={extract} onPdf={pushPdf} />
+        <Step2 onRun={matchContact} />
+        <Step3 onRun={vendorRules} />
+        <Step4 onRun={categorize} />
+        <Step5 onRun={duplicateCheck} />
+        <Step6 onRun={mathCheckFn} />
+        <Step7 onRun={resolveCategory} />
+        <Step8 onRun={previewPayload} />
+        <Step9 onRun={attachPdf} onPdf={pushPdf} />
+      </div>
+    </div>
+  );
+}
+
+// Each step below owns its own local state — no shared state except the
+// explicit "onPdf" callback for steps that produce a PDF.
+
+function Step0({
+  onRun,
+  onPdf,
+}: {
+  onRun: (a: { data: { clientId: string; voucherId: string } }) => Promise<unknown>;
+  onPdf: (b64: string | null) => void;
+}) {
+  const [voucherId, setVoucherId] = useState("");
+  const [status, setStatus] = useState<Status>("idle");
+  const [output, setOutput] = useState<unknown>(null);
+
+  async function run() {
+    setStatus("running");
+    try {
+      const result = (await onRun({ data: { clientId: SANDBOX_CLIENT_ID, voucherId } })) as {
+        hasFile: boolean;
+        pdfBase64: string | null;
+      };
+      setOutput(result);
+      onPdf(result.pdfBase64);
+      setStatus(result.hasFile ? "pass" : "warn");
+    } catch (e) {
+      setOutput(e instanceof Error ? e.message : String(e));
+      setStatus("fail");
+    }
+  }
+
+  return (
+    <StepCard number={0} title="Lexware Fetch" description="GET /vouchers/{id} + its PDF">
+      <div className="flex gap-2">
+        <Input
+          placeholder="Lexware Voucher ID (UUID)"
+          value={voucherId}
+          onChange={(e) => setVoucherId(e.target.value)}
+        />
+        <Button onClick={run} disabled={status === "running" || !voucherId}>
+          {status === "running" ? <Loader2 className="h-4 w-4 animate-spin" /> : "Run"}
+        </Button>
+        {statusBadge(status)}
+      </div>
+      <OutputBox output={output} />
+    </StepCard>
+  );
+}
+
+function Step1({
+  onRun,
+  onPdf,
+}: {
+  onRun: (a: { data: { clientId: string; pdfBase64: string } }) => Promise<unknown>;
+  onPdf: (b64: string | null) => void;
+}) {
+  const [file, setFile] = useState<File | null>(null);
+  const [status, setStatus] = useState<Status>("idle");
+  const [output, setOutput] = useState<unknown>(null);
+
+  async function run() {
+    if (!file) return;
+    setStatus("running");
+    try {
+      const b64 = await fileToBase64(file);
+      onPdf(b64);
+      const result = (await onRun({ data: { clientId: SANDBOX_CLIENT_ID, pdfBase64: b64 } })) as {
+        result: { vendorName: string | null; totalGross: number | null } | null;
+      };
+      setOutput(result);
+      const r = result.result;
+      setStatus(r && r.vendorName && r.totalGross != null ? "pass" : r ? "warn" : "fail");
+    } catch (e) {
+      setOutput(e instanceof Error ? e.message : String(e));
+      setStatus("fail");
+    }
+  }
+
+  return (
+    <StepCard
+      number={1}
+      title="Extraction"
+      description="ZUGFeRD → Gemini → Claude fallback cascade"
+    >
+      <div className="flex gap-2">
+        <Input
+          type="file"
+          accept="application/pdf"
+          onChange={(e) => setFile(e.target.files?.[0] ?? null)}
+        />
+        <Button onClick={run} disabled={status === "running" || !file}>
+          {status === "running" ? <Loader2 className="h-4 w-4 animate-spin" /> : "Run"}
+        </Button>
+        {statusBadge(status)}
+      </div>
+      <OutputBox output={output} />
+    </StepCard>
+  );
+}
+
+function Step2({
+  onRun,
+}: {
+  onRun: (a: { data: { clientId: string; vendorName: string } }) => Promise<unknown>;
+}) {
+  const [vendorName, setVendorName] = useState("");
+  const [status, setStatus] = useState<Status>("idle");
+  const [output, setOutput] = useState<unknown>(null);
+
+  async function run() {
+    setStatus("running");
+    try {
+      const result = (await onRun({ data: { clientId: SANDBOX_CLIENT_ID, vendorName } })) as {
+        debug: { matched: boolean; matchedVia: string | null };
+      };
+      setOutput(result);
+      setStatus(
+        !result.debug.matched ? "fail" : result.debug.matchedVia === "exact" ? "pass" : "warn",
+      );
+    } catch (e) {
+      setOutput(e instanceof Error ? e.message : String(e));
+      setStatus("fail");
+    }
+  }
+
+  return (
+    <StepCard
+      number={2}
+      title="Contact Matching"
+      description="Exact → normName → alias → fuzzy ladder"
+    >
+      <div className="flex gap-2">
+        <Input
+          placeholder="Vendor Name (raw, e.g. Deutsche Post AG)"
+          value={vendorName}
+          onChange={(e) => setVendorName(e.target.value)}
+        />
+        <Button onClick={run} disabled={status === "running" || !vendorName}>
+          {status === "running" ? <Loader2 className="h-4 w-4 animate-spin" /> : "Run"}
+        </Button>
+        {statusBadge(status)}
+      </div>
+      <OutputBox output={output} />
+    </StepCard>
+  );
+}
+
+function Step3({
+  onRun,
+}: {
+  onRun: (a: { data: { clientId: string; resolvedContactName: string } }) => Promise<unknown>;
+}) {
+  const [name, setName] = useState("");
+  const [status, setStatus] = useState<Status>("idle");
+  const [output, setOutput] = useState<unknown>(null);
+
+  async function run() {
+    setStatus("running");
+    try {
+      const result = (await onRun({
+        data: { clientId: SANDBOX_CLIENT_ID, resolvedContactName: name },
+      })) as {
+        totalRulesLoaded: number;
+        rulesFired: unknown[];
+      };
+      setOutput(result);
+      setStatus(result.totalRulesLoaded > 0 && result.rulesFired.length === 0 ? "warn" : "pass");
+    } catch (e) {
+      setOutput(e instanceof Error ? e.message : String(e));
+      setStatus("fail");
+    }
+  }
+
+  return (
+    <StepCard
+      number={3}
+      title="Vendor Rules"
+      description="buildVendorRuleBlock() — only the matching vendor's rule(s) fire"
+    >
+      <div className="flex gap-2">
+        <Input
+          placeholder="Resolved Contact Name (canonical)"
+          value={name}
+          onChange={(e) => setName(e.target.value)}
+        />
+        <Button onClick={run} disabled={status === "running" || !name}>
+          {status === "running" ? <Loader2 className="h-4 w-4 animate-spin" /> : "Run"}
+        </Button>
+        {statusBadge(status)}
+      </div>
+      <OutputBox output={output} />
+    </StepCard>
+  );
+}
+
+function Step4({
+  onRun,
+}: {
+  onRun: (a: { data: { clientId: string; invoiceJson: string } }) => Promise<unknown>;
+}) {
+  const [json, setJson] = useState(
+    '{\n  "vendorName": "",\n  "billKind": "",\n  "totalGross": 0\n}',
+  );
+  const [status, setStatus] = useState<Status>("idle");
+  const [output, setOutput] = useState<unknown>(null);
+
+  async function run() {
+    setStatus("running");
+    try {
+      const result = (await onRun({
+        data: { clientId: SANDBOX_CLIENT_ID, invoiceJson: json },
+      })) as {
+        categoryName: string | null;
+        tier: string;
+      };
+      setOutput(result);
+      setStatus(!result.categoryName ? "fail" : result.tier === "C" ? "warn" : "pass");
+    } catch (e) {
+      setOutput(e instanceof Error ? e.message : String(e));
+      setStatus("fail");
+    }
+  }
+
+  return (
+    <StepCard
+      number={4}
+      title="Categorization"
+      description="Tier A (pattern) → Tier B (vendor-dominant) → Tier C (Claude)"
+    >
+      <Textarea
+        rows={5}
+        value={json}
+        onChange={(e) => setJson(e.target.value)}
+        className="font-mono text-xs"
+      />
+      <div className="mt-2 flex gap-2">
+        <Button onClick={run} disabled={status === "running"}>
+          {status === "running" ? <Loader2 className="h-4 w-4 animate-spin" /> : "Run"}
+        </Button>
+        {statusBadge(status)}
+      </div>
+      <OutputBox output={output} />
+    </StepCard>
+  );
+}
+
+function Step5({
+  onRun,
+}: {
+  onRun: (a: { data: { clientId: string; invoiceJson: string } }) => Promise<unknown>;
+}) {
+  const [json, setJson] = useState(
+    '{\n  "contactId": "",\n  "invoiceNumber": "",\n  "totalGross": 0,\n  "invoiceDate": ""\n}',
+  );
+  const [status, setStatus] = useState<Status>("idle");
+  const [output, setOutput] = useState<unknown>(null);
+
+  async function run() {
+    setStatus("running");
+    try {
+      const result = (await onRun({
+        data: { clientId: SANDBOX_CLIENT_ID, invoiceJson: json },
+      })) as { data: unknown };
+      setOutput(result);
+      setStatus(result.data ? "warn" : "pass");
+    } catch (e) {
+      setOutput(e instanceof Error ? e.message : String(e));
+      setStatus("fail");
+    }
+  }
+
+  return (
+    <StepCard
+      number={5}
+      title="Duplicate Check"
+      description="findBookedDuplicate() against run_items"
+    >
+      <Textarea
+        rows={5}
+        value={json}
+        onChange={(e) => setJson(e.target.value)}
+        className="font-mono text-xs"
+      />
+      <div className="mt-2 flex gap-2">
+        <Button onClick={run} disabled={status === "running"}>
+          {status === "running" ? <Loader2 className="h-4 w-4 animate-spin" /> : "Run"}
+        </Button>
+        {statusBadge(status)}
+      </div>
+      <OutputBox output={output} />
+    </StepCard>
+  );
+}
+
+function Step6({ onRun }: { onRun: (a: { data: { invoiceJson: string } }) => Promise<unknown> }) {
+  const [json, setJson] = useState('{\n  "totalGross": 0,\n  "totalTax": 0,\n  "taxItems": []\n}');
+  const [status, setStatus] = useState<Status>("idle");
+  const [output, setOutput] = useState<unknown>(null);
+
+  async function run() {
+    setStatus("running");
+    try {
+      const result = (await onRun({ data: { invoiceJson: json } })) as { difference: number };
+      setOutput(result);
+      setStatus(result.difference < 0.02 ? "pass" : result.difference < 0.5 ? "warn" : "fail");
+    } catch (e) {
+      setOutput(e instanceof Error ? e.message : String(e));
+      setStatus("fail");
+    }
+  }
+
+  return (
+    <StepCard
+      number={6}
+      title="Math Check"
+      description="Line items sum vs. stated total (±€0.05 tolerance)"
+    >
+      <Textarea
+        rows={5}
+        value={json}
+        onChange={(e) => setJson(e.target.value)}
+        className="font-mono text-xs"
+      />
+      <div className="mt-2 flex gap-2">
+        <Button onClick={run} disabled={status === "running"}>
+          {status === "running" ? <Loader2 className="h-4 w-4 animate-spin" /> : "Run"}
+        </Button>
+        {statusBadge(status)}
+      </div>
+      <OutputBox output={output} />
+    </StepCard>
+  );
+}
+
+function Step7({
+  onRun,
+}: {
+  onRun: (a: { data: { clientId: string; categoryName: string } }) => Promise<unknown>;
+}) {
+  const [name, setName] = useState("");
+  const [status, setStatus] = useState<Status>("idle");
+  const [output, setOutput] = useState<unknown>(null);
+
+  async function run() {
+    setStatus("running");
+    try {
+      const result = (await onRun({
+        data: { clientId: SANDBOX_CLIENT_ID, categoryName: name },
+      })) as {
+        resolvedUuid: string | null;
+      };
+      setOutput(result);
+      setStatus(result.resolvedUuid ? "pass" : "fail");
+    } catch (e) {
+      setOutput(e instanceof Error ? e.message : String(e));
+      setStatus("fail");
+    }
+  }
+
+  return (
+    <StepCard
+      number={7}
+      title="Live Category Resolution"
+      description="getCategoryUuidByName() — live GET /posting-categories"
+    >
+      <div className="flex gap-2">
+        <Input
+          placeholder="Category Name (e.g. Bürobedarf)"
+          value={name}
+          onChange={(e) => setName(e.target.value)}
+        />
+        <Button onClick={run} disabled={status === "running" || !name}>
+          {status === "running" ? <Loader2 className="h-4 w-4 animate-spin" /> : "Run"}
+        </Button>
+        {statusBadge(status)}
+      </div>
+      <OutputBox output={output} />
+    </StepCard>
+  );
+}
+
+function Step8({
+  onRun,
+}: {
+  onRun: (a: { data: { clientId: string; invoiceJson: string } }) => Promise<unknown>;
+}) {
+  const [json, setJson] = useState(
+    '{\n  "inv": { "taxItems": [], "totalGross": 0, "totalTax": 0, "taxType": "gross" },\n  "contactId": "",\n  "categoryId": "",\n  "categoryName": ""\n}',
+  );
+  const [status, setStatus] = useState<Status>("idle");
+  const [output, setOutput] = useState<unknown>(null);
+
+  async function run() {
+    setStatus("running");
+    try {
+      const result = (await onRun({
+        data: { clientId: SANDBOX_CLIENT_ID, invoiceJson: json },
+      })) as {
+        warnings: string[];
+      };
+      setOutput(result);
+      setStatus(result.warnings.length > 0 ? "warn" : "pass");
+    } catch (e) {
+      setOutput(e instanceof Error ? e.message : String(e));
+      setStatus("fail");
+    }
+  }
+
+  return (
+    <StepCard
+      number={8}
+      title="Payload Preview"
+      description="Assembles the PUT payload — never sends it"
+    >
+      <p className="mb-2 text-sm font-bold text-destructive">
+        ⚠ PREVIEW ONLY — NOT SENT TO LEXWARE
+      </p>
+      <Textarea
+        rows={6}
+        value={json}
+        onChange={(e) => setJson(e.target.value)}
+        className="font-mono text-xs"
+      />
+      <div className="mt-2 flex gap-2">
+        <Button onClick={run} disabled={status === "running"}>
+          {status === "running" ? <Loader2 className="h-4 w-4 animate-spin" /> : "Run"}
+        </Button>
+        {statusBadge(status)}
+      </div>
+      <OutputBox output={output} />
+    </StepCard>
+  );
+}
+
+function Step9({
+  onRun,
+  onPdf,
+}: {
+  onRun: (a: {
+    data: { clientId: string; voucherId: string; pdfBase64: string; filename: string };
+  }) => Promise<unknown>;
+  onPdf: (b64: string | null) => void;
+}) {
+  const [voucherId, setVoucherId] = useState("");
+  const [file, setFile] = useState<File | null>(null);
+  const [status, setStatus] = useState<Status>("idle");
+  const [output, setOutput] = useState<unknown>(null);
+
+  async function run() {
+    if (!file) return;
+    setStatus("running");
+    try {
+      const b64 = await fileToBase64(file);
+      onPdf(b64);
+      const result = (await onRun({
+        data: { clientId: SANDBOX_CLIENT_ID, voucherId, pdfBase64: b64, filename: file.name },
+      })) as { attachError: string | null; fileFoundAfterAttach: boolean };
+      setOutput(result);
+      setStatus(result.attachError ? "fail" : result.fileFoundAfterAttach ? "pass" : "warn");
+    } catch (e) {
+      setOutput(e instanceof Error ? e.message : String(e));
+      setStatus("fail");
+    }
+  }
+
+  return (
+    <StepCard
+      number={9}
+      title="PDF Attachment"
+      description="attachVoucherFile() then re-fetch to confirm it landed"
+    >
+      <div className="flex gap-2">
+        <Input
+          placeholder="Voucher ID"
+          value={voucherId}
+          onChange={(e) => setVoucherId(e.target.value)}
+          className="max-w-xs"
+        />
+        <Input
+          type="file"
+          accept="application/pdf"
+          onChange={(e) => setFile(e.target.files?.[0] ?? null)}
+        />
+        <Button onClick={run} disabled={status === "running" || !file || !voucherId}>
+          {status === "running" ? <Loader2 className="h-4 w-4 animate-spin" /> : "Run"}
+        </Button>
+        {statusBadge(status)}
+      </div>
+      <OutputBox output={output} />
+    </StepCard>
+  );
+}

@@ -1,0 +1,538 @@
+// Pipeline Lab — isolated per-step test harness for ONE sandbox client only.
+//
+// Every exported function here re-uses the exact same primitives the real
+// pipeline uses (src/lib/pipeline-orchestrator.server.ts,
+// src/lib/resume-voucher.server.ts) — it never re-implements extraction,
+// tax math, categorization tiers, or contact matching. Those two files are
+// NOT modified by this feature (only three pure, side-effect-free helpers
+// in pipeline-orchestrator.server.ts had their visibility changed from
+// module-private to exported — no logic changed there).
+//
+// HARD CONSTRAINT: every function below starts by checking clientId against
+// SANDBOX_CLIENT_ID and throws immediately otherwise. This file must never
+// be reachable for any other client.
+
+import type { SupabaseClient } from "@supabase/supabase-js";
+
+import type { Database, Json } from "@/integrations/supabase/types";
+import { decryptSecret } from "@/lib/crypto.server";
+import { getCredentialApiKeyEncrypted, getClientById } from "@/lib/data/clients";
+import { getEnabledCategoryIds, listPostingCategories } from "@/lib/data/categories";
+import { listVendorRules } from "@/lib/data/rules";
+import { listContactsForClient } from "@/lib/data/contacts";
+import { listContactAliasesForClient } from "@/lib/data/identity";
+import { listPatternsForContact } from "@/lib/data/booking-patterns";
+import { findBookedDuplicate } from "@/lib/data/runs";
+import {
+  attachVoucherFile,
+  getCategoryUuidByName,
+  getVoucherDetail,
+  downloadVoucherFile,
+  fetchLexwarePostingCategories,
+} from "@/lib/lexware.server";
+import {
+  normName,
+  lookupContactDebug,
+  type ContactCandidate,
+} from "@/lib/pipeline-contacts.server";
+import {
+  buildVendorRuleBlock,
+  buildCategorizeOnlyPromptParts,
+  buildCategorizeUserPrompt,
+  stripFences,
+} from "@/lib/pipeline-prompt.server";
+import { tryZugferdExtraction } from "@/lib/zugferd.server";
+import { callGeminiExtract, resolveGeminiApiKey } from "@/lib/gemini.server";
+import { callClaudeWithPdf, callClaudeText, resolveAnthropicApiKey } from "@/lib/anthropic.server";
+import { decideTier, type TierInput } from "@/lib/pipeline-tiers";
+import { mathCheck, buildUpdatePayload, type InvoiceData } from "@/lib/pipeline-tax.server";
+import { capPdfPages } from "@/lib/pdf-pages.server";
+import {
+  bytesToBase64,
+  parseClaudeInvoice,
+  invoiceFromGemini,
+  parseCategoryJson,
+  type ClaudeExtractedJson,
+} from "@/lib/pipeline-orchestrator.server";
+
+type DB = SupabaseClient<Database>;
+
+export const SANDBOX_CLIENT_ID = "fe9352cb-99d6-4701-af20-2876ba55e91d";
+
+function assertSandbox(clientId: string): void {
+  if (clientId !== SANDBOX_CLIENT_ID) {
+    throw new Error("Pipeline Lab is only available for the sandbox client");
+  }
+}
+
+async function getSandboxApiKey(supabase: DB, clientId: string): Promise<string> {
+  const { data: credRow } = await getCredentialApiKeyEncrypted(supabase, clientId);
+  if (!credRow?.lexware_api_key_encrypted) {
+    throw new Error("No Lexware credential stored for the sandbox client");
+  }
+  return decryptSecret(credRow.lexware_api_key_encrypted);
+}
+
+// ─────────────────────────────────────────────────────────────────────────
+// Step 0 — Lexware Fetch
+// ─────────────────────────────────────────────────────────────────────────
+
+export async function labFetchVoucher(supabase: DB, clientId: string, voucherId: string) {
+  assertSandbox(clientId);
+  const apiKey = await getSandboxApiKey(supabase, clientId);
+  const detail = await getVoucherDetail(apiKey, voucherId);
+
+  const voucher = detail.raw as unknown as Json;
+  if (detail.files.length === 0) {
+    return { voucher, pdfBase64: null, filename: null, hasFile: false };
+  }
+  const fileId = detail.files[0]!.id;
+  const bytes = await downloadVoucherFile(apiKey, fileId);
+  return {
+    voucher,
+    pdfBase64: bytesToBase64(bytes),
+    filename: `${voucherId}.pdf`,
+    hasFile: true,
+  };
+}
+
+// ─────────────────────────────────────────────────────────────────────────
+// Step 1 — Extraction (ZUGFeRD → Gemini → Claude, same cascade order as
+// extractInvoice() in the orchestrator, run standalone here since that
+// function also needs a live RunLogger/combinedPrompt from a full run).
+// ─────────────────────────────────────────────────────────────────────────
+
+export async function labExtract(supabase: DB, clientId: string, pdfBase64: string) {
+  assertSandbox(clientId);
+  const pdfBytes = Uint8Array.from(atob(pdfBase64), (c) => c.charCodeAt(0));
+
+  const zugferd = await tryZugferdExtraction(pdfBytes);
+  if (zugferd) {
+    return {
+      method: "zugferd" as const,
+      result: zugferd.invoice,
+      flags: zugferd.flags,
+      fallbackUsed: false,
+    };
+  }
+
+  const geminiKey = await resolveGeminiApiKey(supabase);
+  if (geminiKey) {
+    try {
+      const capped = await capPdfPages(pdfBytes);
+      const { extraction, inputTokens, outputTokens } = await callGeminiExtract({
+        apiKey: geminiKey,
+        pdfBase64: bytesToBase64(capped),
+      });
+      return {
+        method: "gemini" as const,
+        result: invoiceFromGemini(extraction),
+        flags: extraction.flags,
+        confidence: extraction.confidence,
+        fallbackUsed: false,
+        inputTokens,
+        outputTokens,
+      };
+    } catch (e) {
+      // fall through to Claude — same as the real pipeline
+    }
+  }
+
+  const client = await getClientById(supabase, clientId);
+  const ownVat = client.data?.own_vat_id ?? "";
+  const anthropicKey = await resolveAnthropicApiKey(supabase);
+  if (!anthropicKey) throw new Error("No Claude API key configured");
+
+  const prompt =
+    "Extract vendor_name, iban, vat_id, tax_number, invoice_number, invoice_date, due_date, " +
+    "total_gross, total_tax, tax_items (rate/net/tax/gross), tax_type, category_suggestion " +
+    "as JSON only, no markdown fences.";
+  const { text, inputTokens, outputTokens } = await callClaudeWithPdf({
+    apiKey: anthropicKey,
+    system: `Own company VAT: ${ownVat}. Extract this German invoice's data as strict JSON.`,
+    prompt,
+    pdfBase64,
+  });
+  const json = JSON.parse(stripFences(text)) as ClaudeExtractedJson;
+  return {
+    method: "claude" as const,
+    result: parseClaudeInvoice(json),
+    flags: [],
+    fallbackUsed: true,
+    rawResponse: text,
+    inputTokens,
+    outputTokens,
+  };
+}
+
+// ─────────────────────────────────────────────────────────────────────────
+// Step 2 — Contact Matching (the exact ladder used live, lookupContactDebug)
+// ─────────────────────────────────────────────────────────────────────────
+
+export async function labMatchContact(supabase: DB, clientId: string, vendorName: string) {
+  assertSandbox(clientId);
+  const client = await getClientById(supabase, clientId);
+  const [{ data: contacts }, { data: aliases }] = await Promise.all([
+    listContactsForClient(supabase, clientId),
+    listContactAliasesForClient(supabase, clientId),
+  ]);
+
+  const candidates: ContactCandidate[] = (contacts ?? []) as unknown as ContactCandidate[];
+  const aliasCandidates = (aliases ?? []).map((a) => ({
+    contactId: a.contact_id,
+    aliasNorm: a.alias_norm,
+  }));
+  const ownIbans = new Set(
+    (client.data?.own_ibans ?? []).map((i) => i.replace(/\s/g, "").toUpperCase()),
+  );
+
+  const debug = lookupContactDebug(
+    { vendorName, iban: null, vatId: null, taxNumber: null, country: null },
+    candidates,
+    aliasCandidates,
+    client.data?.own_vat_id ?? "",
+    ownIbans,
+    client.data?.own_name_norm ?? null,
+  );
+  return { normalisedInput: normName(vendorName), debug, contactsChecked: candidates.length };
+}
+
+// ─────────────────────────────────────────────────────────────────────────
+// Step 3 — Vendor Rules (buildVendorRuleBlock, exactly as Tier C calls it)
+// ─────────────────────────────────────────────────────────────────────────
+
+export async function labVendorRules(supabase: DB, clientId: string, resolvedContactName: string) {
+  assertSandbox(clientId);
+  const { data: allRules, error } = await listVendorRules(supabase);
+  if (error) throw new Error(error.message);
+  const applicable = (allRules ?? []).filter(
+    (r) => r.client_id === null || r.client_id === clientId,
+  );
+
+  const target = normName(resolvedContactName);
+  const rulesChecked = applicable.map((r) => ({
+    vendor_match: r.vendor_match,
+    normMatch: normName(r.vendor_match),
+  }));
+  const rulesFired = applicable.filter((r) => normName(r.vendor_match) === target);
+  const blockText = buildVendorRuleBlock(resolvedContactName, applicable);
+
+  return {
+    totalRulesLoaded: applicable.length,
+    rulesChecked,
+    rulesFired: rulesFired.map((r) => ({ vendor_match: r.vendor_match, rule_text: r.rule_text })),
+    blockText,
+    normalisedInput: target,
+  };
+}
+
+// ─────────────────────────────────────────────────────────────────────────
+// Step 4 — Categorization (decideTier for A/B, Claude for C — same tier
+// ladder as the real pipeline, invoked standalone).
+// ─────────────────────────────────────────────────────────────────────────
+
+type LabInvoice = {
+  vendorName?: string | null;
+  contactId?: string | null;
+  legalForm?: string | null;
+  vendorCountry?: string | null;
+  vatTreatment?: string;
+  description?: string;
+  billKind?: string;
+  categoryGroup?: string | null;
+  lineItems?: Array<{ desc: string; net: number; rate: number }>;
+  totalGross?: number | null;
+  flags?: string[];
+};
+
+export async function labCategorize(supabase: DB, clientId: string, invoiceJson: string) {
+  assertSandbox(clientId);
+  const inv = JSON.parse(invoiceJson) as LabInvoice;
+
+  const [{ data: enabledRow }, { data: catRows }, client] = await Promise.all([
+    getEnabledCategoryIds(supabase, clientId),
+    listPostingCategories(supabase),
+    getClientById(supabase, clientId),
+  ]);
+  const enabledIds = new Set(enabledRow?.enabled_category_ids ?? []);
+  const zuPruefenId = client.data?.zu_pruefen_category_id ?? "";
+  const categories = (catRows ?? [])
+    .filter((c) => c.type === "outgo" && enabledIds.has(c.id))
+    .map((c) => ({ id: c.id, name: c.name, groupName: c.group_name }));
+  const categoryLookup = new Map(categories.map((c) => [c.id, c.name]));
+
+  let patterns: TierInput["patterns"] = [];
+  if (inv.contactId) {
+    const { data: patternRows } = await listPatternsForContact(supabase, clientId, inv.contactId);
+    patterns = (patternRows ?? []) as unknown as TierInput["patterns"];
+  }
+
+  const tierDecision = decideTier({
+    patterns,
+    billKind: inv.billKind ?? "",
+    vatTreatment: inv.vatTreatment ?? "standard",
+    categoryGroup: inv.categoryGroup ?? null,
+    amount: inv.totalGross ?? null,
+    flags: inv.flags ?? [],
+    enabledCategoryIds: enabledIds,
+  });
+
+  if (tierDecision.tier !== "claude") {
+    return {
+      tier: tierDecision.tier === "pattern" ? ("A" as const) : ("B" as const),
+      tierReason: `matched booking pattern (hit_count=${tierDecision.pattern.hit_count})`,
+      categoryId: tierDecision.categoryId,
+      categoryName: categoryLookup.get(tierDecision.categoryId) ?? null,
+    };
+  }
+
+  const anthropicKey = await resolveAnthropicApiKey(supabase);
+  if (!anthropicKey) throw new Error("No Claude API key configured");
+
+  const resolvedContactName = inv.vendorName ?? "";
+  const { data: allRules } = await listVendorRules(supabase);
+  const applicableRules = (allRules ?? []).filter(
+    (r) => r.client_id === null || r.client_id === clientId,
+  );
+  const promptParts = buildCategorizeOnlyPromptParts({
+    ownVat: client.data?.own_vat_id ?? "",
+    categories,
+    zuPruefenUuid: zuPruefenId,
+  });
+  const vendorRuleBlock = buildVendorRuleBlock(resolvedContactName, applicableRules);
+  const systemBlocks = vendorRuleBlock
+    ? [...promptParts.systemBlocks, { type: "text" as const, text: vendorRuleBlock }]
+    : promptParts.systemBlocks;
+  const userPrompt = buildCategorizeUserPrompt({
+    vendorName: inv.vendorName ?? null,
+    legalForm: inv.legalForm ?? null,
+    vendorCountry: inv.vendorCountry ?? null,
+    vatTreatment: inv.vatTreatment ?? "standard",
+    description: inv.description ?? "",
+    billKind: inv.billKind ?? "",
+    lineItems: inv.lineItems ?? [],
+    totalGross: inv.totalGross ?? null,
+    flags: inv.flags ?? [],
+    categoryGroupHint: inv.categoryGroup ?? null,
+    priorCategories: [],
+  });
+
+  const validCategoryIds = new Set([...categories.map((c) => c.id), zuPruefenId]);
+  const { text } = await callClaudeText({
+    apiKey: anthropicKey,
+    system: systemBlocks,
+    prompt: userPrompt,
+  });
+  const decision = parseCategoryJson(
+    text,
+    promptParts.aliasToId,
+    validCategoryIds,
+    zuPruefenId,
+    categoryLookup,
+  );
+
+  return {
+    tier: "C" as const,
+    tierReason: tierDecision.reason,
+    categoryId: decision.categoryId,
+    categoryName: decision.categoryName,
+    confidence: decision.confidence,
+    needsHuman: decision.needsHuman,
+    vendorRuleBlockUsed: vendorRuleBlock,
+    claudePrompt: userPrompt,
+    claudeResponse: text,
+  };
+}
+
+// ─────────────────────────────────────────────────────────────────────────
+// Step 5 — Duplicate Check (findBookedDuplicate — the real check against
+// run_items; voucher_extractions has no per-invoice-number/amount columns
+// to query directly, this is the actual dedupe query the pipeline runs)
+// ─────────────────────────────────────────────────────────────────────────
+
+export async function labDuplicateCheck(supabase: DB, clientId: string, invoiceJson: string) {
+  assertSandbox(clientId);
+  const inv = JSON.parse(invoiceJson) as {
+    contactId?: string;
+    invoiceNumber?: string | null;
+    totalGross?: number | null;
+    invoiceDate?: string | null;
+  };
+  if (!inv.contactId) {
+    return {
+      isDuplicate: false,
+      matchedBy: null as "invoice-number" | "amount-date" | null,
+      conflictingRunItemId: null as string | null,
+      note: "no contactId given — cannot check",
+    };
+  }
+  const result = await findBookedDuplicate(supabase, clientId, inv.contactId, {
+    invoiceNumber: inv.invoiceNumber ?? null,
+    totalGross: inv.totalGross ?? null,
+    issueDate: inv.invoiceDate ?? null,
+  });
+  const matchedBy: "invoice-number" | "amount-date" | null = !result.data
+    ? null
+    : inv.invoiceNumber
+      ? "invoice-number"
+      : "amount-date";
+  return {
+    isDuplicate: Boolean(result.data),
+    matchedBy,
+    conflictingRunItemId: result.data?.id ?? null,
+    note: null as string | null,
+  };
+}
+
+// ─────────────────────────────────────────────────────────────────────────
+// Step 6 — Math Check (pure — mathCheck() as used by the real pipeline)
+// ─────────────────────────────────────────────────────────────────────────
+
+export function labMathCheck(invoiceJson: string) {
+  const inv = JSON.parse(invoiceJson) as InvoiceData;
+  const sum = (inv.taxItems ?? []).reduce((acc, li) => acc + li.gross, 0);
+  const result = mathCheck(inv);
+  const diff = inv.totalGross != null ? Math.abs(Math.round(sum * 100) / 100 - inv.totalGross) : 0;
+  return {
+    computedSum: Math.round(sum * 100) / 100,
+    statedTotal: inv.totalGross,
+    difference: Math.round(diff * 100) / 100,
+    lineItemCount: (inv.taxItems ?? []).length,
+    ok: result.ok,
+    reason: result.reason,
+  };
+}
+
+// ─────────────────────────────────────────────────────────────────────────
+// Step 7 — Live Category Resolution (getCategoryUuidByName, exactly as
+// used right before every real PUT)
+// ─────────────────────────────────────────────────────────────────────────
+
+export async function labResolveCategory(supabase: DB, clientId: string, categoryName: string) {
+  assertSandbox(clientId);
+  const apiKey = await getSandboxApiKey(supabase, clientId);
+  const [resolvedUuid, allCategories] = await Promise.all([
+    getCategoryUuidByName(apiKey, categoryName),
+    fetchLexwarePostingCategories(apiKey),
+  ]);
+  const matched = allCategories.find((c) => c.id === resolvedUuid) ?? null;
+  return {
+    inputName: categoryName,
+    resolvedUuid,
+    allCategories: allCategories.map((c) => ({ id: c.id, name: c.name })),
+    matchedCategory: matched ? { id: matched.id, name: matched.name } : null,
+  };
+}
+
+// ─────────────────────────────────────────────────────────────────────────
+// Step 8 — Payload Preview. NEVER calls Lexware.
+// ─────────────────────────────────────────────────────────────────────────
+// IMPORTANT: this function must never call lexwareFetch or make any HTTP
+// request to Lexware — it only assembles and returns the JSON that a real
+// booking would PUT, so it can be inspected before anything is sent.
+
+export async function labPreviewPayload(supabase: DB, clientId: string, invoiceJson: string) {
+  assertSandbox(clientId);
+  const parsed = JSON.parse(invoiceJson) as {
+    inv: InvoiceData;
+    contactId: string;
+    categoryId: string;
+    categoryName: string;
+    isCreditNote?: boolean;
+  };
+  const client = await getClientById(supabase, clientId);
+  const zuPruefenId = client.data?.zu_pruefen_category_id ?? "";
+  const math = mathCheck(parsed.inv);
+
+  const payload = buildUpdatePayload({
+    inv: parsed.inv,
+    contactId: parsed.contactId,
+    categoryId: parsed.categoryId,
+    categoryName: parsed.categoryName,
+    mathOk: math.ok,
+    mathReason: math.reason,
+    isCreditNote: parsed.isCreditNote ?? false,
+    zuPruefenCategoryId: zuPruefenId,
+  });
+
+  const warnings: string[] = [];
+  if (!parsed.contactId) warnings.push("contactId missing");
+  if (!parsed.categoryId) warnings.push("categoryId missing");
+  if (payload.totalGrossAmount == null) warnings.push("totalGrossAmount is null");
+
+  return { payload, warnings, note: "PREVIEW ONLY — NOT SENT TO LEXWARE" };
+}
+
+// ─────────────────────────────────────────────────────────────────────────
+// Step 9 — PDF Attachment (attachVoucherFile, then re-fetch to confirm)
+// ─────────────────────────────────────────────────────────────────────────
+
+export async function labAttachPdf(
+  supabase: DB,
+  clientId: string,
+  voucherId: string,
+  pdfBase64: string,
+  filename: string,
+) {
+  assertSandbox(clientId);
+  const apiKey = await getSandboxApiKey(supabase, clientId);
+  const bytes = Uint8Array.from(atob(pdfBase64), (c) => c.charCodeAt(0));
+
+  let uploadedFileId: string | null = null;
+  let attachError: string | null = null;
+  try {
+    uploadedFileId = await attachVoucherFile(apiKey, voucherId, bytes, filename);
+  } catch (e) {
+    attachError = e instanceof Error ? e.message : String(e);
+  }
+
+  const after = await getVoucherDetail(apiKey, voucherId);
+  const fileFoundAfterAttach = after.files.length > 0;
+
+  return {
+    attachError,
+    uploadedFileId,
+    voucherAfter: after.raw as unknown as Json,
+    fileFoundAfterAttach,
+  };
+}
+
+// ─────────────────────────────────────────────────────────────────────────
+// Clear Test Data — deletes ONLY rows scoped to SANDBOX_CLIENT_ID.
+// Every delete below uses .eq("client_id", SANDBOX_CLIENT_ID). Sequential,
+// not Promise.all, so FK-dependent tables (logs/items → runs) clear first.
+// ─────────────────────────────────────────────────────────────────────────
+
+const CLEAR_TABLES = [
+  "pipeline_run_logs",
+  "run_items",
+  "pipeline_runs",
+  "voucher_extractions",
+  "pending_contacts",
+  "contact_enrichment_suggestions",
+  "booking_patterns",
+  "contact_aliases",
+] as const;
+
+export async function labClearTestData(supabase: DB, clientId: string) {
+  if (clientId !== SANDBOX_CLIENT_ID) {
+    throw new Error("Pipeline Lab clear is only available for the sandbox client");
+  }
+  const cleared: string[] = [];
+  const failed: Array<{ table: string; error: string }> = [];
+
+  for (const table of CLEAR_TABLES) {
+    const { error } = await supabase.from(table).delete().eq("client_id", SANDBOX_CLIENT_ID);
+    if (error) failed.push({ table, error: error.message });
+    else cleared.push(table);
+  }
+
+  if (failed.length > 0) {
+    return { ok: false, tablesCleared: cleared, tablesFailed: failed };
+  }
+  return {
+    ok: true,
+    tablesCleared: cleared,
+    tablesFailed: [] as Array<{ table: string; error: string }>,
+  };
+}

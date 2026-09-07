@@ -119,7 +119,10 @@ import {
 type DB = SupabaseClient<Database>;
 type ItemLog = ReturnType<RunLogger["forVoucher"]>;
 
-function bytesToBase64(bytes: Uint8Array): string {
+// Exported (visibility only, logic unchanged) so Pipeline Lab's isolated
+// per-step server actions (src/lib/pipeline-lab.server.ts) can reuse the
+// exact same pure mappers instead of re-deriving this shape.
+export function bytesToBase64(bytes: Uint8Array): string {
   const CHUNK = 0x8000;
   let binary = "";
   for (let i = 0; i < bytes.length; i += CHUNK) {
@@ -128,12 +131,12 @@ function bytesToBase64(bytes: Uint8Array): string {
   return btoa(binary);
 }
 
-async function sha256Hex(bytes: Uint8Array): Promise<string> {
+export async function sha256Hex(bytes: Uint8Array): Promise<string> {
   const digest = await crypto.subtle.digest("SHA-256", new Uint8Array(bytes).buffer as ArrayBuffer);
   return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, "0")).join("");
 }
 
-type ClaudeExtractedJson = {
+export type ClaudeExtractedJson = {
   vendor_name?: string | null;
   iban?: string | null;
   vat_id?: string | null;
@@ -154,7 +157,7 @@ type ClaudeExtractedJson = {
   reason?: string;
 };
 
-function parseClaudeInvoice(json: ClaudeExtractedJson): InvoiceData {
+export function parseClaudeInvoice(json: ClaudeExtractedJson): InvoiceData {
   let taxItems = (json.tax_items ?? [])
     .filter((t) => t && typeof t === "object")
     .map((t) => ({
@@ -191,7 +194,7 @@ function parseClaudeInvoice(json: ClaudeExtractedJson): InvoiceData {
   };
 }
 
-function invoiceFromGemini(g: GeminiExtraction): InvoiceData {
+export function invoiceFromGemini(g: GeminiExtraction): InvoiceData {
   return {
     vendorName: g.vendor.legal_name ?? g.vendor.raw_name,
     iban: g.vendor.iban,
@@ -213,7 +216,7 @@ function invoiceFromGemini(g: GeminiExtraction): InvoiceData {
   };
 }
 
-type CategoryDecision = {
+export type CategoryDecision = {
   categoryId: string;
   categoryName: string;
   categoryGroup: string | null;
@@ -222,7 +225,7 @@ type CategoryDecision = {
   reason: string;
 };
 
-function parseCategoryJson(
+export function parseCategoryJson(
   raw: string,
   aliasToId: Map<string, string>,
   validCategoryIds: Set<string>,

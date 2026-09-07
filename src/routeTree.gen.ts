@@ -27,6 +27,7 @@ import { Route as AuthenticatedClientsNewRouteImport } from './routes/_authentic
 import { Route as ApiCronCorrectionSyncRouteImport } from './routes/api/cron/correction-sync'
 import { Route as ApiCronDispatchRunsRouteImport } from './routes/api/cron/dispatch-runs'
 import { Route as ApiCronRefreshPricingRouteImport } from './routes/api/cron/refresh-pricing'
+import { Route as AuthenticatedClientsIdLabRouteImport } from './routes/_authenticated/clients.$id.lab'
 import { Route as ApiPublicHooksPipelineReportRouteImport } from './routes/api/public/hooks/pipeline-report'
 
 const IndexRoute = IndexRouteImport.update({
@@ -120,6 +121,12 @@ const ApiCronRefreshPricingRoute = ApiCronRefreshPricingRouteImport.update({
   path: '/api/cron/refresh-pricing',
   getParentRoute: () => rootRouteImport,
 } as any)
+const AuthenticatedClientsIdLabRoute =
+  AuthenticatedClientsIdLabRouteImport.update({
+    id: '/lab',
+    path: '/lab',
+    getParentRoute: () => AuthenticatedClientsIdRoute,
+  } as any)
 const ApiPublicHooksPipelineReportRoute =
   ApiPublicHooksPipelineReportRouteImport.update({
     id: '/api/public/hooks/pipeline-report',
@@ -139,12 +146,13 @@ export interface FileRoutesByFullPath {
   '/rules': typeof AuthenticatedRulesRoute
   '/runs': typeof AuthenticatedRunsRoute
   '/settings': typeof AuthenticatedSettingsRoute
-  '/clients/$id': typeof AuthenticatedClientsIdRoute
+  '/clients/$id': typeof AuthenticatedClientsIdRouteWithChildren
   '/clients/new': typeof AuthenticatedClientsNewRoute
   '/api/cron/correction-sync': typeof ApiCronCorrectionSyncRoute
   '/api/cron/dispatch-runs': typeof ApiCronDispatchRunsRoute
   '/api/cron/refresh-pricing': typeof ApiCronRefreshPricingRoute
   '/clients/': typeof AuthenticatedClientsIndexRoute
+  '/clients/$id/lab': typeof AuthenticatedClientsIdLabRoute
   '/api/public/hooks/pipeline-report': typeof ApiPublicHooksPipelineReportRoute
 }
 export interface FileRoutesByTo {
@@ -159,12 +167,13 @@ export interface FileRoutesByTo {
   '/rules': typeof AuthenticatedRulesRoute
   '/runs': typeof AuthenticatedRunsRoute
   '/settings': typeof AuthenticatedSettingsRoute
-  '/clients/$id': typeof AuthenticatedClientsIdRoute
+  '/clients/$id': typeof AuthenticatedClientsIdRouteWithChildren
   '/clients/new': typeof AuthenticatedClientsNewRoute
   '/api/cron/correction-sync': typeof ApiCronCorrectionSyncRoute
   '/api/cron/dispatch-runs': typeof ApiCronDispatchRunsRoute
   '/api/cron/refresh-pricing': typeof ApiCronRefreshPricingRoute
   '/clients': typeof AuthenticatedClientsIndexRoute
+  '/clients/$id/lab': typeof AuthenticatedClientsIdLabRoute
   '/api/public/hooks/pipeline-report': typeof ApiPublicHooksPipelineReportRoute
 }
 export interface FileRoutesById {
@@ -181,12 +190,13 @@ export interface FileRoutesById {
   '/_authenticated/rules': typeof AuthenticatedRulesRoute
   '/_authenticated/runs': typeof AuthenticatedRunsRoute
   '/_authenticated/settings': typeof AuthenticatedSettingsRoute
-  '/_authenticated/clients/$id': typeof AuthenticatedClientsIdRoute
+  '/_authenticated/clients/$id': typeof AuthenticatedClientsIdRouteWithChildren
   '/_authenticated/clients/new': typeof AuthenticatedClientsNewRoute
   '/api/cron/correction-sync': typeof ApiCronCorrectionSyncRoute
   '/api/cron/dispatch-runs': typeof ApiCronDispatchRunsRoute
   '/api/cron/refresh-pricing': typeof ApiCronRefreshPricingRoute
   '/_authenticated/clients/': typeof AuthenticatedClientsIndexRoute
+  '/_authenticated/clients/$id/lab': typeof AuthenticatedClientsIdLabRoute
   '/api/public/hooks/pipeline-report': typeof ApiPublicHooksPipelineReportRoute
 }
 export interface FileRouteTypes {
@@ -209,6 +219,7 @@ export interface FileRouteTypes {
     | '/api/cron/dispatch-runs'
     | '/api/cron/refresh-pricing'
     | '/clients/'
+    | '/clients/$id/lab'
     | '/api/public/hooks/pipeline-report'
   fileRoutesByTo: FileRoutesByTo
   to:
@@ -229,6 +240,7 @@ export interface FileRouteTypes {
     | '/api/cron/dispatch-runs'
     | '/api/cron/refresh-pricing'
     | '/clients'
+    | '/clients/$id/lab'
     | '/api/public/hooks/pipeline-report'
   id:
     | '__root__'
@@ -250,6 +262,7 @@ export interface FileRouteTypes {
     | '/api/cron/dispatch-runs'
     | '/api/cron/refresh-pricing'
     | '/_authenticated/clients/'
+    | '/_authenticated/clients/$id/lab'
     | '/api/public/hooks/pipeline-report'
   fileRoutesById: FileRoutesById
 }
@@ -391,6 +404,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ApiCronRefreshPricingRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/_authenticated/clients/$id/lab': {
+      id: '/_authenticated/clients/$id/lab'
+      path: '/lab'
+      fullPath: '/clients/$id/lab'
+      preLoaderRoute: typeof AuthenticatedClientsIdLabRouteImport
+      parentRoute: typeof AuthenticatedClientsIdRoute
+    }
     '/api/public/hooks/pipeline-report': {
       id: '/api/public/hooks/pipeline-report'
       path: '/api/public/hooks/pipeline-report'
@@ -400,6 +420,20 @@ declare module '@tanstack/react-router' {
     }
   }
 }
+
+interface AuthenticatedClientsIdRouteChildren {
+  AuthenticatedClientsIdLabRoute: typeof AuthenticatedClientsIdLabRoute
+}
+
+const AuthenticatedClientsIdRouteChildren: AuthenticatedClientsIdRouteChildren =
+  {
+    AuthenticatedClientsIdLabRoute: AuthenticatedClientsIdLabRoute,
+  }
+
+const AuthenticatedClientsIdRouteWithChildren =
+  AuthenticatedClientsIdRoute._addFileChildren(
+    AuthenticatedClientsIdRouteChildren,
+  )
 
 interface AuthenticatedRouteRouteChildren {
   AuthenticatedAnalyticsRoute: typeof AuthenticatedAnalyticsRoute
@@ -411,7 +445,7 @@ interface AuthenticatedRouteRouteChildren {
   AuthenticatedRulesRoute: typeof AuthenticatedRulesRoute
   AuthenticatedRunsRoute: typeof AuthenticatedRunsRoute
   AuthenticatedSettingsRoute: typeof AuthenticatedSettingsRoute
-  AuthenticatedClientsIdRoute: typeof AuthenticatedClientsIdRoute
+  AuthenticatedClientsIdRoute: typeof AuthenticatedClientsIdRouteWithChildren
   AuthenticatedClientsNewRoute: typeof AuthenticatedClientsNewRoute
   AuthenticatedClientsIndexRoute: typeof AuthenticatedClientsIndexRoute
 }
@@ -426,7 +460,7 @@ const AuthenticatedRouteRouteChildren: AuthenticatedRouteRouteChildren = {
   AuthenticatedRulesRoute: AuthenticatedRulesRoute,
   AuthenticatedRunsRoute: AuthenticatedRunsRoute,
   AuthenticatedSettingsRoute: AuthenticatedSettingsRoute,
-  AuthenticatedClientsIdRoute: AuthenticatedClientsIdRoute,
+  AuthenticatedClientsIdRoute: AuthenticatedClientsIdRouteWithChildren,
   AuthenticatedClientsNewRoute: AuthenticatedClientsNewRoute,
   AuthenticatedClientsIndexRoute: AuthenticatedClientsIndexRoute,
 }
