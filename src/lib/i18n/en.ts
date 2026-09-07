@@ -216,6 +216,10 @@ export const en: Dictionary = {
       bulkProgress:
         "Processing {{done}} of {{total}} — one at a time, to respect Lexware's rate limit",
       bulkDone: "{{ok}} approved, {{failed}} failed",
+      viewDocument: "View document",
+      documentLoadFailed: "Couldn't load the document",
+      documentUnavailable: "No file is attached to this voucher in Lexware",
+      documentDialogTitle: "Source document",
     },
     historyBootstrap: {
       title: "Import history",

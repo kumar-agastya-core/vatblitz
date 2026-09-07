@@ -215,6 +215,10 @@ export const de = {
       approveSelected: "Ausgewählte freigeben ({{count}})",
       bulkProgress: "Verarbeite {{done}} von {{total}} — nacheinander, wegen Lexware-Ratenlimit",
       bulkDone: "{{ok}} freigegeben, {{failed}} fehlgeschlagen",
+      viewDocument: "Beleg ansehen",
+      documentLoadFailed: "Beleg konnte nicht geladen werden",
+      documentUnavailable: "Für diesen Beleg ist keine Datei bei Lexware hinterlegt",
+      documentDialogTitle: "Quell-Beleg",
     },
     historyBootstrap: {
       title: "Verlauf importieren",

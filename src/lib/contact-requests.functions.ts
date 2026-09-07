@@ -23,10 +23,13 @@ import {
   createLexwareVendorContact,
   searchLexwareContactByVat,
   updateLexwareVendorContact,
+  getVoucherDetail,
+  downloadVoucherFile,
 } from "./lexware.server";
 import { normName } from "./pipeline-contacts.server";
 import { resumeAndBookVoucher, resumeWithCategorization } from "./resume-voucher.server";
 import { getRunItemsByIds, listRunItems, updateRunItemOutcome } from "./data/runs";
+import { bytesToBase64 } from "./pipeline-orchestrator.server";
 
 // ---- New-vendor requests -------------------------------------------------
 
@@ -360,4 +363,63 @@ export const rejectPendingReviewItem = createServerFn({ method: "POST" })
       detail: { itemId: data.itemId },
     });
     return { ok: true };
+  });
+
+// ---- Source-document preview (§4 — "let me see the actual PDF before I
+// approve a contact change") ------------------------------------------------
+//
+// None of the three review-queue rows carry a stored PDF — a vendor request/
+// enrichment suggestion is created for a voucher that was BLOCKED before
+// booking, and the pipeline only uploads to Storage on a successful booking
+// (pipeline-orchestrator.server.ts, right before outcome:"booked"). So this
+// fetches live from Lexware on demand, same as the voucher's own extraction
+// step did, using whichever voucher first triggered the pending item — not
+// stored anywhere, not cached, just fetched fresh each time the reviewer
+// actually asks to see it.
+
+async function fetchVoucherPdfBase64(
+  supabase: Parameters<typeof getCredentialApiKeyEncrypted>[0],
+  clientId: string,
+  voucherId: string,
+): Promise<{ pdfBase64: string | null; filename: string }> {
+  const { data: credRow } = await getCredentialApiKeyEncrypted(supabase, clientId);
+  if (!credRow?.lexware_api_key_encrypted) throw new Error("Kein Lexware-API-Schlüssel hinterlegt");
+  const apiKey = await decryptSecret(credRow.lexware_api_key_encrypted);
+  const detail = await getVoucherDetail(apiKey, voucherId);
+  if (detail.files.length === 0) return { pdfBase64: null, filename: `${voucherId}.pdf` };
+  const bytes = await downloadVoucherFile(apiKey, detail.files[0]!.id);
+  return { pdfBase64: bytesToBase64(bytes), filename: `${voucherId}.pdf` };
+}
+
+export const getVendorRequestDocument = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
+  .inputValidator((input: unknown) => z.object({ requestId: z.string().uuid() }).parse(input))
+  .handler(async ({ data, context }) => {
+    const { data: request } = await getCreationRequestById(context.supabase, data.requestId);
+    if (!request) throw new Error("Anfrage nicht gefunden");
+    const voucherId = request.voucher_ids[0];
+    if (!voucherId) throw new Error("Kein Beleg mit dieser Anfrage verknüpft");
+    return fetchVoucherPdfBase64(context.supabase, request.client_id, voucherId);
+  });
+
+export const getEnrichmentDocument = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
+  .inputValidator((input: unknown) => z.object({ suggestionId: z.string().uuid() }).parse(input))
+  .handler(async ({ data, context }) => {
+    const { data: suggestion } = await getEnrichmentById(context.supabase, data.suggestionId);
+    if (!suggestion) throw new Error("Vorschlag nicht gefunden");
+    const voucherId = suggestion.source_voucher_ids[0];
+    if (!voucherId) throw new Error("Kein Beleg mit diesem Vorschlag verknüpft");
+    return fetchVoucherPdfBase64(context.supabase, suggestion.client_id, voucherId);
+  });
+
+export const getPendingReviewDocument = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
+  .inputValidator((input: unknown) => z.object({ itemId: z.string().uuid() }).parse(input))
+  .handler(async ({ data, context }) => {
+    const { data: items } = await getRunItemsByIds(context.supabase, [data.itemId]);
+    const item = items?.[0];
+    if (!item) throw new Error("Beleg nicht gefunden");
+    if (!item.voucher_id) throw new Error("Kein Lexware-Beleg mit diesem Eintrag verknüpft");
+    return fetchVoucherPdfBase64(context.supabase, item.client_id, item.voucher_id);
   });

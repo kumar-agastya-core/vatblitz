@@ -14,7 +14,7 @@
 // Sequential + a fixed gap is the queue.
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
-import { Check, Loader2, UserPlus, X } from "lucide-react";
+import { Check, FileText, Loader2, UserPlus, X } from "lucide-react";
 import { useState } from "react";
 import { toast } from "sonner";
 
@@ -24,9 +24,19 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Checkbox } from "@/components/ui/checkbox";
 import {
+  Dialog,
+  DialogContent,
+  DialogHeader,
+  DialogTitle,
+  DialogTrigger,
+} from "@/components/ui/dialog";
+import {
   approveEnrichment,
   approvePendingReviewItem,
   approveVendorRequest,
+  getEnrichmentDocument,
+  getPendingReviewDocument,
+  getVendorRequestDocument,
   listEnrichmentSuggestions,
   listPendingReviewItems,
   listVendorRequests,
@@ -87,6 +97,75 @@ function ActionButtons({
         {t("clientDetail.reviewQueue.reject")}
       </Button>
     </div>
+  );
+}
+
+/** "See it with my own eyes before I approve" — none of the three
+ * review-queue rows carry a stored PDF (the pipeline only uploads to
+ * Storage on a successful booking, and these rows exist precisely because
+ * booking never happened yet), so this fetches the source document live
+ * from Lexware, on demand, only when the dialog is actually opened —
+ * never pre-fetched for every row in the list. */
+function ViewDocumentButton({
+  fetchDoc,
+}: {
+  fetchDoc: () => Promise<{ pdfBase64: string | null; filename: string }>;
+}) {
+  const { t } = useT();
+  const [open, setOpen] = useState(false);
+  const [status, setStatus] = useState<"idle" | "loading" | "ready" | "empty" | "error">("idle");
+  const [blobUrl, setBlobUrl] = useState<string | null>(null);
+
+  const handleOpenChange = async (next: boolean) => {
+    setOpen(next);
+    if (!next || status !== "idle") return;
+    setStatus("loading");
+    try {
+      const doc = await fetchDoc();
+      if (!doc.pdfBase64) {
+        setStatus("empty");
+        return;
+      }
+      const bytes = Uint8Array.from(atob(doc.pdfBase64), (c) => c.charCodeAt(0));
+      const blob = new Blob([bytes as unknown as BlobPart], { type: "application/pdf" });
+      setBlobUrl(URL.createObjectURL(blob));
+      setStatus("ready");
+    } catch {
+      setStatus("error");
+    }
+  };
+
+  return (
+    <Dialog open={open} onOpenChange={(next) => void handleOpenChange(next)}>
+      <DialogTrigger asChild>
+        <Button size="sm" variant="ghost">
+          <FileText className="mr-1.5 h-3.5 w-3.5" />
+          {t("clientDetail.reviewQueue.viewDocument")}
+        </Button>
+      </DialogTrigger>
+      <DialogContent className="max-w-3xl">
+        <DialogHeader>
+          <DialogTitle>{t("clientDetail.reviewQueue.documentDialogTitle")}</DialogTitle>
+        </DialogHeader>
+        <div className="h-[75vh]">
+          {status === "loading" ? (
+            <div className="flex h-full items-center justify-center">
+              <Loader2 className="h-6 w-6 animate-spin text-muted-foreground" />
+            </div>
+          ) : status === "ready" && blobUrl ? (
+            <iframe src={blobUrl} className="h-full w-full rounded border" title="PDF" />
+          ) : status === "empty" ? (
+            <p className="text-sm text-muted-foreground">
+              {t("clientDetail.reviewQueue.documentUnavailable")}
+            </p>
+          ) : status === "error" ? (
+            <p className="text-sm text-destructive">
+              {t("clientDetail.reviewQueue.documentLoadFailed")}
+            </p>
+          ) : null}
+        </div>
+      </DialogContent>
+    </Dialog>
   );
 }
 
@@ -172,6 +251,9 @@ export function ReviewQueue({ clientId }: { clientId: string }) {
   const fetchPendingReview = useServerFn(listPendingReviewItems);
   const runApproveReview = useServerFn(approvePendingReviewItem);
   const runRejectReview = useServerFn(rejectPendingReviewItem);
+  const fetchVendorDocument = useServerFn(getVendorRequestDocument);
+  const fetchEnrichmentDocument = useServerFn(getEnrichmentDocument);
+  const fetchReviewDocument = useServerFn(getPendingReviewDocument);
 
   const { data: vendorRequests } = useQuery({
     queryKey: ["vendor-requests", clientId],
@@ -303,23 +385,28 @@ export function ReviewQueue({ clientId }: { clientId: string }) {
                       {formatDateTime(r.created_at)}
                     </p>
                   </div>
-                  <ActionButtons
-                    busy={busyId === r.id}
-                    onApprove={() =>
-                      void withBusy(
-                        r.id,
-                        () => runApproveVendor({ data: { requestId: r.id } }),
-                        t("clientDetail.reviewQueue.vendorApproved"),
-                      )
-                    }
-                    onReject={() =>
-                      void withBusy(
-                        r.id,
-                        () => runRejectVendor({ data: { requestId: r.id } }),
-                        t("clientDetail.reviewQueue.vendorRejected"),
-                      )
-                    }
-                  />
+                  <div className="flex items-center gap-2">
+                    <ViewDocumentButton
+                      fetchDoc={() => fetchVendorDocument({ data: { requestId: r.id } })}
+                    />
+                    <ActionButtons
+                      busy={busyId === r.id}
+                      onApprove={() =>
+                        void withBusy(
+                          r.id,
+                          () => runApproveVendor({ data: { requestId: r.id } }),
+                          t("clientDetail.reviewQueue.vendorApproved"),
+                        )
+                      }
+                      onReject={() =>
+                        void withBusy(
+                          r.id,
+                          () => runRejectVendor({ data: { requestId: r.id } }),
+                          t("clientDetail.reviewQueue.vendorRejected"),
+                        )
+                      }
+                    />
+                  </div>
                 </div>
               );
             })}
@@ -388,23 +475,28 @@ export function ReviewQueue({ clientId }: { clientId: string }) {
                       </p>
                     </div>
                   </div>
-                  <ActionButtons
-                    busy={busyId === s.id}
-                    onApprove={() =>
-                      void withBusy(
-                        s.id,
-                        () => runApproveEnrichment({ data: { suggestionId: s.id } }),
-                        t("clientDetail.reviewQueue.enrichmentApproved"),
-                      )
-                    }
-                    onReject={() =>
-                      void withBusy(
-                        s.id,
-                        () => runRejectEnrichment({ data: { suggestionId: s.id } }),
-                        t("clientDetail.reviewQueue.enrichmentRejected"),
-                      )
-                    }
-                  />
+                  <div className="flex items-center gap-2">
+                    <ViewDocumentButton
+                      fetchDoc={() => fetchEnrichmentDocument({ data: { suggestionId: s.id } })}
+                    />
+                    <ActionButtons
+                      busy={busyId === s.id}
+                      onApprove={() =>
+                        void withBusy(
+                          s.id,
+                          () => runApproveEnrichment({ data: { suggestionId: s.id } }),
+                          t("clientDetail.reviewQueue.enrichmentApproved"),
+                        )
+                      }
+                      onReject={() =>
+                        void withBusy(
+                          s.id,
+                          () => runRejectEnrichment({ data: { suggestionId: s.id } }),
+                          t("clientDetail.reviewQueue.enrichmentRejected"),
+                        )
+                      }
+                    />
+                  </div>
                 </div>
               );
             })}
@@ -463,23 +555,28 @@ export function ReviewQueue({ clientId }: { clientId: string }) {
                     </p>
                   </div>
                 </div>
-                <ActionButtons
-                  busy={busyId === item.id}
-                  onApprove={() =>
-                    void withBusy(
-                      item.id,
-                      () => runApproveReview({ data: { itemId: item.id } }),
-                      t("clientDetail.reviewQueue.reviewApproved"),
-                    )
-                  }
-                  onReject={() =>
-                    void withBusy(
-                      item.id,
-                      () => runRejectReview({ data: { itemId: item.id } }),
-                      t("clientDetail.reviewQueue.reviewRejected"),
-                    )
-                  }
-                />
+                <div className="flex items-center gap-2">
+                  <ViewDocumentButton
+                    fetchDoc={() => fetchReviewDocument({ data: { itemId: item.id } })}
+                  />
+                  <ActionButtons
+                    busy={busyId === item.id}
+                    onApprove={() =>
+                      void withBusy(
+                        item.id,
+                        () => runApproveReview({ data: { itemId: item.id } }),
+                        t("clientDetail.reviewQueue.reviewApproved"),
+                      )
+                    }
+                    onReject={() =>
+                      void withBusy(
+                        item.id,
+                        () => runRejectReview({ data: { itemId: item.id } }),
+                        t("clientDetail.reviewQueue.reviewRejected"),
+                      )
+                    }
+                  />
+                </div>
               </div>
             ))}
           </CardContent>
