@@ -1,5 +1,5 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
+import { createFileRoute, Link, Outlet, useMatches, useNavigate } from "@tanstack/react-router";
 import { useServerFn } from "@tanstack/react-start";
 import { FileText, FlaskConical, Loader2, Play, RefreshCcw, Trash2 } from "lucide-react";
 import { useEffect, useState } from "react";
@@ -112,6 +112,12 @@ function ClientDetailPage() {
   const { id } = Route.useParams();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
+  // clients.$id.lab.tsx nests under this route in the router tree (same
+  // "clients.$id." filename prefix), so without this bailout its content
+  // never renders — this page has no <Outlet/> of its own and just draws
+  // its full body regardless of which child route (if any) matched.
+  const matches = useMatches();
+  const isLabRoute = matches.some((m) => m.routeId === "/_authenticated/clients/$id/lab");
 
   const fetchDetail = useServerFn(getClientDetail);
   const fetchProfile = useServerFn(getCategoryProfile);
@@ -664,6 +670,8 @@ function ClientDetailPage() {
   if (isLoading || !detail) {
     return <div className="text-sm text-muted-foreground">{t("clientDetail.loading")}</div>;
   }
+
+  if (isLabRoute) return <Outlet />;
 
   const { client, credential } = detail;
   const profileCategories = profile?.categories ?? [];
