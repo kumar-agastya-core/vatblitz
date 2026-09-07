@@ -57,7 +57,7 @@ import {
 
 type DB = SupabaseClient<Database>;
 
-export const SANDBOX_CLIENT_ID = "fe9352cb-99d6-4701-af20-2876ba55e91d";
+export const SANDBOX_CLIENT_ID = "74c94f1f-a77e-4993-b6b1-5d0201d32c0b";
 
 function assertSandbox(clientId: string): void {
   if (clientId !== SANDBOX_CLIENT_ID) {
