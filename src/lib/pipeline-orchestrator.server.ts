@@ -270,8 +270,8 @@ export function parseCategoryJson(
 // more failed run_item (and one more open exception) each time, forever,
 // with nothing ever actually fixing it. "Failure" here means a genuine
 // booking failure, not an open/awaiting-decision state like pending_review.
-const CIRCUIT_BREAKER_THRESHOLD = 3;
-const BOOKING_FAILURE_OUTCOMES = new Set<string>([
+export const CIRCUIT_BREAKER_THRESHOLD = 3;
+export const BOOKING_FAILURE_OUTCOMES = new Set<string>([
   "failed_math_check",
   "failed_locked",
   "failed_parse_error",
@@ -1763,7 +1763,7 @@ async function extractInvoice(opts: {
 
 /** One cheap "are these the same legal entity?" call for a borderline
  * name-similarity match (§3 Stage 3 step 6). */
-async function disambiguateSameEntity(opts: {
+export async function disambiguateSameEntity(opts: {
   apiKey: string;
   model: string;
   a: { name: string; country: string | null };

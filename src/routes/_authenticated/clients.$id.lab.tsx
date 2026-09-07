@@ -40,6 +40,19 @@ import {
   labPreviewPayloadFn,
   labAttachPdfFn,
   labClearTestDataFn,
+  labListContactRequestsFn,
+  labCreateContactRequestFn,
+  labApproveContactRequestFn,
+  labRejectContactRequestFn,
+  labListEnrichmentSuggestionsFn,
+  labCreateEnrichmentSuggestionFn,
+  labApproveEnrichmentFn,
+  labRejectEnrichmentFn,
+  labListPendingReviewFn,
+  labApprovePendingReviewFn,
+  labRejectPendingReviewFn,
+  labDisambiguateFn,
+  labCheckCircuitBreakerFn,
 } from "@/lib/pipeline-lab.functions";
 import { SANDBOX_CLIENT_ID } from "@/lib/pipeline-lab.server";
 
@@ -150,6 +163,19 @@ function PipelineLabPage() {
   const previewPayload = useServerFn(labPreviewPayloadFn);
   const attachPdf = useServerFn(labAttachPdfFn);
   const clearTestData = useServerFn(labClearTestDataFn);
+  const listContactRequests = useServerFn(labListContactRequestsFn);
+  const createContactRequest = useServerFn(labCreateContactRequestFn);
+  const approveContactRequest = useServerFn(labApproveContactRequestFn);
+  const rejectContactRequest = useServerFn(labRejectContactRequestFn);
+  const listEnrichmentSuggestions = useServerFn(labListEnrichmentSuggestionsFn);
+  const createEnrichmentSuggestion = useServerFn(labCreateEnrichmentSuggestionFn);
+  const approveEnrichment = useServerFn(labApproveEnrichmentFn);
+  const rejectEnrichment = useServerFn(labRejectEnrichmentFn);
+  const listPendingReview = useServerFn(labListPendingReviewFn);
+  const approvePendingReview = useServerFn(labApprovePendingReviewFn);
+  const rejectPendingReview = useServerFn(labRejectPendingReviewFn);
+  const disambiguate = useServerFn(labDisambiguateFn);
+  const checkCircuitBreaker = useServerFn(labCheckCircuitBreakerFn);
 
   function pushPdf(base64: string | null) {
     if (!base64) return;
@@ -245,6 +271,34 @@ function PipelineLabPage() {
         <Step7 onRun={resolveCategory} />
         <Step8 onRun={previewPayload} />
         <Step9 onRun={attachPdf} onPdf={pushPdf} />
+
+        <div className="pt-2">
+          <h2 className="text-lg font-bold">Approval loops & edge cases</h2>
+          <p className="text-sm text-muted-foreground">
+            Unlike the steps above, these actually write real data when approved — a real Lexware
+            contact, a real booking. That's unavoidable: these loops only exist to be
+            approved/rejected.
+          </p>
+        </div>
+        <ContactRequestCard
+          onList={listContactRequests}
+          onCreate={createContactRequest}
+          onApprove={approveContactRequest}
+          onReject={rejectContactRequest}
+        />
+        <EnrichmentCard
+          onList={listEnrichmentSuggestions}
+          onCreate={createEnrichmentSuggestion}
+          onApprove={approveEnrichment}
+          onReject={rejectEnrichment}
+        />
+        <SupervisedReviewCard
+          onList={listPendingReview}
+          onApprove={approvePendingReview}
+          onReject={rejectPendingReview}
+        />
+        <DisambiguationCard onRun={disambiguate} />
+        <CircuitBreakerCard onRun={checkCircuitBreaker} />
       </div>
     </div>
   );
@@ -1057,5 +1111,591 @@ function Step9({
       </div>
       <OutputBox output={output} />
     </StepCard>
+  );
+}
+
+// ─────────────────────────────────────────────────────────────────────────
+// Approval loops & edge cases — these WRITE real data when approved.
+// ─────────────────────────────────────────────────────────────────────────
+
+function MiniCard({
+  title,
+  description,
+  children,
+}: {
+  title: string;
+  description: string;
+  children: ReactNode;
+}) {
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle className="text-base">{title}</CardTitle>
+        <p className="text-sm text-muted-foreground">{description}</p>
+      </CardHeader>
+      <CardContent>{children}</CardContent>
+    </Card>
+  );
+}
+
+function ContactRequestCard({
+  onList,
+  onCreate,
+  onApprove,
+  onReject,
+}: {
+  onList: (a: { data: { clientId: string } }) => Promise<unknown>;
+  onCreate: (a: { data: Record<string, unknown> }) => Promise<unknown>;
+  onApprove: (a: { data: { clientId: string; requestId: string } }) => Promise<unknown>;
+  onReject: (a: { data: { clientId: string; requestId: string } }) => Promise<unknown>;
+}) {
+  const [requests, setRequests] = useState<unknown[]>([]);
+  const [listStatus, setListStatus] = useState<Status>("idle");
+  const [form, setForm] = useState({
+    vendorName: "",
+    vatId: "",
+    taxNumber: "",
+    iban: "",
+    country: "",
+    voucherId: "",
+  });
+  const [createStatus, setCreateStatus] = useState<Status>("idle");
+  const [createOutput, setCreateOutput] = useState<unknown>(null);
+  const [actionStatus, setActionStatus] = useState<Record<string, Status>>({});
+  const [actionOutput, setActionOutput] = useState<Record<string, unknown>>({});
+
+  async function loadRequests() {
+    setListStatus("running");
+    try {
+      const r = await onList({ data: { clientId: SANDBOX_CLIENT_ID } });
+      setRequests(r as unknown[]);
+      setListStatus("pass");
+    } catch (e) {
+      setListStatus("fail");
+    }
+  }
+
+  async function create() {
+    setCreateStatus("running");
+    try {
+      const r = await onCreate({
+        data: {
+          clientId: SANDBOX_CLIENT_ID,
+          vendorName: form.vendorName,
+          vatId: form.vatId || null,
+          taxNumber: form.taxNumber || null,
+          iban: form.iban || null,
+          country: form.country || null,
+          voucherId: form.voucherId,
+        },
+      });
+      setCreateOutput(r);
+      setCreateStatus("pass");
+      await loadRequests();
+    } catch (e) {
+      setCreateOutput(e instanceof Error ? e.message : String(e));
+      setCreateStatus("fail");
+    }
+  }
+
+  async function act(id: string, fn: typeof onApprove) {
+    setActionStatus((s) => ({ ...s, [id]: "running" }));
+    try {
+      const r = await fn({ data: { clientId: SANDBOX_CLIENT_ID, requestId: id } });
+      setActionOutput((s) => ({ ...s, [id]: r }));
+      setActionStatus((s) => ({ ...s, [id]: "pass" }));
+      await loadRequests();
+    } catch (e) {
+      setActionOutput((s) => ({ ...s, [id]: e instanceof Error ? e.message : String(e) }));
+      setActionStatus((s) => ({ ...s, [id]: "fail" }));
+    }
+  }
+
+  return (
+    <MiniCard
+      title="New-Vendor Contact Creation"
+      description="Create a pending request, approve it — creates the real Lexware contact and books every voucher waiting on it."
+    >
+      <div className="flex flex-wrap gap-2">
+        <Input
+          placeholder="Vendor name"
+          value={form.vendorName}
+          onChange={(e) => setForm({ ...form, vendorName: e.target.value })}
+          className="max-w-[180px]"
+        />
+        <Input
+          placeholder="VAT ID"
+          value={form.vatId}
+          onChange={(e) => setForm({ ...form, vatId: e.target.value })}
+          className="max-w-[140px]"
+        />
+        <Input
+          placeholder="Tax number"
+          value={form.taxNumber}
+          onChange={(e) => setForm({ ...form, taxNumber: e.target.value })}
+          className="max-w-[140px]"
+        />
+        <Input
+          placeholder="IBAN"
+          value={form.iban}
+          onChange={(e) => setForm({ ...form, iban: e.target.value })}
+          className="max-w-[180px]"
+        />
+        <Input
+          placeholder="Country"
+          value={form.country}
+          onChange={(e) => setForm({ ...form, country: e.target.value })}
+          className="max-w-[100px]"
+        />
+        <Input
+          placeholder="Voucher ID"
+          value={form.voucherId}
+          onChange={(e) => setForm({ ...form, voucherId: e.target.value })}
+          className="max-w-[180px]"
+        />
+        <Button
+          onClick={() => void create()}
+          disabled={createStatus === "running" || !form.vendorName || !form.voucherId}
+        >
+          {createStatus === "running" ? (
+            <Loader2 className="h-4 w-4 animate-spin" />
+          ) : (
+            "Create Request"
+          )}
+        </Button>
+        {createStatus !== "idle" ? statusBadge(createStatus) : null}
+      </div>
+      <OutputBox output={createOutput} />
+
+      <div className="mt-3 flex items-center gap-2">
+        <Button
+          variant="outline"
+          onClick={() => void loadRequests()}
+          disabled={listStatus === "running"}
+        >
+          {listStatus === "running" ? (
+            <Loader2 className="h-4 w-4 animate-spin" />
+          ) : (
+            "Load Pending Requests"
+          )}
+        </Button>
+        {listStatus !== "idle" ? statusBadge(listStatus) : null}
+      </div>
+      {requests.map((req) => {
+        const r = req as { id: string; proposed_profile: { name?: string }; voucher_ids: string[] };
+        return (
+          <div key={r.id} className="mt-2 rounded-md border p-2">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-sm font-medium">
+                {r.proposed_profile.name ?? "?"} · {r.voucher_ids.length} voucher(s)
+              </span>
+              <div className="flex items-center gap-2">
+                <Button
+                  size="sm"
+                  onClick={() => void act(r.id, onApprove)}
+                  disabled={actionStatus[r.id] === "running"}
+                >
+                  Approve
+                </Button>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={() => void act(r.id, onReject)}
+                  disabled={actionStatus[r.id] === "running"}
+                >
+                  Reject
+                </Button>
+                {actionStatus[r.id] ? statusBadge(actionStatus[r.id]!) : null}
+              </div>
+            </div>
+            <OutputBox output={actionOutput[r.id] ?? r} />
+          </div>
+        );
+      })}
+    </MiniCard>
+  );
+}
+
+function EnrichmentCard({
+  onList,
+  onCreate,
+  onApprove,
+  onReject,
+}: {
+  onList: (a: { data: { clientId: string } }) => Promise<unknown>;
+  onCreate: (a: { data: Record<string, unknown> }) => Promise<unknown>;
+  onApprove: (a: { data: { clientId: string; suggestionId: string } }) => Promise<unknown>;
+  onReject: (a: { data: { clientId: string; suggestionId: string } }) => Promise<unknown>;
+}) {
+  const [suggestions, setSuggestions] = useState<unknown[]>([]);
+  const [listStatus, setListStatus] = useState<Status>("idle");
+  const [contactId, setContactId] = useState("");
+  const [localJson, setLocalJson] = useState('{\n  "vatId": null\n}');
+  const [extractedJson, setExtractedJson] = useState('{\n  "vatId": "DE123456789"\n}');
+  const [voucherId, setVoucherId] = useState("");
+  const [createStatus, setCreateStatus] = useState<Status>("idle");
+  const [createOutput, setCreateOutput] = useState<unknown>(null);
+  const [actionStatus, setActionStatus] = useState<Record<string, Status>>({});
+  const [actionOutput, setActionOutput] = useState<Record<string, unknown>>({});
+
+  async function loadSuggestions() {
+    setListStatus("running");
+    try {
+      const r = await onList({ data: { clientId: SANDBOX_CLIENT_ID } });
+      setSuggestions(r as unknown[]);
+      setListStatus("pass");
+    } catch (e) {
+      setListStatus("fail");
+    }
+  }
+
+  async function create() {
+    setCreateStatus("running");
+    try {
+      const r = await onCreate({
+        data: {
+          clientId: SANDBOX_CLIENT_ID,
+          contactId,
+          local: JSON.parse(localJson),
+          extracted: JSON.parse(extractedJson),
+          voucherId,
+        },
+      });
+      setCreateOutput(r);
+      setCreateStatus("pass");
+      await loadSuggestions();
+    } catch (e) {
+      setCreateOutput(e instanceof Error ? e.message : String(e));
+      setCreateStatus("fail");
+    }
+  }
+
+  async function act(id: string, fn: typeof onApprove) {
+    setActionStatus((s) => ({ ...s, [id]: "running" }));
+    try {
+      const r = await fn({ data: { clientId: SANDBOX_CLIENT_ID, suggestionId: id } });
+      setActionOutput((s) => ({ ...s, [id]: r }));
+      setActionStatus((s) => ({ ...s, [id]: "pass" }));
+      await loadSuggestions();
+    } catch (e) {
+      setActionOutput((s) => ({ ...s, [id]: e instanceof Error ? e.message : String(e) }));
+      setActionStatus((s) => ({ ...s, [id]: "fail" }));
+    }
+  }
+
+  return (
+    <MiniCard
+      title="Contact Enrichment"
+      description="Create a suggestion from a local-vs-extracted diff, approve it — patches the real Lexware contact."
+    >
+      <div className="flex flex-wrap gap-2">
+        <Input
+          placeholder="Contact ID"
+          value={contactId}
+          onChange={(e) => setContactId(e.target.value)}
+          className="max-w-[220px]"
+        />
+        <Input
+          placeholder="Voucher ID"
+          value={voucherId}
+          onChange={(e) => setVoucherId(e.target.value)}
+          className="max-w-[220px]"
+        />
+      </div>
+      <div className="mt-2 flex flex-wrap gap-2">
+        <div>
+          <p className="mb-1 text-xs text-muted-foreground">Local (current contact fields)</p>
+          <Textarea
+            rows={4}
+            value={localJson}
+            onChange={(e) => setLocalJson(e.target.value)}
+            className="w-64 font-mono text-xs"
+          />
+        </div>
+        <div>
+          <p className="mb-1 text-xs text-muted-foreground">Extracted (from this invoice)</p>
+          <Textarea
+            rows={4}
+            value={extractedJson}
+            onChange={(e) => setExtractedJson(e.target.value)}
+            className="w-64 font-mono text-xs"
+          />
+        </div>
+      </div>
+      <div className="mt-2 flex items-center gap-2">
+        <Button
+          onClick={() => void create()}
+          disabled={createStatus === "running" || !contactId || !voucherId}
+        >
+          {createStatus === "running" ? (
+            <Loader2 className="h-4 w-4 animate-spin" />
+          ) : (
+            "Create Suggestion"
+          )}
+        </Button>
+        {createStatus !== "idle" ? statusBadge(createStatus) : null}
+      </div>
+      <OutputBox output={createOutput} />
+
+      <div className="mt-3 flex items-center gap-2">
+        <Button
+          variant="outline"
+          onClick={() => void loadSuggestions()}
+          disabled={listStatus === "running"}
+        >
+          {listStatus === "running" ? (
+            <Loader2 className="h-4 w-4 animate-spin" />
+          ) : (
+            "Load Pending Suggestions"
+          )}
+        </Button>
+        {listStatus !== "idle" ? statusBadge(listStatus) : null}
+      </div>
+      {suggestions.map((sug) => {
+        const s = sug as { id: string; contact_id: string };
+        return (
+          <div key={s.id} className="mt-2 rounded-md border p-2">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-sm font-medium">Contact {s.contact_id}</span>
+              <div className="flex items-center gap-2">
+                <Button
+                  size="sm"
+                  onClick={() => void act(s.id, onApprove)}
+                  disabled={actionStatus[s.id] === "running"}
+                >
+                  Approve
+                </Button>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={() => void act(s.id, onReject)}
+                  disabled={actionStatus[s.id] === "running"}
+                >
+                  Reject
+                </Button>
+                {actionStatus[s.id] ? statusBadge(actionStatus[s.id]!) : null}
+              </div>
+            </div>
+            <OutputBox output={actionOutput[s.id] ?? s} />
+          </div>
+        );
+      })}
+    </MiniCard>
+  );
+}
+
+function SupervisedReviewCard({
+  onList,
+  onApprove,
+  onReject,
+}: {
+  onList: (a: { data: { clientId: string } }) => Promise<unknown>;
+  onApprove: (a: { data: { clientId: string; itemId: string } }) => Promise<unknown>;
+  onReject: (a: { data: { clientId: string; itemId: string } }) => Promise<unknown>;
+}) {
+  const [items, setItems] = useState<unknown[]>([]);
+  const [listStatus, setListStatus] = useState<Status>("idle");
+  const [actionStatus, setActionStatus] = useState<Record<string, Status>>({});
+  const [actionOutput, setActionOutput] = useState<Record<string, unknown>>({});
+
+  async function load() {
+    setListStatus("running");
+    try {
+      const r = await onList({ data: { clientId: SANDBOX_CLIENT_ID } });
+      setItems(r as unknown[]);
+      setListStatus("pass");
+    } catch (e) {
+      setListStatus("fail");
+    }
+  }
+
+  async function act(id: string, fn: typeof onApprove) {
+    setActionStatus((s) => ({ ...s, [id]: "running" }));
+    try {
+      const r = await fn({ data: { clientId: SANDBOX_CLIENT_ID, itemId: id } });
+      setActionOutput((s) => ({ ...s, [id]: r }));
+      setActionStatus((s) => ({ ...s, [id]: "pass" }));
+      await load();
+    } catch (e) {
+      setActionOutput((s) => ({ ...s, [id]: e instanceof Error ? e.message : String(e) }));
+      setActionStatus((s) => ({ ...s, [id]: "fail" }));
+    }
+  }
+
+  return (
+    <MiniCard
+      title="Supervised Review (Tier D)"
+      description="Vouchers Claude flagged needsHuman or low-confidence — approve books for real via resumeAndBookVoucher."
+    >
+      <div className="flex items-center gap-2">
+        <Button variant="outline" onClick={() => void load()} disabled={listStatus === "running"}>
+          {listStatus === "running" ? (
+            <Loader2 className="h-4 w-4 animate-spin" />
+          ) : (
+            "Load Pending Review"
+          )}
+        </Button>
+        {listStatus !== "idle" ? statusBadge(listStatus) : null}
+      </div>
+      {items.map((it) => {
+        const item = it as {
+          id: string;
+          vendor_name_extracted: string | null;
+          category_name: string | null;
+        };
+        return (
+          <div key={item.id} className="mt-2 rounded-md border p-2">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-sm font-medium">
+                {item.vendor_name_extracted ?? "?"} → {item.category_name ?? "?"}
+              </span>
+              <div className="flex items-center gap-2">
+                <Button
+                  size="sm"
+                  onClick={() => void act(item.id, onApprove)}
+                  disabled={actionStatus[item.id] === "running"}
+                >
+                  Approve
+                </Button>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={() => void act(item.id, onReject)}
+                  disabled={actionStatus[item.id] === "running"}
+                >
+                  Reject
+                </Button>
+                {actionStatus[item.id] ? statusBadge(actionStatus[item.id]!) : null}
+              </div>
+            </div>
+            <OutputBox output={actionOutput[item.id] ?? item} />
+          </div>
+        );
+      })}
+    </MiniCard>
+  );
+}
+
+function DisambiguationCard({
+  onRun,
+}: {
+  onRun: (a: {
+    data: {
+      clientId: string;
+      nameA: string;
+      countryA: string | null;
+      nameB: string;
+      countryB: string | null;
+    };
+  }) => Promise<unknown>;
+}) {
+  const [nameA, setNameA] = useState("");
+  const [countryA, setCountryA] = useState("");
+  const [nameB, setNameB] = useState("");
+  const [countryB, setCountryB] = useState("");
+  const [status, setStatus] = useState<Status>("idle");
+  const [output, setOutput] = useState<unknown>(null);
+
+  async function run() {
+    setStatus("running");
+    try {
+      const r = await onRun({
+        data: {
+          clientId: SANDBOX_CLIENT_ID,
+          nameA,
+          countryA: countryA || null,
+          nameB,
+          countryB: countryB || null,
+        },
+      });
+      setOutput(r);
+      setStatus("pass");
+    } catch (e) {
+      setOutput(e instanceof Error ? e.message : String(e));
+      setStatus("fail");
+    }
+  }
+
+  return (
+    <MiniCard
+      title="Borderline Disambiguation"
+      description="The cheap 'same entity?' Claude call for a 70–92%-confidence fuzzy name match."
+    >
+      <div className="flex flex-wrap gap-2">
+        <Input
+          placeholder="Name A"
+          value={nameA}
+          onChange={(e) => setNameA(e.target.value)}
+          className="max-w-[200px]"
+        />
+        <Input
+          placeholder="Country A"
+          value={countryA}
+          onChange={(e) => setCountryA(e.target.value)}
+          className="max-w-[100px]"
+        />
+        <Input
+          placeholder="Name B"
+          value={nameB}
+          onChange={(e) => setNameB(e.target.value)}
+          className="max-w-[200px]"
+        />
+        <Input
+          placeholder="Country B"
+          value={countryB}
+          onChange={(e) => setCountryB(e.target.value)}
+          className="max-w-[100px]"
+        />
+        <Button onClick={() => void run()} disabled={status === "running" || !nameA || !nameB}>
+          {status === "running" ? <Loader2 className="h-4 w-4 animate-spin" /> : "Run"}
+        </Button>
+        {status !== "idle" ? statusBadge(status) : null}
+      </div>
+      <OutputBox output={output} />
+    </MiniCard>
+  );
+}
+
+function CircuitBreakerCard({
+  onRun,
+}: {
+  onRun: (a: { data: { clientId: string; voucherId: string } }) => Promise<unknown>;
+}) {
+  const [voucherId, setVoucherId] = useState("");
+  const [status, setStatus] = useState<Status>("idle");
+  const [output, setOutput] = useState<unknown>(null);
+
+  async function run() {
+    setStatus("running");
+    try {
+      const r = await onRun({ data: { clientId: SANDBOX_CLIENT_ID, voucherId } });
+      setOutput(r);
+      const wouldTrip = (r as { wouldTripBreaker?: boolean }).wouldTripBreaker;
+      setStatus(wouldTrip ? "warn" : "pass");
+    } catch (e) {
+      setOutput(e instanceof Error ? e.message : String(e));
+      setStatus("fail");
+    }
+  }
+
+  return (
+    <MiniCard
+      title="Circuit Breaker"
+      description="Read-only — shows this voucher's real recent outcome history against the 3-strikes threshold. Never writes fake failures to test it."
+    >
+      <div className="flex gap-2">
+        <Input
+          placeholder="Voucher ID"
+          value={voucherId}
+          onChange={(e) => setVoucherId(e.target.value)}
+          className="max-w-xs"
+        />
+        <Button onClick={() => void run()} disabled={status === "running" || !voucherId}>
+          {status === "running" ? <Loader2 className="h-4 w-4 animate-spin" /> : "Check"}
+        </Button>
+        {status !== "idle" ? statusBadge(status) : null}
+      </div>
+      <OutputBox output={output} />
+    </MiniCard>
   );
 }

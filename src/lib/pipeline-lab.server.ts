@@ -20,10 +20,32 @@ import { getCredentialApiKeyEncrypted, getClientById } from "@/lib/data/clients"
 import { getEnabledCategoryIds, listPostingCategories } from "@/lib/data/categories";
 import { getDefaultModels } from "@/lib/data/admin";
 import { listVendorRules } from "@/lib/data/rules";
-import { listContactsForClient } from "@/lib/data/contacts";
-import { listContactAliasesForClient } from "@/lib/data/identity";
+import { listContactsForClient, upsertContact } from "@/lib/data/contacts";
+import {
+  listContactAliasesForClient,
+  insertContactAlias,
+  findPendingCreationRequestByDedupeKey,
+  insertCreationRequest,
+  appendVoucherToCreationRequest,
+  listPendingCreationRequests,
+  getCreationRequestById,
+  decideCreationRequest,
+  findPendingEnrichment,
+  insertEnrichmentSuggestion,
+  bumpEnrichmentEvidence,
+  listPendingEnrichments,
+  getEnrichmentById,
+  decideEnrichment,
+} from "@/lib/data/identity";
 import { listPatternsForContact } from "@/lib/data/booking-patterns";
-import { findBookedDuplicate } from "@/lib/data/runs";
+import {
+  findBookedDuplicate,
+  listRunItems,
+  getRunItemsByIds,
+  updateRunItemOutcome,
+  listRecentOutcomesForVoucher,
+  getVoucherResetAt,
+} from "@/lib/data/runs";
 import {
   attachVoucherFile,
   getCategoryUuidByName,
@@ -31,6 +53,9 @@ import {
   downloadVoucherFile,
   fetchLexwarePostingCategories,
   fetchUncheckedVouchers,
+  searchLexwareContactByVat,
+  createLexwareVendorContact,
+  updateLexwareVendorContact,
 } from "@/lib/lexware.server";
 import {
   normName,
@@ -43,6 +68,13 @@ import {
   buildCategorizeUserPrompt,
   stripFences,
 } from "@/lib/pipeline-prompt.server";
+import {
+  computeDedupeKey,
+  computeEnrichmentDiff,
+  hashEnrichmentValues,
+  type EnrichmentField,
+} from "@/lib/pipeline-identity";
+import { vatIdFormatValid, ibanChecksumValid } from "@/lib/pipeline-validators";
 import { tryZugferdExtraction } from "@/lib/zugferd.server";
 import { callGeminiExtract, resolveGeminiApiKey, DEFAULT_GEMINI_MODEL } from "@/lib/gemini.server";
 import {
@@ -54,11 +86,15 @@ import {
 import { decideTier, type TierInput } from "@/lib/pipeline-tiers";
 import { mathCheck, buildUpdatePayload, type InvoiceData } from "@/lib/pipeline-tax.server";
 import { capPdfPages } from "@/lib/pdf-pages.server";
+import { resumeAndBookVoucher, resumeWithCategorization } from "@/lib/resume-voucher.server";
 import {
   bytesToBase64,
   parseClaudeInvoice,
   invoiceFromGemini,
   parseCategoryJson,
+  disambiguateSameEntity,
+  CIRCUIT_BREAKER_THRESHOLD,
+  BOOKING_FAILURE_OUTCOMES,
   type ClaudeExtractedJson,
 } from "@/lib/pipeline-orchestrator.server";
 
@@ -827,6 +863,366 @@ async function labFullChainInner(
   return { stages, stoppedAt, haltedByRequest: null };
 }
 
+// ═══════════════════════════════════════════════════════════════════════
+// Approval loops & edge cases — unlike everything above, these functions
+// WRITE real data (a real Lexware contact, a real booking) when you
+// approve something. That's the point: these loops only exist to be
+// approved/rejected, so "preview only" wouldn't test anything. Still
+// hard-scoped to SANDBOX_CLIENT_ID like everything else in this file, and
+// every write goes through the exact same functions the real Approvals
+// UI uses (contact-requests.functions.ts) — reimplemented as thin,
+// sandbox-checked wrappers around the same underlying primitives, not
+// duplicated logic.
+// ═══════════════════════════════════════════════════════════════════════
+
+// ---- New-vendor contact creation request ---------------------------------
+
+export async function labListContactRequests(supabase: DB, clientId: string) {
+  assertSandbox(clientId);
+  const { data } = await listPendingCreationRequests(supabase, clientId);
+  return data ?? [];
+}
+
+export async function labCreateContactRequest(
+  supabase: DB,
+  clientId: string,
+  input: {
+    vendorName: string;
+    vatId: string | null;
+    taxNumber: string | null;
+    iban: string | null;
+    country: string | null;
+    voucherId: string;
+  },
+) {
+  assertSandbox(clientId);
+  const dedupeKey = computeDedupeKey({
+    vatId: input.vatId,
+    iban: input.iban,
+    name: input.vendorName,
+  });
+  const { data: existing } = await findPendingCreationRequestByDedupeKey(
+    supabase,
+    clientId,
+    dedupeKey,
+  );
+  if (existing) {
+    await appendVoucherToCreationRequest(supabase, existing.id, [
+      ...existing.voucher_ids,
+      input.voucherId,
+    ]);
+    return { requestId: existing.id, appended: true, dedupeKey };
+  }
+  const { data, error } = await insertCreationRequest(supabase, {
+    clientId,
+    dedupeKey,
+    voucherIds: [input.voucherId],
+    extractionIds: [],
+    proposedProfile: {
+      name: input.vendorName,
+      vatId: input.vatId,
+      taxNumber: input.taxNumber,
+      iban: input.iban,
+      country: input.country,
+    } as unknown as Json,
+    validation: {
+      vatFormatValid: vatIdFormatValid(input.vatId),
+      ibanChecksumValid: ibanChecksumValid(input.iban),
+    } as unknown as Json,
+  });
+  if (error) throw new Error(error.message);
+  return { requestId: data.id, appended: false, dedupeKey };
+}
+
+/** Real write: creates the contact in Lexware (search-first, idempotent),
+ * mirrors it locally, then books every voucher that was waiting on it via
+ * resumeWithCategorization — the exact same chain the production Approve
+ * button triggers. */
+export async function labApproveContactRequest(supabase: DB, clientId: string, requestId: string) {
+  assertSandbox(clientId);
+  const { data: request } = await getCreationRequestById(supabase, requestId);
+  if (!request || request.client_id !== clientId)
+    throw new Error("Request not found for sandbox client");
+  const profile = request.proposed_profile as unknown as {
+    name: string;
+    vatId: string | null;
+    taxNumber: string | null;
+    iban: string | null;
+    country: string | null;
+  };
+  const apiKey = await getSandboxApiKey(supabase, clientId);
+
+  const existingContact = await searchLexwareContactByVat(apiKey, {
+    vatId: profile.vatId,
+    name: profile.name,
+  });
+  const contactId = existingContact
+    ? existingContact.id
+    : (
+        await createLexwareVendorContact(apiKey, {
+          name: profile.name,
+          vatId: profile.vatId,
+          taxNumber: profile.taxNumber,
+        })
+      ).id;
+
+  await upsertContact(supabase, {
+    id: contactId,
+    client_id: clientId,
+    name: profile.name,
+    vat_id: profile.vatId,
+    tax_number: profile.taxNumber,
+    iban: profile.iban,
+    country_code: profile.country,
+    role_vendor: true,
+    source: "auto_created",
+  });
+  await insertContactAlias(supabase, {
+    clientId,
+    contactId,
+    aliasNorm: normName(profile.name),
+    source: "human",
+  });
+  await decideCreationRequest(supabase, requestId, {
+    status: "approved",
+    decidedBy: "pipeline-lab",
+    resultingContactId: contactId,
+  });
+
+  const bookResults = await Promise.allSettled(
+    request.voucher_ids.map((voucherId) =>
+      resumeWithCategorization(supabase, clientId, voucherId, contactId),
+    ),
+  );
+  return {
+    contactId,
+    reusedExistingLexwareContact: Boolean(existingContact),
+    voucherResults: bookResults.map((r) =>
+      r.status === "fulfilled" ? r.value : { error: String(r.reason) },
+    ),
+  };
+}
+
+export async function labRejectContactRequest(supabase: DB, clientId: string, requestId: string) {
+  assertSandbox(clientId);
+  const { data: request } = await getCreationRequestById(supabase, requestId);
+  if (!request || request.client_id !== clientId)
+    throw new Error("Request not found for sandbox client");
+  await decideCreationRequest(supabase, requestId, {
+    status: "rejected",
+    decidedBy: "pipeline-lab",
+  });
+  return { ok: true };
+}
+
+// ---- Contact enrichment suggestions ---------------------------------------
+
+export async function labListEnrichmentSuggestions(supabase: DB, clientId: string) {
+  assertSandbox(clientId);
+  const { data } = await listPendingEnrichments(supabase, clientId);
+  return data ?? [];
+}
+
+export async function labCreateEnrichmentSuggestion(
+  supabase: DB,
+  clientId: string,
+  input: {
+    contactId: string;
+    local: Partial<Record<EnrichmentField, string | null>>;
+    extracted: Partial<Record<EnrichmentField, string | null>>;
+    voucherId: string;
+  },
+) {
+  assertSandbox(clientId);
+  const diffs = computeEnrichmentDiff(input.local, input.extracted);
+  if (diffs.length === 0) return { created: false, diffs };
+  const valuesHash = hashEnrichmentValues(diffs);
+  const { data: existing } = await findPendingEnrichment(
+    supabase,
+    clientId,
+    input.contactId,
+    valuesHash,
+  );
+  if (existing) {
+    await bumpEnrichmentEvidence(supabase, existing.id, existing.evidence_count + 1, [
+      ...existing.source_voucher_ids,
+      input.voucherId,
+    ]);
+    return { created: false, bumped: true, suggestionId: existing.id, diffs };
+  }
+  const { error } = await insertEnrichmentSuggestion(supabase, {
+    clientId,
+    contactId: input.contactId,
+    diff: diffs as unknown as Json,
+    sourceVoucherIds: [input.voucherId],
+    valuesHash,
+  });
+  if (error) throw new Error(error.message);
+  return { created: true, diffs };
+}
+
+/** Real write: patches the Lexware contact for real (iban is local-mirror
+ * only — Lexware's contact schema doesn't expose it), same field mapping
+ * as the production approveEnrichment action. */
+export async function labApproveEnrichment(supabase: DB, clientId: string, suggestionId: string) {
+  assertSandbox(clientId);
+  const { data: suggestion } = await getEnrichmentById(supabase, suggestionId);
+  if (!suggestion || suggestion.client_id !== clientId)
+    throw new Error("Suggestion not found for sandbox client");
+  const diffs = suggestion.diff as unknown as EnrichmentDiffEntryLike[];
+
+  const apiKey = await getSandboxApiKey(supabase, clientId);
+  const patch: Record<string, string> = {};
+  for (const d of diffs) {
+    if (["vatId", "taxNumber", "street", "zip", "city", "email", "phone"].includes(d.field)) {
+      patch[d.field] = d.proposed;
+    }
+  }
+  if (Object.keys(patch).length > 0) {
+    await updateLexwareVendorContact(apiKey, suggestion.contact_id, patch);
+  }
+  const ibanDiff = diffs.find((d) => d.field === "iban");
+  await upsertContact(supabase, {
+    id: suggestion.contact_id,
+    client_id: clientId,
+    name: "",
+    ...(ibanDiff ? { iban: ibanDiff.proposed } : {}),
+    ...(patch["vatId"] ? { vat_id: patch["vatId"] } : {}),
+    ...(patch["taxNumber"] ? { tax_number: patch["taxNumber"] } : {}),
+    ...(patch["street"] ? { street: patch["street"] } : {}),
+    ...(patch["zip"] ? { zip: patch["zip"] } : {}),
+    ...(patch["city"] ? { city: patch["city"] } : {}),
+    ...(patch["email"] ? { email: patch["email"] } : {}),
+    ...(patch["phone"] ? { phone: patch["phone"] } : {}),
+  });
+  await decideEnrichment(supabase, suggestionId, "approved");
+  return { ok: true, contactId: suggestion.contact_id, patched: Object.keys(patch) };
+}
+
+export async function labRejectEnrichment(supabase: DB, clientId: string, suggestionId: string) {
+  assertSandbox(clientId);
+  const { data: suggestion } = await getEnrichmentById(supabase, suggestionId);
+  if (!suggestion || suggestion.client_id !== clientId)
+    throw new Error("Suggestion not found for sandbox client");
+  await decideEnrichment(supabase, suggestionId, "rejected");
+  return { ok: true };
+}
+
+type EnrichmentDiffEntryLike = {
+  field: string;
+  local: string | null;
+  proposed: string;
+  kind: string;
+};
+
+// ---- Supervised review (Tier D) --------------------------------------------
+
+export async function labListPendingReview(supabase: DB, clientId: string) {
+  assertSandbox(clientId);
+  const { data } = await listRunItems(supabase, { clientId, outcome: "pending_review" });
+  return data ?? [];
+}
+
+/** Real write: books via resumeAndBookVoucher, exactly like the production
+ * "Approve" button on a pending_review card. */
+export async function labApprovePendingReview(supabase: DB, clientId: string, itemId: string) {
+  assertSandbox(clientId);
+  const { data: items } = await getRunItemsByIds(supabase, [itemId]);
+  const item = items?.[0];
+  if (!item || item.client_id !== clientId) throw new Error("Item not found for sandbox client");
+  if (!item.voucher_id || !item.contact_id || !item.category_id) {
+    throw new Error("Incomplete record — missing voucher/contact/category id");
+  }
+  const result = await resumeAndBookVoucher(
+    supabase,
+    clientId,
+    item.voucher_id,
+    item.contact_id,
+    item.category_id,
+    item.category_name ?? "Zu prüfen",
+  );
+  await updateRunItemOutcome(
+    supabase,
+    itemId,
+    result.outcome,
+    result.ok ? undefined : result.error,
+  );
+  return result;
+}
+
+export async function labRejectPendingReview(supabase: DB, clientId: string, itemId: string) {
+  assertSandbox(clientId);
+  const { data: items } = await getRunItemsByIds(supabase, [itemId]);
+  const item = items?.[0];
+  if (!item || item.client_id !== clientId) throw new Error("Item not found for sandbox client");
+  const { error } = await updateRunItemOutcome(supabase, itemId, "rejected");
+  if (error) throw new Error(error.message);
+  return { ok: true };
+}
+
+// ---- Borderline name-match disambiguation ---------------------------------
+
+export async function labDisambiguate(
+  supabase: DB,
+  clientId: string,
+  input: { nameA: string; countryA: string | null; nameB: string; countryB: string | null },
+) {
+  assertSandbox(clientId);
+  const anthropicKey = await resolveAnthropicApiKey(supabase);
+  if (!anthropicKey) throw new Error("No Claude API key configured");
+  const client = await getClientById(supabase, clientId);
+  const { data: defaultModels } = await getDefaultModels(supabase);
+  const model =
+    client.data?.claude_model ?? defaultModels?.default_claude_model ?? DEFAULT_CLAUDE_MODEL;
+  return disambiguateSameEntity({
+    apiKey: anthropicKey,
+    model,
+    a: { name: input.nameA, country: input.countryA },
+    b: { name: input.nameB, country: input.countryB },
+  });
+}
+
+// ---- Circuit breaker -------------------------------------------------------
+
+/** Read-only check — never writes fake failed run_items to trip this for
+ * real (that would pollute run history for no good reason). Shows what
+ * WOULD happen given the voucher's actual recent outcome history: reuses
+ * the exact threshold/outcome-set constants and logic the real pipeline's
+ * loop uses before every voucher. */
+export async function labCheckCircuitBreaker(supabase: DB, clientId: string, voucherId: string) {
+  assertSandbox(clientId);
+  const { data: resetRow } = await getVoucherResetAt(supabase, clientId, voucherId);
+  const { data: recentItems } = await listRecentOutcomesForVoucher(
+    supabase,
+    clientId,
+    voucherId,
+    CIRCUIT_BREAKER_THRESHOLD + 1,
+    resetRow?.reset_at ?? undefined,
+  );
+  const recentOutcomes = (recentItems ?? []).map((r) => r.outcome);
+  if (recentOutcomes[0] === "permanently_failed") {
+    return {
+      recentOutcomes,
+      consecutiveFailures: null,
+      threshold: CIRCUIT_BREAKER_THRESHOLD,
+      wouldTripBreaker: true,
+      alreadyPermanentlyFailed: true,
+    };
+  }
+  let consecutiveFailures = 0;
+  for (const outcome of recentOutcomes) {
+    if (BOOKING_FAILURE_OUTCOMES.has(outcome)) consecutiveFailures++;
+    else break;
+  }
+  return {
+    recentOutcomes,
+    consecutiveFailures,
+    threshold: CIRCUIT_BREAKER_THRESHOLD,
+    wouldTripBreaker: consecutiveFailures >= CIRCUIT_BREAKER_THRESHOLD,
+    alreadyPermanentlyFailed: false,
+  };
+}
+
 // ─────────────────────────────────────────────────────────────────────────
 // Clear Test Data — deletes ONLY rows scoped to SANDBOX_CLIENT_ID.
 // Every delete below uses .eq("client_id", SANDBOX_CLIENT_ID). Sequential,
@@ -840,6 +1236,7 @@ const CLEAR_TABLES = [
   "voucher_extractions",
   "pending_contacts",
   "contact_enrichment_suggestions",
+  "contact_creation_requests",
   "booking_patterns",
   "contact_aliases",
 ] as const;
