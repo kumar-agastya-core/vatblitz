@@ -27,6 +27,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import {
+  labListPendingVouchersFn,
   labFetchVoucherFn,
   labExtractFn,
   labMatchContactFn,
@@ -124,6 +125,7 @@ function PipelineLabPage() {
   const [clearOpen, setClearOpen] = useState(false);
   const [clearing, setClearing] = useState(false);
 
+  const listPendingVouchers = useServerFn(labListPendingVouchersFn);
   const fetchVoucher = useServerFn(labFetchVoucherFn);
   const extract = useServerFn(labExtractFn);
   const matchContact = useServerFn(labMatchContactFn);
@@ -218,7 +220,7 @@ function PipelineLabPage() {
           </p>
         </div>
 
-        <Step0 onRun={fetchVoucher} onPdf={pushPdf} />
+        <Step0 onList={listPendingVouchers} onRun={fetchVoucher} onPdf={pushPdf} />
         <Step1 onRun={extract} onPdf={pushPdf} />
         <Step2 onRun={matchContact} />
         <Step3 onRun={vendorRules} />
@@ -236,21 +238,48 @@ function PipelineLabPage() {
 // Each step below owns its own local state — no shared state except the
 // explicit "onPdf" callback for steps that produce a PDF.
 
+type PendingVoucher = {
+  id: string;
+  voucherType: string;
+  voucherStatus: string;
+  contactName: string | null;
+  voucherDate: string | null;
+  totalAmount: number | null;
+};
+
 function Step0({
+  onList,
   onRun,
   onPdf,
 }: {
+  onList: (a: { data: { clientId: string } }) => Promise<unknown>;
   onRun: (a: { data: { clientId: string; voucherId: string } }) => Promise<unknown>;
   onPdf: (b64: string | null) => void;
 }) {
   const [voucherId, setVoucherId] = useState("");
   const [status, setStatus] = useState<Status>("idle");
   const [output, setOutput] = useState<unknown>(null);
+  const [listStatus, setListStatus] = useState<Status>("idle");
+  const [pending, setPending] = useState<PendingVoucher[] | null>(null);
 
-  async function run() {
+  async function loadZuPruefen() {
+    setListStatus("running");
+    try {
+      const result = (await onList({ data: { clientId: SANDBOX_CLIENT_ID } })) as PendingVoucher[];
+      setPending(result);
+      setListStatus(result.length > 0 ? "pass" : "warn");
+    } catch (e) {
+      setPending(null);
+      setListStatus("fail");
+      setOutput(e instanceof Error ? e.message : String(e));
+    }
+  }
+
+  async function run(id: string) {
+    setVoucherId(id);
     setStatus("running");
     try {
-      const result = (await onRun({ data: { clientId: SANDBOX_CLIENT_ID, voucherId } })) as {
+      const result = (await onRun({ data: { clientId: SANDBOX_CLIENT_ID, voucherId: id } })) as {
         hasFile: boolean;
         pdfBase64: string | null;
       };
@@ -264,18 +293,62 @@ function Step0({
   }
 
   return (
-    <StepCard number={0} title="Lexware Fetch" description="GET /vouchers/{id} + its PDF">
-      <div className="flex gap-2">
-        <Input
-          placeholder="Lexware Voucher ID (UUID)"
-          value={voucherId}
-          onChange={(e) => setVoucherId(e.target.value)}
-        />
-        <Button onClick={run} disabled={status === "running" || !voucherId}>
-          {status === "running" ? <Loader2 className="h-4 w-4 animate-spin" /> : "Run"}
+    <StepCard
+      number={0}
+      title="Lexware Fetch"
+      description="Pick a voucher currently sitting in Zu prüfen — no UUID typing"
+    >
+      <div className="flex items-center gap-2">
+        <Button variant="outline" onClick={loadZuPruefen} disabled={listStatus === "running"}>
+          {listStatus === "running" ? (
+            <Loader2 className="h-4 w-4 animate-spin" />
+          ) : (
+            "Load Zu prüfen"
+          )}
         </Button>
-        {statusBadge(status)}
+        {listStatus !== "idle" ? statusBadge(listStatus) : null}
+        {pending ? (
+          <span className="text-sm text-muted-foreground">{pending.length} voucher(s)</span>
+        ) : null}
       </div>
+
+      {pending && pending.length > 0 ? (
+        <div className="mt-3 max-h-64 overflow-auto rounded-md border">
+          {pending.map((v) => (
+            <button
+              key={v.id}
+              onClick={() => void run(v.id)}
+              disabled={status === "running"}
+              className="flex w-full items-center justify-between gap-2 border-b px-3 py-2 text-left text-sm last:border-b-0 hover:bg-muted disabled:opacity-50"
+            >
+              <span className="truncate">{v.contactName ?? "Unbekannt"}</span>
+              <span className="shrink-0 text-xs text-muted-foreground">
+                {v.voucherDate ?? "—"} ·{" "}
+                {v.totalAmount != null ? `€${v.totalAmount.toFixed(2)}` : "—"}
+              </span>
+              {voucherId === v.id ? statusBadge(status) : null}
+            </button>
+          ))}
+        </div>
+      ) : null}
+
+      <details className="mt-3">
+        <summary className="cursor-pointer text-xs text-muted-foreground">
+          Or fetch by voucher ID directly
+        </summary>
+        <div className="mt-2 flex gap-2">
+          <Input
+            placeholder="Lexware Voucher ID (UUID)"
+            value={voucherId}
+            onChange={(e) => setVoucherId(e.target.value)}
+          />
+          <Button onClick={() => void run(voucherId)} disabled={status === "running" || !voucherId}>
+            {status === "running" ? <Loader2 className="h-4 w-4 animate-spin" /> : "Run"}
+          </Button>
+          {statusBadge(status)}
+        </div>
+      </details>
+
       <OutputBox output={output} />
     </StepCard>
   );

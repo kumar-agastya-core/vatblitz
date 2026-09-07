@@ -8,6 +8,7 @@ import { z } from "zod";
 
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
 import {
+  labListPendingVouchers,
   labFetchVoucher,
   labExtract,
   labMatchContact,
@@ -20,6 +21,11 @@ import {
   labAttachPdf,
   labClearTestData,
 } from "@/lib/pipeline-lab.server";
+
+export const labListPendingVouchersFn = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
+  .inputValidator((input: unknown) => z.object({ clientId: z.string() }).parse(input))
+  .handler(async ({ data, context }) => labListPendingVouchers(context.supabase, data.clientId));
 
 export const labFetchVoucherFn = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])

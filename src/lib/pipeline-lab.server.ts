@@ -29,6 +29,7 @@ import {
   getVoucherDetail,
   downloadVoucherFile,
   fetchLexwarePostingCategories,
+  fetchUncheckedVouchers,
 } from "@/lib/lexware.server";
 import {
   normName,
@@ -76,6 +77,16 @@ async function getSandboxApiKey(supabase: DB, clientId: string): Promise<string>
 // ─────────────────────────────────────────────────────────────────────────
 // Step 0 — Lexware Fetch
 // ─────────────────────────────────────────────────────────────────────────
+
+/** Whatever's actually sitting in Lexware's "Zu prüfen" section right now —
+ * GET /voucherlist?voucherStatus=unchecked, same call the real pipeline
+ * uses to find work. Lets Step 0 offer a pick-list instead of making you
+ * type a voucher UUID by hand. */
+export async function labListPendingVouchers(supabase: DB, clientId: string) {
+  assertSandbox(clientId);
+  const apiKey = await getSandboxApiKey(supabase, clientId);
+  return fetchUncheckedVouchers(apiKey);
+}
 
 export async function labFetchVoucher(supabase: DB, clientId: string, voucherId: string) {
   assertSandbox(clientId);
