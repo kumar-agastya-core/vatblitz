@@ -39,6 +39,7 @@ import { vendorCountryFromVat, deriveVatTreatment } from "@/lib/pipeline-validat
 import {
   buildCategorizeOnlyPromptParts,
   buildCategorizeUserPrompt,
+  buildVendorRuleBlock,
   stripFences,
 } from "@/lib/pipeline-prompt.server";
 import {
@@ -530,16 +531,27 @@ export async function resumeWithCategorization(
     categoryId = decision.categoryId;
     categoryName = categoryLookup.get(categoryId) ?? "Zu prüfen";
   } else {
+    // Resolved contact name, not the raw PDF-extracted vendorName — same
+    // reasoning as pipeline-orchestrator.server.ts's Tier-C call: contactId
+    // here is already known (passed into this function), but there's no
+    // pre-loaded `contacts` array in this path, so look it up directly.
+    // Falls back to the raw extracted name only if that lookup comes up
+    // empty — never crashes on a missing contact.
+    const { data: contactRow } = await supabase
+      .from("contacts")
+      .select("name")
+      .eq("id", contactId)
+      .maybeSingle();
+    const resolvedContactName = contactRow?.name ?? inv.vendorName ?? "";
+
     const { data: allRules } = await listVendorRules(supabase);
-    const vendorRulesText = (allRules ?? [])
-      .filter((r) => r.client_id === null || r.client_id === clientId)
-      .map((r) => `${r.vendor_match}: ${r.rule_text}`)
-      .join("\n");
+    const applicableRules = (allRules ?? []).filter(
+      (r) => r.client_id === null || r.client_id === clientId,
+    );
     const promptParts = buildCategorizeOnlyPromptParts({
       ownVat: client.own_vat_id ?? "",
       categories: outgoCategories.map((c) => ({ id: c.id, name: c.name, groupName: c.group_name })),
       zuPruefenUuid: zuPruefenId,
-      vendorRulesText,
     });
     const userPrompt = buildCategorizeUserPrompt({
       vendorName: inv.vendorName,
@@ -554,10 +566,17 @@ export async function resumeWithCategorization(
       categoryGroupHint: extractionRow.category_group,
       priorCategories: [],
     });
+    // Same shared helper as the automated pipeline — only the matching
+    // vendor's rule(s), built fresh for this one call, never baked into
+    // the cached base prompt above.
+    const vendorRuleBlock = buildVendorRuleBlock(resolvedContactName, applicableRules);
+    const systemBlocksForThisCall = vendorRuleBlock
+      ? [...promptParts.systemBlocks, { type: "text" as const, text: vendorRuleBlock }]
+      : promptParts.systemBlocks;
     const res = await callClaudeText({
       apiKey: anthropicKey,
       model: claudeModel,
-      system: promptParts.systemBlocks,
+      system: systemBlocksForThisCall,
       prompt: userPrompt,
     });
     const json = JSON.parse(stripFences(res.text)) as {

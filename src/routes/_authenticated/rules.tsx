@@ -1,7 +1,7 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { createFileRoute } from "@tanstack/react-router";
 import { useServerFn } from "@tanstack/react-start";
-import { Pencil, Plus, Trash2 } from "lucide-react";
+import { Check, ChevronsUpDown, Pencil, Plus, Trash2 } from "lucide-react";
 import { useState } from "react";
 import { toast } from "sonner";
 
@@ -10,6 +10,14 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import {
+  Command,
+  CommandEmpty,
+  CommandGroup,
+  CommandInput,
+  CommandItem,
+  CommandList,
+} from "@/components/ui/command";
+import {
   Dialog,
   DialogContent,
   DialogDescription,
@@ -17,8 +25,8 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import {
   Select,
   SelectContent,
@@ -36,11 +44,19 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { Textarea } from "@/components/ui/textarea";
-import { listClients } from "@/lib/clients.functions";
+import { listClients, listContacts } from "@/lib/clients.functions";
 import { APP_NAME } from "@/lib/constants";
 import { formatDateTime } from "@/lib/format";
 import { useT } from "@/lib/i18n/use-translation";
+// normName is a pure string helper (no DB/Node deps despite the .server.ts
+// name — verified: its only transitive imports are pipeline-identity.ts and
+// pipeline-validators.ts, both pure) — reused here rather than duplicated,
+// so the combobox's "does this legacy string match a known contact"
+// pre-select can never silently drift from the real matching logic used at
+// booking time (pipeline-orchestrator.server.ts / resume-voucher.server.ts).
+import { normName } from "@/lib/pipeline-contacts.server";
 import { createRule, deleteRule, listRules, updateRule } from "@/lib/rules.functions";
+import { cn } from "@/lib/utils";
 import type { RuleWithClient } from "@/lib/types";
 
 export const Route = createFileRoute("/_authenticated/rules")({
@@ -66,6 +82,7 @@ function RulesPage() {
   const queryClient = useQueryClient();
   const fetchRules = useServerFn(listRules);
   const fetchClients = useServerFn(listClients);
+  const fetchContacts = useServerFn(listContacts);
   const runCreate = useServerFn(createRule);
   const runUpdate = useServerFn(updateRule);
   const runDelete = useServerFn(deleteRule);
@@ -79,6 +96,7 @@ function RulesPage() {
   const [formVendorMatch, setFormVendorMatch] = useState("");
   const [formRuleText, setFormRuleText] = useState("");
   const [busy, setBusy] = useState(false);
+  const [vendorComboOpen, setVendorComboOpen] = useState(false);
 
   const { data: rules, isLoading } = useQuery({
     queryKey: ["rules", clientFilter],
@@ -89,6 +107,22 @@ function RulesPage() {
     queryFn: () => fetchClients(),
   });
 
+  // Edit mode fixes the client from the existing rule (scope isn't
+  // re-editable — see the hidden scope selector below); create mode uses
+  // whatever's picked in formClientId. "global" is a UI-only sentinel, not
+  // a real client id.
+  const effectiveClientId = editTarget
+    ? editTarget.client_id
+    : formClientId === "global"
+      ? null
+      : formClientId;
+
+  const { data: vendorContacts } = useQuery({
+    queryKey: ["contacts-for-rule", effectiveClientId],
+    queryFn: () => fetchContacts({ data: { clientId: effectiveClientId! } }),
+    enabled: effectiveClientId != null,
+  });
+
   const refresh = async () => {
     await queryClient.invalidateQueries({ queryKey: ["rules"] });
   };
@@ -97,12 +131,14 @@ function RulesPage() {
     setFormClientId("global");
     setFormVendorMatch("");
     setFormRuleText("");
+    setVendorComboOpen(false);
     setCreateOpen(true);
   };
 
   const openEdit = (rule: RuleWithClient) => {
     setFormVendorMatch(rule.vendor_match);
     setFormRuleText(rule.rule_text);
+    setVendorComboOpen(false);
     setEditTarget(rule);
   };
 
@@ -294,12 +330,72 @@ function RulesPage() {
             )}
             <div className="space-y-2">
               <Label htmlFor="vendorMatch">{t("rules.dialogs.edit.vendorMatchLabel")}</Label>
-              <Input
-                id="vendorMatch"
-                value={formVendorMatch}
-                onChange={(e) => setFormVendorMatch(e.target.value)}
-                placeholder={t("rules.dialogs.edit.vendorMatchPlaceholder")}
-              />
+              <Popover open={vendorComboOpen} onOpenChange={setVendorComboOpen}>
+                <PopoverTrigger asChild>
+                  <Button
+                    id="vendorMatch"
+                    variant="outline"
+                    role="combobox"
+                    aria-expanded={vendorComboOpen}
+                    className="w-full justify-between font-normal"
+                  >
+                    <span className={cn("truncate", !formVendorMatch && "text-muted-foreground")}>
+                      {formVendorMatch || t("rules.dialogs.edit.vendorMatchPlaceholder")}
+                    </span>
+                    <ChevronsUpDown className="ml-2 h-4 w-4 shrink-0 opacity-50" />
+                  </Button>
+                </PopoverTrigger>
+                <PopoverContent className="w-[--radix-popover-trigger-width] p-0">
+                  <Command shouldFilter={false}>
+                    <CommandInput
+                      value={formVendorMatch}
+                      onValueChange={setFormVendorMatch}
+                      placeholder={
+                        effectiveClientId == null
+                          ? t("rules.dialogs.edit.vendorMatchSelectClientFirst")
+                          : t("rules.dialogs.edit.vendorMatchSearchPlaceholder")
+                      }
+                    />
+                    <CommandList>
+                      <CommandEmpty>
+                        {effectiveClientId == null
+                          ? t("rules.dialogs.edit.vendorMatchSelectClientFirst")
+                          : t("rules.dialogs.edit.vendorMatchNoContacts")}
+                      </CommandEmpty>
+                      {effectiveClientId != null && (
+                        <CommandGroup>
+                          {(vendorContacts ?? [])
+                            .filter((contact) =>
+                              formVendorMatch.trim()
+                                ? contact.name.toLowerCase().includes(formVendorMatch.toLowerCase())
+                                : true,
+                            )
+                            .map((contact) => (
+                              <CommandItem
+                                key={contact.id}
+                                value={contact.id}
+                                onSelect={() => {
+                                  setFormVendorMatch(contact.name);
+                                  setVendorComboOpen(false);
+                                }}
+                              >
+                                <Check
+                                  className={cn(
+                                    "mr-2 h-4 w-4",
+                                    normName(contact.name) === normName(formVendorMatch)
+                                      ? "opacity-100"
+                                      : "opacity-0",
+                                  )}
+                                />
+                                {contact.name}
+                              </CommandItem>
+                            ))}
+                        </CommandGroup>
+                      )}
+                    </CommandList>
+                  </Command>
+                </PopoverContent>
+              </Popover>
             </div>
             <div className="space-y-2">
               <Label htmlFor="ruleText">{t("rules.dialogs.edit.ruleTextLabel")}</Label>

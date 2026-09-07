@@ -2,7 +2,9 @@ import { describe, expect, it } from "vitest";
 
 import {
   buildCachedPromptParts,
+  buildCategorizeOnlyPromptParts,
   buildCategoryAliases,
+  buildVendorRuleBlock,
   ZU_PRUEFEN_ALIAS,
 } from "./pipeline-prompt.server";
 
@@ -65,5 +67,52 @@ describe("buildCachedPromptParts", () => {
   it("resolves aliases back to UUIDs", () => {
     expect(parts.aliasToId.get("C002")).toBe("bbbbbbbb-0000-0000-0000-000000000002");
     expect(parts.aliasToId.get(ZU_PRUEFEN_ALIAS)).toBe(zuPruefen);
+  });
+});
+
+describe("buildCategorizeOnlyPromptParts", () => {
+  it("never includes vendor rules — those are injected per-voucher via buildVendorRuleBlock", () => {
+    const parts = buildCategorizeOnlyPromptParts({
+      ownVat: "DE123456789",
+      categories: cats,
+      zuPruefenUuid: zuPruefen,
+    });
+    for (const block of parts.systemBlocks) {
+      expect(block.text).not.toContain("BUSINESS-SPECIFIC VENDOR RULES");
+    }
+  });
+});
+
+describe("buildVendorRuleBlock", () => {
+  const rules = [
+    { vendor_match: "ACME GmbH", rule_text: "Always book to Werbung, apply §13b." },
+    { vendor_match: "Hetzner Online GmbH", rule_text: "Always IT-Betriebskosten." },
+  ];
+
+  it("returns the matching rule for an exact name", () => {
+    const block = buildVendorRuleBlock("ACME GmbH", rules);
+    expect(block).toContain("BUSINESS-SPECIFIC VENDOR RULES");
+    expect(block).toContain("ACME GmbH: Always book to Werbung, apply §13b.");
+    expect(block).not.toContain("Hetzner");
+  });
+
+  it("matches via normName — case/legal-suffix/punctuation insensitive", () => {
+    const block = buildVendorRuleBlock("acme", rules);
+    expect(block).toContain("ACME GmbH: Always book to Werbung, apply §13b.");
+  });
+
+  it("returns null when no rule matches this vendor", () => {
+    expect(buildVendorRuleBlock("Deutsche Post AG", rules)).toBeNull();
+  });
+
+  it("returns null for an empty/unresolved vendor name", () => {
+    expect(buildVendorRuleBlock("", rules)).toBeNull();
+  });
+
+  it("concatenates every matching rule if more than one applies", () => {
+    const dup = [...rules, { vendor_match: "Acme", rule_text: "Second rule." }];
+    const block = buildVendorRuleBlock("ACME GmbH", dup);
+    expect(block).toContain("Always book to Werbung");
+    expect(block).toContain("Second rule.");
   });
 });

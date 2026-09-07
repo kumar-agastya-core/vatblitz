@@ -1,6 +1,7 @@
 // Ported verbatim from the proven Python pipeline's processor.py — do not
 // paraphrase this. It's the real German tax-classification ruleset that has
 // been running in production against a real Lexware account.
+import { normName } from "@/lib/pipeline-contacts.server";
 
 export const SYSTEM_PROMPT = (ownVat: string): string =>
   "You are a German bookkeeping assistant and tax expert for Lexware.\n" +
@@ -249,25 +250,30 @@ export function buildCachedPromptParts(opts: {
 /** Builds the categorize-only system blocks (shares the same tax-rules +
  * category-alias caching as the combined prompt — only the schema and
  * user turn differ) for Tier C when extraction already happened via
- * ZUGFeRD or Gemini. */
+ * ZUGFeRD or Gemini.
+ *
+ * No vendor rules in here (unlike buildCachedPromptParts below) — this is
+ * the high-volume path (every Tier-C call for every client), and every
+ * rule for the client used to be baked into this cached block regardless
+ * of the voucher's actual vendor. That (a) cost tokens on every call for
+ * rules that had nothing to do with that invoice, and (b) busted the
+ * prompt cache every time ANY rule was added/edited for the client, for
+ * every voucher. Callers now build a separate small per-voucher block via
+ * buildVendorRuleBlock() below (using the vendor actually resolved for
+ * this voucher, not the raw PDF text) and append it to systemBlocks
+ * themselves, only for the one call it applies to. */
 export function buildCategorizeOnlyPromptParts(opts: {
   ownVat: string;
   categories: Array<{ id: string; name: string; groupName: string }>;
   zuPruefenUuid: string;
-  vendorRulesText: string;
 }): CachedPromptParts {
   const { aliasToId, lines } = buildCategoryAliases(opts.categories, opts.zuPruefenUuid);
-  const vendorRules = opts.vendorRulesText.trim()
-    ? "\n\n═══ BUSINESS-SPECIFIC VENDOR RULES " +
-      "(highest priority — override all general rules above) ═══\n" +
-      opts.vendorRulesText.trim()
-    : "";
   const rulesBlock =
     "You are a German bookkeeping tax expert. You are given already-extracted invoice data " +
     "(not the original document) and must pick the single best posting category.\n" +
     "Return ONLY valid JSON — no markdown, no explanation, no prose.\n\n" +
     `${CATEGORIZE_ONLY_SCHEMA}\n\n${CATEGORY_RULES(ZU_PRUEFEN_ALIAS)}`;
-  const categoriesBlock = `AVAILABLE CATEGORIES (alias | group > name):\n${lines}${vendorRules}`;
+  const categoriesBlock = `AVAILABLE CATEGORIES (alias | group > name):\n${lines}`;
 
   return {
     systemBlocks: [
@@ -277,6 +283,32 @@ export function buildCategorizeOnlyPromptParts(opts: {
     userPrompt: "",
     aliasToId,
   };
+}
+
+/** Per-voucher vendor-rule block for the categorize-only Tier-C call —
+ * built fresh per voucher (not cached, not part of the shared prompt
+ * blocks above) from the *resolved* contact name, so it only ever
+ * contains the rule(s) that actually apply to this invoice's vendor,
+ * matched via the same normName() used for contact identity everywhere
+ * else in the pipeline — never a raw substring/exact-string comparison.
+ * Returns null (inject nothing) if no rule matches. Same header/format as
+ * the block this replaced, so a matching rule reads identically to Claude
+ * either way. Not used by the combined-extraction fallback prompt
+ * (buildCachedPromptParts) — that path runs before a vendor is resolved,
+ * so it has nothing to filter by and keeps sending the full rule set. */
+export function buildVendorRuleBlock(
+  resolvedContactName: string,
+  rules: Array<{ vendor_match: string; rule_text: string }>,
+): string | null {
+  const target = normName(resolvedContactName);
+  if (!target) return null;
+  const matching = rules.filter((r) => normName(r.vendor_match) === target);
+  if (matching.length === 0) return null;
+  return (
+    "═══ BUSINESS-SPECIFIC VENDOR RULES " +
+    "(highest priority — override all general rules above) ═══\n" +
+    matching.map((r) => `${r.vendor_match}: ${r.rule_text}`).join("\n")
+  );
 }
 
 /** The compact per-voucher user turn for the categorize-only call — the

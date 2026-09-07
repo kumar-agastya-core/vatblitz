@@ -81,6 +81,7 @@ import { capPdfPages } from "@/lib/pdf-pages.server";
 import {
   buildCachedPromptParts,
   buildCategorizeOnlyPromptParts,
+  buildVendorRuleBlock,
   buildCategorizeUserPrompt,
   buildSameEntityPrompt,
   stripFences,
@@ -425,9 +426,13 @@ export async function runPipelineForClient(
     ownVat: client.own_vat_id ?? "",
     categories: outgoCategories.map((c) => ({ id: c.id, name: c.name, groupName: c.group_name })),
     zuPruefenUuid: zuPruefenId,
-    vendorRulesText,
   };
-  const combinedPrompt = buildCachedPromptParts(categoryArgs);
+  // Combined-extraction fallback (claude_fallback — extraction hasn't run
+  // yet, so no vendor is known to filter by) still gets every rule baked
+  // into its cached block, unchanged. categorizeOnlyPrompt does NOT — Tier
+  // C injects only the matching vendor's rule(s) per voucher instead (see
+  // buildVendorRuleBlock at the call site below).
+  const combinedPrompt = buildCachedPromptParts({ ...categoryArgs, vendorRulesText });
   const categorizeOnlyPrompt = buildCategorizeOnlyPromptParts(categoryArgs);
   const validCategoryIds = new Set(outgoCategories.map((c) => c.id));
   validCategoryIds.add(zuPruefenId);
@@ -515,6 +520,7 @@ export async function runPipelineForClient(
         validCategoryIds,
         combinedPrompt,
         categorizeOnlyPrompt,
+        applicableRules,
         pricing,
         voucher,
         vlog,
@@ -620,6 +626,7 @@ type VoucherContext = {
   validCategoryIds: Set<string>;
   combinedPrompt: ReturnType<typeof buildCachedPromptParts>;
   categorizeOnlyPrompt: ReturnType<typeof buildCategorizeOnlyPromptParts>;
+  applicableRules: Array<{ vendor_match: string; rule_text: string }>;
   pricing: Map<string, ModelPricing>;
   voucher: { id: string };
   vlog: ItemLog;
@@ -654,6 +661,7 @@ async function processVoucher(ctx: VoucherContext): Promise<void> {
     validCategoryIds,
     combinedPrompt,
     categorizeOnlyPrompt,
+    applicableRules,
     pricing,
     voucher,
     vlog,
@@ -1155,10 +1163,21 @@ async function processVoucher(ctx: VoucherContext): Promise<void> {
         categoryGroupHint,
         priorCategories: [],
       });
+      // Resolved contact name, not the raw PDF-extracted vendorName — the
+      // former is stable per vendor (one canonical name in Lexware), the
+      // latter varies invoice to invoice ("Deutsche Post AG" vs "Deutsche
+      // Post" vs "DP AG"), which would make rule matching unreliable.
+      // localContact was already resolved above (Stage 3); fall back to
+      // the raw name only if that lookup came up empty.
+      const resolvedContactName = localContact?.name ?? inv.vendorName ?? "";
+      const vendorRuleBlock = buildVendorRuleBlock(resolvedContactName, applicableRules);
+      const systemBlocksForThisCall = vendorRuleBlock
+        ? [...categorizeOnlyPrompt.systemBlocks, { type: "text" as const, text: vendorRuleBlock }]
+        : categorizeOnlyPrompt.systemBlocks;
       const catRes = await callClaudeText({
         apiKey: anthropicKey,
         model: claudeModel,
-        system: categorizeOnlyPrompt.systemBlocks,
+        system: systemBlocksForThisCall,
         prompt: userPrompt,
       });
       addUsage(claudeModel, catRes.inputTokens, catRes.outputTokens);
