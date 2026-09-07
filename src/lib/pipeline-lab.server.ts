@@ -18,6 +18,7 @@ import type { Database, Json } from "@/integrations/supabase/types";
 import { decryptSecret } from "@/lib/crypto.server";
 import { getCredentialApiKeyEncrypted, getClientById } from "@/lib/data/clients";
 import { getEnabledCategoryIds, listPostingCategories } from "@/lib/data/categories";
+import { getDefaultModels } from "@/lib/data/admin";
 import { listVendorRules } from "@/lib/data/rules";
 import { listContactsForClient } from "@/lib/data/contacts";
 import { listContactAliasesForClient } from "@/lib/data/identity";
@@ -43,8 +44,13 @@ import {
   stripFences,
 } from "@/lib/pipeline-prompt.server";
 import { tryZugferdExtraction } from "@/lib/zugferd.server";
-import { callGeminiExtract, resolveGeminiApiKey } from "@/lib/gemini.server";
-import { callClaudeWithPdf, callClaudeText, resolveAnthropicApiKey } from "@/lib/anthropic.server";
+import { callGeminiExtract, resolveGeminiApiKey, DEFAULT_GEMINI_MODEL } from "@/lib/gemini.server";
+import {
+  callClaudeWithPdf,
+  callClaudeText,
+  resolveAnthropicApiKey,
+  DEFAULT_CLAUDE_MODEL,
+} from "@/lib/anthropic.server";
 import { decideTier, type TierInput } from "@/lib/pipeline-tiers";
 import { mathCheck, buildUpdatePayload, type InvoiceData } from "@/lib/pipeline-tax.server";
 import { capPdfPages } from "@/lib/pdf-pages.server";
@@ -130,6 +136,7 @@ export async function labExtract(supabase: DB, clientId: string, pdfBase64: stri
   // Diagnostics for why extraction fell through to Claude — the real
   // pipeline swallows this on purpose (fail-soft), but the lab exists to
   // show exactly what happened, so surface it instead of hiding it.
+  const { data: defaultModels } = await getDefaultModels(supabase);
   let geminiError: string | null = null;
   const geminiKey = await resolveGeminiApiKey(supabase);
   if (geminiKey) {
@@ -137,6 +144,7 @@ export async function labExtract(supabase: DB, clientId: string, pdfBase64: stri
       const capped = await capPdfPages(pdfBytes);
       const { extraction, inputTokens, outputTokens } = await callGeminiExtract({
         apiKey: geminiKey,
+        model: defaultModels?.default_gemini_model ?? DEFAULT_GEMINI_MODEL,
         pdfBase64: bytesToBase64(capped),
       });
       return {
@@ -166,6 +174,7 @@ export async function labExtract(supabase: DB, clientId: string, pdfBase64: stri
     "as JSON only, no markdown fences.";
   const { text, inputTokens, outputTokens } = await callClaudeWithPdf({
     apiKey: anthropicKey,
+    model: client.data?.claude_model ?? defaultModels?.default_claude_model ?? DEFAULT_CLAUDE_MODEL,
     system: `Own company VAT: ${ownVat}. Extract this German invoice's data as strict JSON.`,
     prompt,
     pdfBase64,
@@ -335,9 +344,11 @@ export async function labCategorize(supabase: DB, clientId: string, invoiceJson:
     priorCategories: [],
   });
 
+  const { data: defaultModels } = await getDefaultModels(supabase);
   const validCategoryIds = new Set([...categories.map((c) => c.id), zuPruefenId]);
   const { text } = await callClaudeText({
     apiKey: anthropicKey,
+    model: client.data?.claude_model ?? defaultModels?.default_claude_model ?? DEFAULT_CLAUDE_MODEL,
     system: systemBlocks,
     prompt: userPrompt,
   });

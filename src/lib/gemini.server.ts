@@ -9,7 +9,13 @@ import { getGeminiKeyRow } from "./data/admin";
 import { decryptSecret } from "./crypto.server";
 
 const GEMINI_API_ROOT = "https://generativelanguage.googleapis.com/v1beta";
-export const DEFAULT_GEMINI_MODEL = "gemini-2.5-flash";
+// gemini-2.5-flash was retired for new users (404 "no longer available to
+// new users", pointing callers at this replacement — confirmed directly
+// from Google's own API error, not guessed). This is only the last-resort
+// fallback anyway — production reads defaultModels.default_gemini_model
+// (Settings) first; re-selecting the model there re-syncs it from Google's
+// live model list via listGeminiModels.
+export const DEFAULT_GEMINI_MODEL = "gemini-3.6-flash";
 
 /** Resolves the Gemini API key: stored (encrypted) key from Settings takes
  * priority, falling back to the GEMINI_API_KEY env var. Mirrors
