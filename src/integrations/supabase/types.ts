@@ -882,30 +882,36 @@ export type Database = {
       lexware_contacts: {
         Row: {
           client_id: string
+          created_at: string
           email: string | null
           id: string
-          name: string
-          raw: Json
+          name: string | null
+          raw: Json | null
           synced_at: string
-          type: string
+          type: string | null
+          updated_at: string
         }
         Insert: {
           client_id: string
+          created_at?: string
           email?: string | null
           id: string
-          name: string
-          raw?: Json
+          name?: string | null
+          raw?: Json | null
           synced_at?: string
-          type?: string
+          type?: string | null
+          updated_at?: string
         }
         Update: {
           client_id?: string
+          created_at?: string
           email?: string | null
           id?: string
-          name?: string
-          raw?: Json
+          name?: string | null
+          raw?: Json | null
           synced_at?: string
-          type?: string
+          type?: string | null
+          updated_at?: string
         }
         Relationships: [
           {

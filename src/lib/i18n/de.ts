@@ -536,6 +536,8 @@ export const de = {
     step2: {
       description: "Welche Kategorien darf die Automatisierung für diesen Mandanten verwenden?",
       applyTemplate: "Vorlage „{{label}}“ anwenden",
+      selectAll: "Alle auswählen",
+      deselectAll: "Alle abwählen",
       emptyCategories:
         "Keine Kategorien vorhanden — synchronisiere sie später auf der Kategorien-Seite.",
       selectedCount: "{{count}} Kategorien ausgewählt",
