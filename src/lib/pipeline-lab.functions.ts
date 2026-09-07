@@ -8,6 +8,7 @@ import { z } from "zod";
 
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
 import {
+  labFullChain,
   labListPendingVouchers,
   labFetchVoucher,
   labExtract,
@@ -26,6 +27,24 @@ export const labListPendingVouchersFn = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .inputValidator((input: unknown) => z.object({ clientId: z.string() }).parse(input))
   .handler(async ({ data, context }) => labListPendingVouchers(context.supabase, data.clientId));
+
+export const labFullChainFn = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
+  .inputValidator((input: unknown) =>
+    z
+      .object({
+        clientId: z.string(),
+        voucherId: z.string().optional(),
+        pdfBase64: z.string().optional(),
+      })
+      .parse(input),
+  )
+  .handler(async ({ data, context }) =>
+    labFullChain(context.supabase, data.clientId, {
+      voucherId: data.voucherId,
+      pdfBase64: data.pdfBase64,
+    }),
+  );
 
 export const labFetchVoucherFn = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])

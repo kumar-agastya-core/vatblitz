@@ -27,6 +27,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import {
+  labFullChainFn,
   labListPendingVouchersFn,
   labFetchVoucherFn,
   labExtractFn,
@@ -125,6 +126,7 @@ function PipelineLabPage() {
   const [clearOpen, setClearOpen] = useState(false);
   const [clearing, setClearing] = useState(false);
 
+  const fullChain = useServerFn(labFullChainFn);
   const listPendingVouchers = useServerFn(labListPendingVouchersFn);
   const fetchVoucher = useServerFn(labFetchVoucherFn);
   const extract = useServerFn(labExtractFn);
@@ -220,6 +222,8 @@ function PipelineLabPage() {
           </p>
         </div>
 
+        <FullChainCard onList={listPendingVouchers} onRun={fullChain} onPdf={pushPdf} />
+
         <Step0 onList={listPendingVouchers} onRun={fetchVoucher} onPdf={pushPdf} />
         <Step1 onRun={extract} onPdf={pushPdf} />
         <Step2 onRun={matchContact} />
@@ -246,6 +250,194 @@ type PendingVoucher = {
   voucherDate: string | null;
   totalAmount: number | null;
 };
+
+const CHAIN_STAGE_LABELS: Record<string, string> = {
+  fetch: "Fetch",
+  extraction: "Extraction",
+  contactMatch: "Contact Match",
+  vendorRules: "Vendor Rules",
+  categorize: "Categorize",
+  categoryResolve: "Category Resolve",
+  payload: "Payload",
+};
+const CHAIN_STAGE_ORDER = [
+  "fetch",
+  "extraction",
+  "contactMatch",
+  "vendorRules",
+  "categorize",
+  "categoryResolve",
+  "payload",
+];
+
+type ChainStageResult = { status: "pass" | "warn" | "fail"; data?: unknown; error?: string };
+
+function FullChainCard({
+  onList,
+  onRun,
+  onPdf,
+}: {
+  onList: (a: { data: { clientId: string } }) => Promise<unknown>;
+  onRun: (a: {
+    data: { clientId: string; voucherId?: string; pdfBase64?: string };
+  }) => Promise<unknown>;
+  onPdf: (b64: string | null) => void;
+}) {
+  const [voucherId, setVoucherId] = useState("");
+  const [file, setFile] = useState<File | null>(null);
+  const [status, setStatus] = useState<Status>("idle");
+  const [listStatus, setListStatus] = useState<Status>("idle");
+  const [pending, setPending] = useState<PendingVoucher[] | null>(null);
+  const [result, setResult] = useState<{
+    stages: Record<string, ChainStageResult>;
+    stoppedAt: string | null;
+  } | null>(null);
+
+  async function loadZuPruefen() {
+    setListStatus("running");
+    try {
+      const list = (await onList({ data: { clientId: SANDBOX_CLIENT_ID } })) as PendingVoucher[];
+      setPending(list);
+      setListStatus(list.length > 0 ? "pass" : "warn");
+    } catch (e) {
+      setPending(null);
+      setListStatus("fail");
+    }
+  }
+
+  async function run(vId?: string) {
+    setStatus("running");
+    setResult(null);
+    try {
+      const data: { clientId: string; voucherId?: string; pdfBase64?: string } = {
+        clientId: SANDBOX_CLIENT_ID,
+      };
+      if (vId) data.voucherId = vId;
+      else if (file) data.pdfBase64 = await fileToBase64(file);
+      const r = (await onRun({ data })) as {
+        stages: Record<string, ChainStageResult>;
+        stoppedAt: string | null;
+      };
+      setResult(r);
+      const fetchStage = r.stages["fetch"] as ChainStageResult | undefined;
+      const fetchData = fetchStage?.data as { hasFile?: boolean } | undefined;
+      if (fetchData?.hasFile === false) onPdf(null);
+      setStatus(r.stoppedAt ? "fail" : "pass");
+    } catch (e) {
+      setResult(null);
+      setStatus("fail");
+    }
+  }
+
+  return (
+    <Card className="border-2 border-primary/30">
+      <CardHeader>
+        <CardTitle className="flex items-center gap-2 text-base">
+          <Badge>Full Chain</Badge>
+          Fetch → Extraction → Match → Rules → Categorize → Category Resolve → Payload
+        </CardTitle>
+        <p className="text-sm text-muted-foreground">
+          Always starts from pulling the voucher — runs each stage in order and stops at the first
+          one that breaks, so you can see exactly how far it gets.
+        </p>
+      </CardHeader>
+      <CardContent>
+        <div className="flex items-center gap-2">
+          <Button variant="outline" onClick={loadZuPruefen} disabled={listStatus === "running"}>
+            {listStatus === "running" ? (
+              <Loader2 className="h-4 w-4 animate-spin" />
+            ) : (
+              "Load Zu prüfen"
+            )}
+          </Button>
+          {listStatus !== "idle" ? statusBadge(listStatus) : null}
+        </div>
+
+        {pending && pending.length > 0 ? (
+          <div className="mt-3 max-h-64 overflow-auto rounded-md border">
+            {pending.map((v) => (
+              <button
+                key={v.id}
+                onClick={() => {
+                  setVoucherId(v.id);
+                  void run(v.id);
+                }}
+                disabled={status === "running"}
+                className="flex w-full items-center justify-between gap-2 border-b px-3 py-2 text-left text-sm last:border-b-0 hover:bg-muted disabled:opacity-50"
+              >
+                <span className="truncate">{v.contactName ?? "Unbekannt"}</span>
+                <span className="shrink-0 text-xs text-muted-foreground">
+                  {v.voucherDate ?? "—"} ·{" "}
+                  {v.totalAmount != null ? `€${v.totalAmount.toFixed(2)}` : "—"}
+                </span>
+              </button>
+            ))}
+          </div>
+        ) : null}
+
+        <details className="mt-3">
+          <summary className="cursor-pointer text-xs text-muted-foreground">
+            Or run against a voucher ID / uploaded PDF directly
+          </summary>
+          <div className="mt-2 flex flex-wrap gap-2">
+            <Input
+              placeholder="Voucher ID"
+              value={voucherId}
+              onChange={(e) => setVoucherId(e.target.value)}
+              className="max-w-xs"
+            />
+            <Input
+              type="file"
+              accept="application/pdf"
+              onChange={(e) => setFile(e.target.files?.[0] ?? null)}
+            />
+            <Button
+              onClick={() => void run(voucherId || undefined)}
+              disabled={status === "running" || (!voucherId && !file)}
+            >
+              {status === "running" ? (
+                <Loader2 className="h-4 w-4 animate-spin" />
+              ) : (
+                "Run Full Chain"
+              )}
+            </Button>
+            {status !== "idle" ? statusBadge(status) : null}
+          </div>
+        </details>
+
+        {result ? (
+          <div className="mt-4 space-y-2">
+            <div className="flex flex-wrap gap-2">
+              {CHAIN_STAGE_ORDER.map((name) => {
+                const stage = result.stages[name];
+                return (
+                  <div
+                    key={name}
+                    className="flex items-center gap-1 rounded-md border px-2 py-1 text-xs"
+                  >
+                    <span>{CHAIN_STAGE_LABELS[name]}</span>
+                    {stage ? statusBadge(stage.status) : statusBadge("idle")}
+                  </div>
+                );
+              })}
+            </div>
+            {result.stoppedAt ? (
+              <p className="text-sm font-semibold text-destructive">
+                Stopped at "{CHAIN_STAGE_LABELS[result.stoppedAt] ?? result.stoppedAt}" —{" "}
+                {(result.stages[result.stoppedAt] as ChainStageResult | undefined)?.error}
+              </p>
+            ) : (
+              <p className="text-sm font-semibold text-green-600">
+                Made it through every stage to the final payload.
+              </p>
+            )}
+            <OutputBox output={result} />
+          </div>
+        ) : null}
+      </CardContent>
+    </Card>
+  );
+}
 
 function Step0({
   onList,

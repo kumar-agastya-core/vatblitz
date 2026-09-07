@@ -541,6 +541,225 @@ export async function labAttachPdf(
 }
 
 // ─────────────────────────────────────────────────────────────────────────
+// Full Chain — cascading, stop-on-first-failure runner. Always starts from
+// the same point (pulling the voucher, exactly like Step 0), then runs
+// extraction → contact match → vendor rules → categorize → live category
+// resolve → assembled payload IN ORDER, and stops the instant one stage
+// fails — reporting exactly which stage broke and every stage's result up
+// to that point, rather than either silently limping forward on bad data
+// or throwing away everything that DID work. STOPS at payload preview —
+// never calls attachVoucherFile or updateVoucherFull (Step 8's own "never
+// sends" boundary, unchanged here). Every stage reuses the exact same
+// functions the individual step cards call — nothing is reimplemented,
+// only chained.
+// ─────────────────────────────────────────────────────────────────────────
+
+export type ChainStageName =
+  | "fetch"
+  | "extraction"
+  | "contactMatch"
+  | "vendorRules"
+  | "categorize"
+  | "categoryResolve"
+  | "payload";
+
+export type ChainStage<T> =
+  { status: "pass" | "warn"; data: T } | { status: "fail"; error: string };
+
+export async function labFullChain(
+  supabase: DB,
+  clientId: string,
+  opts: { voucherId?: string | undefined; pdfBase64?: string | undefined },
+): Promise<Json> {
+  const result = await labFullChainInner(supabase, clientId, opts);
+  return result as unknown as Json;
+}
+
+async function labFullChainInner(
+  supabase: DB,
+  clientId: string,
+  opts: { voucherId?: string | undefined; pdfBase64?: string | undefined },
+) {
+  assertSandbox(clientId);
+  if (!opts.voucherId && !opts.pdfBase64) {
+    throw new Error("labFullChain needs either a voucherId or a pdfBase64");
+  }
+
+  const stages: Partial<Record<ChainStageName, ChainStage<unknown>>> = {};
+  const stoppedAt: ChainStageName | null = null;
+
+  function fail(
+    stage: ChainStageName,
+    e: unknown,
+  ): { stages: typeof stages; stoppedAt: ChainStageName } {
+    stages[stage] = { status: "fail", error: e instanceof Error ? e.message : String(e) };
+    return { stages, stoppedAt: stage };
+  }
+
+  // Stage 1: fetch (same call as Step 0) — skipped if a PDF was uploaded directly.
+  let pdfBase64 = opts.pdfBase64 ?? null;
+  if (opts.voucherId) {
+    try {
+      const fetched = await labFetchVoucher(supabase, clientId, opts.voucherId);
+      stages.fetch = {
+        status: fetched.hasFile ? "pass" : "warn",
+        data: { hasFile: fetched.hasFile, voucherId: opts.voucherId },
+      };
+      if (!fetched.pdfBase64) return { stages, stoppedAt: "fetch" };
+      pdfBase64 = fetched.pdfBase64;
+    } catch (e) {
+      return fail("fetch", e);
+    }
+  }
+  if (!pdfBase64) return fail("fetch", new Error("no PDF available (voucher has no file)"));
+
+  // Stage 2: extraction
+  let extraction: Awaited<ReturnType<typeof labExtract>>;
+  try {
+    extraction = await labExtract(supabase, clientId, pdfBase64);
+    stages.extraction = {
+      status: extraction.method === "claude" ? "warn" : "pass",
+      data: extraction,
+    };
+  } catch (e) {
+    return fail("extraction", e);
+  }
+  const inv = extraction.result;
+
+  // Stage 3: contact matching (same ladder as the real pipeline).
+  let contactId = "";
+  let resolvedContactName = "";
+  let client: Awaited<ReturnType<typeof getClientById>>;
+  try {
+    client = await getClientById(supabase, clientId);
+    const [{ data: contacts }, { data: aliases }] = await Promise.all([
+      listContactsForClient(supabase, clientId),
+      listContactAliasesForClient(supabase, clientId),
+    ]);
+    const candidates: ContactCandidate[] = (contacts ?? []) as unknown as ContactCandidate[];
+    const aliasCandidates = (aliases ?? []).map((a) => ({
+      contactId: a.contact_id,
+      aliasNorm: a.alias_norm,
+    }));
+    const ownIbans = new Set(
+      (client.data?.own_ibans ?? []).map((i) => i.replace(/\s/g, "").toUpperCase()),
+    );
+    const contactDebug = lookupContactDebug(
+      {
+        vendorName: inv.vendorName,
+        iban: inv.iban,
+        vatId: inv.vatId,
+        taxNumber: inv.taxNumber,
+        country: null,
+      },
+      candidates,
+      aliasCandidates,
+      client.data?.own_vat_id ?? "",
+      ownIbans,
+      client.data?.own_name_norm ?? null,
+    );
+    const matchedContact = candidates.find((c) => c.id === contactDebug.contactId);
+    contactId = contactDebug.contactId ?? "";
+    resolvedContactName = matchedContact?.name ?? inv.vendorName ?? "";
+    stages.contactMatch = {
+      status: contactId ? "pass" : "warn",
+      data: { contactId, resolvedContactName, method: contactDebug.method },
+    };
+  } catch (e) {
+    return fail("contactMatch", e);
+  }
+
+  // Stage 4: vendor rules (informational — same as Step 3).
+  let vendorRuleBlock: string | null = null;
+  try {
+    const { data: allRules } = await listVendorRules(supabase);
+    const applicableRules = (allRules ?? []).filter(
+      (r) => r.client_id === null || r.client_id === clientId,
+    );
+    vendorRuleBlock = buildVendorRuleBlock(resolvedContactName, applicableRules);
+    stages.vendorRules = { status: "pass", data: { vendorRuleBlock } };
+  } catch (e) {
+    return fail("vendorRules", e);
+  }
+
+  // Stage 5: categorize — reuses labCategorize's own tier ladder wholesale.
+  let categorize: Awaited<ReturnType<typeof labCategorize>>;
+  try {
+    const catInput = JSON.stringify({
+      vendorName: resolvedContactName,
+      contactId: contactId || undefined,
+      description: inv.categorySuggestion ?? "",
+      billKind: "",
+      totalGross: inv.totalGross,
+      flags: extraction.flags,
+      lineItems: inv.taxItems.map((t) => ({
+        desc: t.categoryHint === "deposit" ? "Pfand/Leergut" : "Ware",
+        net: t.net,
+        rate: t.rate,
+      })),
+    });
+    categorize = await labCategorize(supabase, clientId, catInput);
+    const needsHuman = Boolean((categorize as { needsHuman?: boolean }).needsHuman);
+    stages.categorize = { status: needsHuman ? "warn" : "pass", data: categorize };
+  } catch (e) {
+    return fail("categorize", e);
+  }
+
+  // Stage 6: live category resolution (same call Step 7 makes), plus
+  // "Durchlaufende Posten" if this invoice has a deposit-hinted line.
+  let liveCategoryId: string | null = null;
+  let durchlaufendePostenCategoryId: string | undefined;
+  try {
+    const apiKey = await getSandboxApiKey(supabase, clientId);
+    liveCategoryId = categorize.categoryName
+      ? await getCategoryUuidByName(apiKey, categorize.categoryName)
+      : null;
+    if (inv.taxItems.some((t) => t.categoryHint === "deposit")) {
+      durchlaufendePostenCategoryId =
+        (await getCategoryUuidByName(apiKey, "Durchlaufende Posten")) ?? undefined;
+    }
+    stages.categoryResolve = {
+      status: liveCategoryId ? "pass" : "warn",
+      data: {
+        liveCategoryId,
+        durchlaufendePostenCategoryId: durchlaufendePostenCategoryId ?? null,
+      },
+    };
+  } catch (e) {
+    return fail("categoryResolve", e);
+  }
+
+  // Stage 7: assemble the payload (never sent).
+  try {
+    const math = mathCheck(inv);
+    const finalCategoryId = liveCategoryId ?? categorize.categoryId ?? "";
+    const finalCategoryName = liveCategoryId
+      ? categorize.categoryName!
+      : (categorize.categoryName ?? "");
+    const payload = buildUpdatePayload({
+      inv,
+      contactId,
+      categoryId: finalCategoryId,
+      categoryName: finalCategoryName,
+      mathOk: math.ok,
+      mathReason: math.reason,
+      isCreditNote: false,
+      zuPruefenCategoryId: client.data?.zu_pruefen_category_id ?? "",
+      durchlaufendePostenCategoryId,
+    });
+    const warnings: string[] = [];
+    if (!contactId) warnings.push("No contact matched — payload has an empty contactId");
+    if (!liveCategoryId)
+      warnings.push("Category could not be live-resolved — used cached/tier id instead");
+    stages.payload = { status: warnings.length > 0 ? "warn" : "pass", data: { payload, warnings } };
+  } catch (e) {
+    return fail("payload", e);
+  }
+
+  return { stages, stoppedAt };
+}
+
+// ─────────────────────────────────────────────────────────────────────────
 // Clear Test Data — deletes ONLY rows scoped to SANDBOX_CLIENT_ID.
 // Every delete below uses .eq("client_id", SANDBOX_CLIENT_ID). Sequential,
 // not Promise.all, so FK-dependent tables (logs/items → runs) clear first.
