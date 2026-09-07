@@ -163,16 +163,32 @@ export type ClaudeExtractedJson = {
   reason?: string;
 };
 
+/** Both extraction paths (Claude free-form JSON, Gemini structured output)
+ * have been seen returning rate as a fraction (0.19) instead of a percent
+ * (19) despite the prompt/schema saying otherwise — self-heal rather than
+ * let a corrupted taxRatePercent reach the Lexware payload. A genuine rate
+ * is never in (0, 1) for German VAT (0, 7, 19), so this can't misfire on a
+ * real 0% or 19% line. */
+export function normalizeRatePercent(rawRate: number): number {
+  if (rawRate <= 0 || rawRate >= 1) return rawRate;
+  // Round — 0.07 * 100 is 7.000000000000001 in floating point, and a real
+  // VAT rate is always a clean number (0, 7, 19).
+  return Math.round(rawRate * 100 * 100) / 100;
+}
+
 export function parseClaudeInvoice(json: ClaudeExtractedJson): InvoiceData {
   let taxItems = (json.tax_items ?? [])
     .filter((t) => t && typeof t === "object")
-    .map((t) => ({
-      rate: Number(t.rate ?? 0),
-      net: Number(t.net ?? 0),
-      tax: Number(t.tax ?? 0),
-      gross: Number(t.gross ?? 0),
-      ...(t.category_hint === "deposit" ? { categoryHint: "deposit" as const } : {}),
-    }));
+    .map((t) => {
+      const rate = normalizeRatePercent(Number(t.rate ?? 0));
+      return {
+        rate,
+        net: Number(t.net ?? 0),
+        tax: Number(t.tax ?? 0),
+        gross: Number(t.gross ?? 0),
+        ...(t.category_hint === "deposit" ? { categoryHint: "deposit" as const } : {}),
+      };
+    });
 
   const totalGross = typeof json.total_gross === "number" ? json.total_gross : null;
   const totalTax = typeof json.total_tax === "number" ? json.total_tax : null;
@@ -213,7 +229,7 @@ export function invoiceFromGemini(g: GeminiExtraction): InvoiceData {
     totalGross: g.totals.gross,
     totalTax: g.totals.tax,
     taxItems: g.tax_lines.map((t) => ({
-      rate: t.rate,
+      rate: normalizeRatePercent(t.rate),
       net: t.net,
       tax: t.tax,
       gross: t.net + t.tax,

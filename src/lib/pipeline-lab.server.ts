@@ -209,7 +209,10 @@ export async function labExtract(supabase: DB, clientId: string, pdfBase64: stri
     "total_gross, total_tax, tax_items (rate/net/tax/gross/category_hint), tax_type, " +
     "category_suggestion as JSON only, no markdown fences. Deposit/Pfand/Leergut charges " +
     "are always their own separate tax_item (category_hint: 'deposit'), even at the same " +
-    "VAT rate as regular goods — never merge them.";
+    "VAT rate as regular goods — never merge them.\n\n" +
+    "rate is a PERCENT NUMBER, not a fraction — e.g. a 19% line is " +
+    "rate: 19 (never 0.19), a 7% line is rate: 7 (never 0.07). Example tax_items entry: " +
+    '{"rate": 19.0, "net": 100.00, "tax": 19.00, "gross": 119.00, "category_hint": "goods"}.';
   const { text, inputTokens, outputTokens } = await callClaudeWithPdf({
     apiKey: anthropicKey,
     model: client.data?.claude_model ?? defaultModels?.default_claude_model ?? DEFAULT_CLAUDE_MODEL,

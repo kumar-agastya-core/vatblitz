@@ -201,7 +201,9 @@ Extract structured invoice/receipt data from the attached PDF. Follow the respon
 - Deposit/Pfand/Leergut charges (returnable packaging/container deposits, common on German retail and
   wholesale receipts) are ALWAYS their own separate tax_lines entry — never merge them into the regular
   goods total, even when they share the same VAT rate. Tag that entry category_hint: "deposit". Tag every
-  other tax_lines entry category_hint: "goods" (or omit it).`;
+  other tax_lines entry category_hint: "goods" (or omit it).
+- tax_lines[].rate is a PERCENT NUMBER, not a fraction — a 19% line is rate: 19 (never 0.19), a 7% line
+  is rate: 7 (never 0.07).`;
 
 export type GeminiCallResult = {
   extraction: GeminiExtraction;
