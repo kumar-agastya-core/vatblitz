@@ -211,6 +211,10 @@ export const de = {
       reviewApproved: "Freigegeben und gebucht",
       reviewRejected: "Abgelehnt",
       totalWaiting: "{{count}} insgesamt in der Warteschlange",
+      selectAll: "Alle auswählen",
+      approveSelected: "Ausgewählte freigeben ({{count}})",
+      bulkProgress: "Verarbeite {{done}} von {{total}} — nacheinander, wegen Lexware-Ratenlimit",
+      bulkDone: "{{ok}} freigegeben, {{failed}} fehlgeschlagen",
     },
     historyBootstrap: {
       title: "Verlauf importieren",

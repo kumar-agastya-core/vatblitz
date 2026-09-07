@@ -11,7 +11,10 @@ import {
   downloadVoucherFile,
   getVoucherDetail,
   updateVoucherFull,
+  fetchLexwarePostingCategories,
+  checkLexwareContactExists,
   LexwareVoucherLockedError,
+  LexwareCategoryNotFoundError,
 } from "@/lib/lexware.server";
 import { mathCheck, buildUpdatePayload, type InvoiceData } from "@/lib/pipeline-tax.server";
 import { insertRun } from "@/lib/data/runs";
@@ -26,6 +29,7 @@ import {
   getEnabledCategoryIds,
   getPostingCategoryById,
   listPostingCategories,
+  upsertPostingCategories,
 } from "@/lib/data/categories";
 import { getDefaultModels } from "@/lib/data/admin";
 import { listVendorRules } from "@/lib/data/rules";
@@ -164,6 +168,26 @@ export async function resumeAndBookVoucher(
   }
   const { ok: mathOk, reason: mathReason } = mathCheck(invCopy);
 
+  // Same "decide now, act later" gap as the category staleness bug this
+  // guards against below — contactId here also came from a run_item that
+  // may have sat in the supervised-review/pending-contact queue for days.
+  // Unlike a category, there's no safe way to re-resolve a vanished
+  // contact by name here (risks silently picking the wrong vendor), so
+  // this only fails clearly and early instead of letting a cryptic Lexware
+  // error surface from the PUT below.
+  try {
+    const contactStillExists = await checkLexwareContactExists(apiKey, contactId);
+    if (!contactStillExists) {
+      return fail(
+        `Kontakt ${contactId} existiert nicht mehr in Lexware — bitte Beleg manuell in Lexware prüfen`,
+      );
+    }
+  } catch (e) {
+    log.warn("book", "Kontakt-Existenzprüfung fehlgeschlagen (nicht kritisch, wird versucht)", {
+      error: e instanceof Error ? e.message : String(e),
+    });
+  }
+
   // This categoryId came from a run_item stored possibly days/weeks ago —
   // if the category was since deleted/recreated in Lexware (or just pruned
   // locally), re-sending it is a guaranteed 406. Check it against our
@@ -211,7 +235,94 @@ export async function resumeAndBookVoucher(
   try {
     await updateVoucherFull(apiKey, lexwareVoucherId, payload);
   } catch (e) {
-    if (e instanceof LexwareVoucherLockedError) {
+    if (e instanceof LexwareCategoryNotFoundError) {
+      // Same self-heal as the automated pipeline path
+      // (pipeline-orchestrator.server.ts): the local posting_categories
+      // check above only catches a category deleted from *our* mirror —
+      // if Lexware deleted/recreated it since our last sync, the local
+      // row can still look valid while Lexware itself 406s. Re-fetch the
+      // live category list, try to resolve the same category by name
+      // (it may have simply gotten a new UUID), and fall back to the
+      // live "Zu prüfen" UUID if that fails too. One retry only.
+      const staleCategoryId = resolvedCategoryId;
+      log.warn(
+        "book",
+        `Kategorie-ID veraltet (406 referenced_category_does_not_exist) — live-Neuauflösung und erneuter Versuch`,
+        { staleCategoryId },
+      );
+
+      let freshId: string | null = null;
+      let livePruefenId: string = zuPruefenId;
+      try {
+        const remote = await fetchLexwarePostingCategories(apiKey);
+        if (remote.length > 0) {
+          await upsertPostingCategories(
+            supabase,
+            remote.map((c) => ({
+              id: c.id,
+              name: c.name,
+              type: c.type,
+              group_name: c.groupName,
+              split_allowed: c.splitAllowed,
+              contact_required: c.contactRequired,
+              last_synced_at: new Date().toISOString(),
+            })),
+          );
+          const want = resolvedCategoryName.trim().toLowerCase();
+          freshId = remote.find((c) => c.name.trim().toLowerCase() === want)?.id ?? null;
+          livePruefenId =
+            remote.find((c) => c.name.trim().toLowerCase() === "zu prüfen")?.id ?? zuPruefenId;
+        }
+      } catch (syncErr) {
+        log.warn("book", "Kategorien-Neusynchronisierung fehlgeschlagen", errorDetail(syncErr));
+      }
+
+      if (!freshId || freshId === staleCategoryId) {
+        freshId = livePruefenId;
+        resolvedCategoryName = "Zu prüfen";
+      }
+      resolvedCategoryId = freshId;
+
+      log.warn("book", `Erneuter Versuch mit Kategorie "${resolvedCategoryName}"`, {
+        staleCategoryId,
+        newCategoryId: resolvedCategoryId,
+      });
+
+      const retryPayload = buildUpdatePayload({
+        inv: invCopy,
+        contactId,
+        categoryId: resolvedCategoryId,
+        categoryName: resolvedCategoryName,
+        mathOk,
+        mathReason,
+        isCreditNote,
+        zuPruefenCategoryId: zuPruefenId,
+      });
+      try {
+        await updateVoucherFull(apiKey, lexwareVoucherId, retryPayload);
+      } catch (retryErr) {
+        log.error(
+          "book",
+          "Wiederholung mit korrigierter Kategorie ebenfalls fehlgeschlagen",
+          errorDetail(retryErr),
+        );
+        return fail(retryErr instanceof Error ? retryErr.message : String(retryErr));
+      }
+
+      await supabase
+        .from("booking_patterns")
+        .update({ category_id: resolvedCategoryId })
+        .eq("client_id", clientId)
+        .eq("category_id", staleCategoryId)
+        .then(({ error }) => {
+          if (error)
+            log.warn("book", "Muster-Cache-Update fehlgeschlagen", { error: error.message });
+        });
+
+      log.info("book", "Wiederholung mit korrigierter Kategorie erfolgreich ✓", {
+        categoryId: resolvedCategoryId,
+      });
+    } else if (e instanceof LexwareVoucherLockedError) {
       log.warn("book", "Beleg gesperrt (403)");
       if (runId) {
         await applyPipelineReport({
@@ -281,8 +392,11 @@ export async function resumeAndBookVoucher(
           voucherId: lexwareVoucherId,
           vendorName: inv.vendorName ?? undefined,
           contactId,
-          categoryId,
-          categoryName,
+          // The category actually sent to Lexware — may differ from the
+          // caller's requested categoryId/categoryName if the local-mirror
+          // check or the live 406 self-heal above swapped it out.
+          categoryId: resolvedCategoryId,
+          categoryName: resolvedCategoryName,
           invoiceNumber: inv.invoiceNumber ?? undefined,
           issueDate: inv.invoiceDate ?? undefined,
           totalGross: inv.totalGross ?? undefined,

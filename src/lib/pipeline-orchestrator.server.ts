@@ -54,6 +54,7 @@ import {
 import { decryptSecret } from "@/lib/crypto.server";
 import {
   downloadVoucherFile,
+  attachVoucherFile,
   fetchUncheckedVouchers,
   fetchLexwarePostingCategories,
   getVoucherDetail,
@@ -1437,6 +1438,27 @@ async function processVoucher(ctx: VoucherContext): Promise<void> {
     } else {
       throw e;
     }
+  }
+
+  // ── Attach the source PDF to the now-booked voucher ─────────────────────
+  // Cosmetic only — a failure here never affects the booking outcome, which
+  // is already final by this point. `detail.files` was fetched at Step 1,
+  // before the PUT above, so this check can't race the booking itself; if
+  // the voucher already had a file (e.g. a prior partial run), skip — never
+  // double-attach.
+  if (detail.files.length === 0) {
+    try {
+      await attachVoucherFile(apiKey, voucher.id, pdfBytes, `${voucher.id}.pdf`);
+      vlog.info("book", "PDF an Lexware-Beleg angehängt ✓");
+    } catch (e) {
+      vlog.warn(
+        "book",
+        "PDF-Anhang an Lexware fehlgeschlagen (nicht kritisch — Beleg bleibt gebucht)",
+        errorDetail(e),
+      );
+    }
+  } else {
+    vlog.info("book", "Beleg hat bereits eine angehängte Datei — kein erneuter Upload");
   }
 
   let pdfUrl: string | undefined;

@@ -211,6 +211,11 @@ export const en: Dictionary = {
       reviewApproved: "Approved and booked",
       reviewRejected: "Rejected",
       totalWaiting: "{{count}} total in the queue",
+      selectAll: "Select all",
+      approveSelected: "Approve selected ({{count}})",
+      bulkProgress:
+        "Processing {{done}} of {{total}} — one at a time, to respect Lexware's rate limit",
+      bulkDone: "{{ok}} approved, {{failed}} failed",
     },
     historyBootstrap: {
       title: "Import history",

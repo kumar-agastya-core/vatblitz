@@ -596,6 +596,67 @@ export async function updateVoucherFull(
   }
 }
 
+// Own delay, not the shared 1.1s throttle above — matches the convention
+// already used for the contact-sync page fetches (lower down in this file):
+// a dedicated, cheap call that's fine bursting less conservatively than the
+// booking-critical calls above.
+const ATTACH_FILE_DELAY_MS = 300;
+
+/** POST /vouchers/{id}/files — attaches the source PDF to a voucher that has
+ * already been booked. Cosmetic only: call this after updateVoucherFull has
+ * already succeeded, never before, and never let a failure here affect the
+ * booking outcome — the caller is expected to catch and log, not propagate.
+ * Multipart body, field name "file" (Lexware's documented contract), PDF
+ * bytes with Content-Type: application/pdf. Does not check whether the
+ * voucher already has a file — the caller decides that from the voucher
+ * detail it already fetched before the PUT (see getVoucherDetail's `files`),
+ * so this never needs its own extra GET. */
+export async function attachVoucherFile(
+  apiKey: string,
+  voucherId: string,
+  pdfBytes: Uint8Array,
+  filename: string,
+): Promise<void> {
+  await new Promise((resolve) => setTimeout(resolve, ATTACH_FILE_DELAY_MS));
+  const form = new FormData();
+  form.append("file", new Blob([pdfBytes as BlobPart], { type: "application/pdf" }), filename);
+  const res = await fetch(`${LEXWARE_API_BASE}/vouchers/${voucherId}/files`, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${apiKey}`, Accept: "application/json" },
+    body: form,
+  });
+  if (!res.ok) {
+    const body = await res.text().catch(() => "");
+    throw new Error(`Lexware Datei-Upload-Fehler ${res.status}: ${body.slice(0, 200)}`);
+  }
+}
+
+/** GET /contacts/{id} — true if it still exists, false on a 404. Same shape
+ * of risk as the category self-heal above: a contactId cached from an
+ * earlier decision (a run_item sitting in the supervised-review queue,
+ * possibly for days) and only reused later when a human approves it. Unlike
+ * a category, there's no safe "resolve by name" fallback for a vanished
+ * contact — re-matching a vendor from scratch risks silently picking the
+ * wrong one — so this only detects the problem early and lets the caller
+ * fail clearly, rather than attempting a guessed retry. Rethrows on
+ * anything other than a clean 404 (network/5xx) so a transient error can't
+ * be misread as "contact deleted". */
+export async function checkLexwareContactExists(
+  apiKey: string,
+  contactId: string,
+): Promise<boolean> {
+  await throttle();
+  const res = await fetch(`${LEXWARE_API_BASE}/contacts/${contactId}`, {
+    headers: { Authorization: `Bearer ${apiKey}`, Accept: "application/json" },
+  });
+  if (res.status === 404) return false;
+  if (!res.ok) {
+    const body = await res.text().catch(() => "");
+    throw new Error(`Lexware API-Fehler ${res.status}: ${body.slice(0, 200)}`);
+  }
+  return true;
+}
+
 export type VendorContactProfile = {
   name: string;
   vatId?: string | null;
