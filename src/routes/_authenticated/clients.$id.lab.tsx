@@ -334,7 +334,14 @@ function FullChainCard({
         data.voucherId = vId;
         setVoucherId(vId);
       } else if (voucherId) data.voucherId = voucherId;
-      else if (file) data.pdfBase64 = await fileToBase64(file);
+      else if (file) {
+        const b64 = await fileToBase64(file);
+        data.pdfBase64 = b64;
+        // Uploaded directly (no voucherId) — the chain has no "fetch" stage
+        // to report a PDF back through in this case, so show it from the
+        // local file immediately, same as Step 1/9's own upload handling.
+        onPdf(b64);
+      }
       const r = (await onRun({ data })) as {
         stages: Record<string, ChainStageResult>;
         stoppedAt: string | null;
