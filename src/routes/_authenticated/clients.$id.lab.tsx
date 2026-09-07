@@ -121,6 +121,17 @@ function fileToBase64(file: File): Promise<string> {
   });
 }
 
+/** The fetch stage's data carries the raw PDF so the viewer panel can show
+ * it — but dumping the whole base64 blob into the visible output box makes
+ * it unreadable. Strip it there; the viewer already got its copy. */
+function stripPdfBase64(data: unknown): unknown {
+  if (data && typeof data === "object" && "pdfBase64" in data) {
+    const { pdfBase64: _pdfBase64, ...rest } = data as Record<string, unknown>;
+    return { ...rest, pdfBase64: "[omitted — see PDF viewer]" };
+  }
+  return data;
+}
+
 function PipelineLabPage() {
   const [pdfBlobUrl, setPdfBlobUrl] = useState<string | null>(null);
   const [clearOpen, setClearOpen] = useState(false);
@@ -331,8 +342,9 @@ function FullChainCard({
       };
       setResult(r);
       const fetchStage = r.stages["fetch"] as ChainStageResult | undefined;
-      const fetchData = fetchStage?.data as { hasFile?: boolean } | undefined;
-      if (fetchData?.hasFile === false) onPdf(null);
+      const fetchData = fetchStage?.data as { hasFile?: boolean; pdfBase64?: string } | undefined;
+      if (fetchData?.pdfBase64) onPdf(fetchData.pdfBase64);
+      else if (fetchData?.hasFile === false) onPdf(null);
       setStatus(r.stoppedAt ? "fail" : "pass");
     } catch (e) {
       setResult(null);
@@ -478,7 +490,7 @@ function FullChainCard({
                   {stage.error ? (
                     <p className="text-sm text-destructive">{stage.error}</p>
                   ) : (
-                    <OutputBox output={stage.data} />
+                    <OutputBox output={stripPdfBase64(stage.data)} />
                   )}
                 </div>
               );

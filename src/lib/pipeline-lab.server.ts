@@ -639,7 +639,14 @@ async function labFullChainInner(
       const fetched = await labFetchVoucher(supabase, clientId, opts.voucherId);
       stages.fetch = {
         status: fetched.hasFile ? "pass" : "warn",
-        data: { hasFile: fetched.hasFile, voucherId: opts.voucherId },
+        // pdfBase64 included so the PDF viewer can actually show it —
+        // the chain's own use of it below is separate from what's
+        // returned to the client here.
+        data: {
+          hasFile: fetched.hasFile,
+          voucherId: opts.voucherId,
+          pdfBase64: fetched.pdfBase64,
+        },
       };
       if (!fetched.pdfBase64)
         return { stages, stoppedAt: "fetch" as ChainStageName, haltedByRequest: null };
