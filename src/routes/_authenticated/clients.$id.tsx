@@ -1,7 +1,7 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { createFileRoute, useNavigate } from "@tanstack/react-router";
+import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { useServerFn } from "@tanstack/react-start";
-import { FileText, Loader2, Play, RefreshCcw, Trash2 } from "lucide-react";
+import { FileText, FlaskConical, Loader2, Play, RefreshCcw, Trash2 } from "lucide-react";
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
 
@@ -74,6 +74,7 @@ import {
   markInvoiceAsSent,
 } from "@/lib/billing.functions";
 import { addClientNote, listClientNotes } from "@/lib/notes.functions";
+import { SANDBOX_CLIENT_ID } from "@/lib/pipeline-lab.server";
 import {
   listRunItems,
   listRuns,
@@ -698,6 +699,13 @@ function ClientDetailPage() {
               </Badge>
             ) : null}
             <ClientStatusBadge value={client.status} />
+            {id === SANDBOX_CLIENT_ID ? (
+              <Button variant="outline" asChild>
+                <Link to="/clients/$id/lab" params={{ id }}>
+                  <FlaskConical className="mr-2 h-4 w-4" /> Pipeline Lab
+                </Link>
+              </Button>
+            ) : null}
             <Button variant="outline" onClick={() => void handleTriggerRun()} disabled={busy}>
               <Play className="mr-2 h-4 w-4" /> {t("clientDetail.startRun")}
             </Button>
@@ -1386,33 +1394,33 @@ function ClientDetailPage() {
                         </TableCell>
                         <TableCell onClick={(e) => e.stopPropagation()}>
                           <div className="flex flex-wrap justify-end gap-2">
-                          {item.outcome.startsWith("failed") ||
-                          item.outcome === "permanently_failed" ? (
-                            <Button
-                              size="sm"
-                              variant="ghost"
-                              disabled={cacheBusyId === item.id}
-                              onClick={() => void handleClearAiCache(item.id)}
-                            >
-                              {cacheBusyId === item.id && (
-                                <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-                              )}
-                              {t("clientDetail.runsSection.itemsTable.clearCache")}
-                            </Button>
-                          ) : null}
-                          {item.outcome === "permanently_failed" && (
-                            <Button
-                              size="sm"
-                              variant="outline"
-                              disabled={resetBusyId === item.id}
-                              onClick={() => void handleResetPermanentlyFailed(item.id)}
-                            >
-                              {resetBusyId === item.id && (
-                                <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-                              )}
-                              {t("clientDetail.runsSection.itemsTable.reset")}
-                            </Button>
-                          )}
+                            {item.outcome.startsWith("failed") ||
+                            item.outcome === "permanently_failed" ? (
+                              <Button
+                                size="sm"
+                                variant="ghost"
+                                disabled={cacheBusyId === item.id}
+                                onClick={() => void handleClearAiCache(item.id)}
+                              >
+                                {cacheBusyId === item.id && (
+                                  <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+                                )}
+                                {t("clientDetail.runsSection.itemsTable.clearCache")}
+                              </Button>
+                            ) : null}
+                            {item.outcome === "permanently_failed" && (
+                              <Button
+                                size="sm"
+                                variant="outline"
+                                disabled={resetBusyId === item.id}
+                                onClick={() => void handleResetPermanentlyFailed(item.id)}
+                              >
+                                {resetBusyId === item.id && (
+                                  <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+                                )}
+                                {t("clientDetail.runsSection.itemsTable.reset")}
+                              </Button>
+                            )}
                           </div>
                         </TableCell>
                       </TableRow>
