@@ -235,6 +235,14 @@ export async function callGeminiExtract(opts: {
 
     if (!res.ok) {
       const body = await res.text().catch(() => "");
+      // Transient (rate-limited / momentarily overloaded) — retry once
+      // before giving up to Claude, instead of treating a passing spike
+      // in Google's own load the same as a real config/model error.
+      const transient = [429, 500, 502, 503, 504].includes(res.status);
+      if (transient && attempt === 0) {
+        await new Promise((resolve) => setTimeout(resolve, 1000));
+        continue;
+      }
       throw new Error(`Gemini API-Fehler ${res.status}: ${body.slice(0, 300)}`);
     }
 
