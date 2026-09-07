@@ -146,7 +146,13 @@ export type ClaudeExtractedJson = {
   due_date?: string | null;
   total_gross?: number | null;
   total_tax?: number | null;
-  tax_items?: Array<{ rate?: number; net?: number; tax?: number; gross?: number }>;
+  tax_items?: Array<{
+    rate?: number;
+    net?: number;
+    tax?: number;
+    gross?: number;
+    category_hint?: "goods" | "deposit" | null;
+  }>;
   tax_type?: string;
   category_suggestion?: string | null;
   category_id?: string;
@@ -165,6 +171,7 @@ export function parseClaudeInvoice(json: ClaudeExtractedJson): InvoiceData {
       net: Number(t.net ?? 0),
       tax: Number(t.tax ?? 0),
       gross: Number(t.gross ?? 0),
+      ...(t.category_hint === "deposit" ? { categoryHint: "deposit" as const } : {}),
     }));
 
   const totalGross = typeof json.total_gross === "number" ? json.total_gross : null;
@@ -210,6 +217,7 @@ export function invoiceFromGemini(g: GeminiExtraction): InvoiceData {
       net: t.net,
       tax: t.tax,
       gross: t.net + t.tax,
+      ...(t.category_hint === "deposit" ? { categoryHint: "deposit" as const } : {}),
     })),
     taxType: "gross",
     categorySuggestion: g.description,
@@ -1372,6 +1380,31 @@ async function processVoucher(ctx: VoucherContext): Promise<void> {
     categoryName = "Zu prüfen";
   }
 
+  // Pfand/Leergut lines (categoryHint: "deposit") book to "Durchlaufende
+  // Posten" instead of the invoice's main category — resolved live, same
+  // as every other category, but only when this invoice actually has one
+  // (skips the extra throttled Lexware call on every other voucher).
+  let durchlaufendePostenCategoryId: string | undefined;
+  if (inv.taxItems.some((t) => t.categoryHint === "deposit")) {
+    try {
+      durchlaufendePostenCategoryId =
+        (await getCategoryUuidByName(apiKey, "Durchlaufende Posten")) ?? undefined;
+      if (!durchlaufendePostenCategoryId) {
+        vlog.warn(
+          "category",
+          "Pfand/Leergut erkannt, aber Kategorie 'Durchlaufende Posten' nicht in Lexware gefunden — Position bleibt in der Hauptkategorie",
+          {},
+        );
+      }
+    } catch (e) {
+      vlog.warn(
+        "category",
+        "Live-Abruf für 'Durchlaufende Posten' fehlgeschlagen — Position bleibt in der Hauptkategorie",
+        errorDetail(e),
+      );
+    }
+  }
+
   const payload = buildUpdatePayload({
     inv,
     contactId,
@@ -1381,6 +1414,7 @@ async function processVoucher(ctx: VoucherContext): Promise<void> {
     mathReason,
     isCreditNote,
     zuPruefenCategoryId: zuPruefenId,
+    durchlaufendePostenCategoryId,
   });
 
   vlog.info("book", "PUT an Lexware", { payload: payload as unknown as Record<string, unknown> });
@@ -1462,6 +1496,7 @@ async function processVoucher(ctx: VoucherContext): Promise<void> {
         mathReason,
         isCreditNote,
         zuPruefenCategoryId: zuPruefenId,
+        durchlaufendePostenCategoryId,
       });
       try {
         await updateVoucherFull(apiKey, voucher.id, retryPayload);

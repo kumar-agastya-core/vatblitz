@@ -1,7 +1,18 @@
 // Ported from processor.py: Spaltenmethode tax math, math-check verification,
 // and the Lexware voucher PUT payload builder (incl. §13b handling).
 
-export type TaxItem = { rate: number; net: number; tax: number; gross: number };
+export type TaxItem = {
+  rate: number;
+  net: number;
+  tax: number;
+  gross: number;
+  /** Set when extraction identified this line as a pass-through deposit
+   * (Pfand/Leergut) rather than a regular purchase — always at the SAME
+   * VAT rate as ordinary goods on the same receipt, but a different
+   * booking category ("Durchlaufende Posten"). Optional/undefined for
+   * every extraction path that predates this — unaffected. */
+  categoryHint?: "goods" | "deposit";
+};
 
 export type InvoiceData = {
   vendorName: string | null;
@@ -84,6 +95,12 @@ export function buildUpdatePayload(opts: {
   mathReason: string;
   isCreditNote: boolean;
   zuPruefenCategoryId: string;
+  /** Live-resolved "Durchlaufende Posten" category id — pass-through
+   * deposits (Pfand/Leergut) get booked here instead of the invoice's
+   * main category. Undefined/not resolved → those lines fall back to the
+   * main categoryId, same as before this existed (fail-soft, never a hard
+   * failure over a missing category). */
+  durchlaufendePostenCategoryId?: string | undefined;
 }): VoucherPutPayload {
   const {
     inv,
@@ -94,6 +111,7 @@ export function buildUpdatePayload(opts: {
     mathReason,
     isCreditNote,
     zuPruefenCategoryId,
+    durchlaufendePostenCategoryId,
   } = opts;
 
   const remarkParts: string[] = [];
@@ -102,6 +120,10 @@ export function buildUpdatePayload(opts: {
     remarkParts.push("Kategorie unbekannt — bitte manuell zuweisen");
   if (isCreditNote)
     remarkParts.push("Gutschrift — bitte Belegtyp manuell auf Gutschrift/Storno ändern");
+  if (!durchlaufendePostenCategoryId && inv.taxItems.some((i) => i.categoryHint === "deposit"))
+    remarkParts.push(
+      "Pfand/Leergut erkannt, aber 'Durchlaufende Posten' nicht gefunden — bitte Position manuell umbuchen",
+    );
 
   const isZuPruefen = categoryId === zuPruefenCategoryId;
   const is13b = categoryName.toLowerCase().includes("13b");
@@ -133,11 +155,15 @@ export function buildUpdatePayload(opts: {
     }
 
     totalTaxCalc += taxAmt;
+    const itemCategoryId =
+      item.categoryHint === "deposit" && durchlaufendePostenCategoryId
+        ? durchlaufendePostenCategoryId
+        : categoryId;
     items.push({
       amount,
       taxAmount: Math.round(taxAmt * 100) / 100,
       taxRatePercent: rate,
-      categoryId,
+      categoryId: itemCategoryId,
     });
   }
 

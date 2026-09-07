@@ -82,7 +82,12 @@ export type GeminiExtraction = {
   service_period: string | null;
   currency: string;
   totals: { net: number; tax: number; gross: number };
-  tax_lines: Array<{ rate: number; net: number; tax: number }>;
+  tax_lines: Array<{
+    rate: number;
+    net: number;
+    tax: number;
+    category_hint?: "goods" | "deposit" | null;
+  }>;
   line_items: Array<{ desc: string; qty: number; net: number; rate: number }>;
   description: string;
   bill_kind: string;
@@ -140,7 +145,12 @@ const RESPONSE_SCHEMA = {
       type: "ARRAY",
       items: {
         type: "OBJECT",
-        properties: { rate: { type: "NUMBER" }, net: { type: "NUMBER" }, tax: { type: "NUMBER" } },
+        properties: {
+          rate: { type: "NUMBER" },
+          net: { type: "NUMBER" },
+          tax: { type: "NUMBER" },
+          category_hint: { type: "STRING", enum: ["goods", "deposit"], nullable: true },
+        },
         required: ["rate", "net", "tax"],
       },
     },
@@ -187,7 +197,11 @@ Extract structured invoice/receipt data from the attached PDF. Follow the respon
 - category_group: one short label for what kind of expense this is (e.g. "Software", "Reisen", "Fahrzeug").
 - confidence: your own confidence (0.0-1.0) that every field above is correct.
 - Only the first 3 pages and the last page of the document are provided if it was longer than that —
-  if totals look incomplete, still report your best extraction and lower confidence accordingly.`;
+  if totals look incomplete, still report your best extraction and lower confidence accordingly.
+- Deposit/Pfand/Leergut charges (returnable packaging/container deposits, common on German retail and
+  wholesale receipts) are ALWAYS their own separate tax_lines entry — never merge them into the regular
+  goods total, even when they share the same VAT rate. Tag that entry category_hint: "deposit". Tag every
+  other tax_lines entry category_hint: "goods" (or omit it).`;
 
 export type GeminiCallResult = {
   extraction: GeminiExtraction;

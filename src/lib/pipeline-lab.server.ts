@@ -170,8 +170,10 @@ export async function labExtract(supabase: DB, clientId: string, pdfBase64: stri
 
   const prompt =
     "Extract vendor_name, iban, vat_id, tax_number, invoice_number, invoice_date, due_date, " +
-    "total_gross, total_tax, tax_items (rate/net/tax/gross), tax_type, category_suggestion " +
-    "as JSON only, no markdown fences.";
+    "total_gross, total_tax, tax_items (rate/net/tax/gross/category_hint), tax_type, " +
+    "category_suggestion as JSON only, no markdown fences. Deposit/Pfand/Leergut charges " +
+    "are always their own separate tax_item (category_hint: 'deposit'), even at the same " +
+    "VAT rate as regular goods — never merge them.";
   const { text, inputTokens, outputTokens } = await callClaudeWithPdf({
     apiKey: anthropicKey,
     model: client.data?.claude_model ?? defaultModels?.default_claude_model ?? DEFAULT_CLAUDE_MODEL,
@@ -468,6 +470,10 @@ export async function labPreviewPayload(supabase: DB, clientId: string, invoiceJ
     categoryId: string;
     categoryName: string;
     isCreditNote?: boolean;
+    // Not live-resolved here on purpose — Step 8 never calls Lexware, even
+    // a GET. Get this id from Step 7 (live category resolution) first and
+    // paste it in, if you want to preview a Pfand/Leergut split.
+    durchlaufendePostenCategoryId?: string;
   };
   const client = await getClientById(supabase, clientId);
   const zuPruefenId = client.data?.zu_pruefen_category_id ?? "";
@@ -482,12 +488,20 @@ export async function labPreviewPayload(supabase: DB, clientId: string, invoiceJ
     mathReason: math.reason,
     isCreditNote: parsed.isCreditNote ?? false,
     zuPruefenCategoryId: zuPruefenId,
+    durchlaufendePostenCategoryId: parsed.durchlaufendePostenCategoryId,
   });
 
   const warnings: string[] = [];
   if (!parsed.contactId) warnings.push("contactId missing");
   if (!parsed.categoryId) warnings.push("categoryId missing");
   if (payload.totalGrossAmount == null) warnings.push("totalGrossAmount is null");
+  if (
+    !parsed.durchlaufendePostenCategoryId &&
+    parsed.inv.taxItems.some((t) => t.categoryHint === "deposit")
+  )
+    warnings.push(
+      "deposit-hinted tax item present but no durchlaufendePostenCategoryId given — it will book to the main category",
+    );
 
   return { payload, warnings, note: "PREVIEW ONLY — NOT SENT TO LEXWARE" };
 }

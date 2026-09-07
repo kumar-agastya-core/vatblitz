@@ -134,4 +134,39 @@ describe("buildUpdatePayload", () => {
     expect(payload.voucherNumber).toBe("RE-1");
     expect(payload.voucherDate).toBe("2026-01-01");
   });
+
+  describe("Pfand/Leergut → Durchlaufende Posten", () => {
+    const mixedInv = baseInvoice({
+      totalGross: 141.66,
+      totalTax: 22.66,
+      taxItems: [
+        { rate: 19, net: 100, tax: 19, gross: 119 },
+        { rate: 19, net: 14, tax: 2.66, gross: 16.66, categoryHint: "deposit" },
+        { rate: 7, net: 5.07, tax: 0.35, gross: 5.42 },
+      ],
+    });
+
+    it("books a deposit-hinted line to the resolved Durchlaufende-Posten category, others unchanged", () => {
+      const payload = buildUpdatePayload({
+        inv: mixedInv,
+        ...commonArgs,
+        durchlaufendePostenCategoryId: "durchlaufende-posten-id",
+      });
+      expect(payload.voucherItems).toHaveLength(3);
+      expect(payload.voucherItems[0]!.categoryId).toBe("cat-1");
+      expect(payload.voucherItems[1]!.categoryId).toBe("durchlaufende-posten-id");
+      expect(payload.voucherItems[2]!.categoryId).toBe("cat-1");
+    });
+
+    it("falls back the deposit line to the main category when the id wasn't resolved", () => {
+      const payload = buildUpdatePayload({ inv: mixedInv, ...commonArgs });
+      expect(payload.voucherItems.every((i) => i.categoryId === "cat-1")).toBe(true);
+      expect(payload.remark).toContain("Durchlaufende Posten");
+    });
+
+    it("adds no such remark and no override when no line is deposit-hinted (unaffected invoices)", () => {
+      const payload = buildUpdatePayload({ inv: baseInvoice(), ...commonArgs });
+      expect(payload.remark ?? "").not.toContain("Durchlaufende Posten");
+    });
+  });
 });

@@ -300,6 +300,24 @@ export async function resumeAndBookVoucher(
   // doesn't matter since it won't match a real category's resolvedCategoryId.
   const effectiveZuPruefenId =
     resolvedCategoryName === "Zu prüfen" ? resolvedCategoryId : zuPruefenId;
+
+  // Same Pfand/Leergut → "Durchlaufende Posten" live-resolve as the
+  // automated pipeline, only when this invoice actually has a
+  // deposit-hinted line.
+  let durchlaufendePostenCategoryId: string | undefined;
+  if (invCopy.taxItems.some((t) => t.categoryHint === "deposit")) {
+    try {
+      durchlaufendePostenCategoryId =
+        (await getCategoryUuidByName(apiKey, "Durchlaufende Posten")) ?? undefined;
+    } catch (e) {
+      log.warn(
+        "book",
+        "Live-Abruf für 'Durchlaufende Posten' fehlgeschlagen — Position bleibt in der Hauptkategorie",
+        errorDetail(e),
+      );
+    }
+  }
+
   const payload = buildUpdatePayload({
     inv: invCopy,
     contactId,
@@ -309,6 +327,7 @@ export async function resumeAndBookVoucher(
     mathReason,
     isCreditNote,
     zuPruefenCategoryId: effectiveZuPruefenId,
+    durchlaufendePostenCategoryId,
   });
 
   // Debug aid requested for verifying the categoryId sent on this exact PUT

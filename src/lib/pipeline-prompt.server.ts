@@ -161,7 +161,7 @@ Return a single JSON object:
   "due_date": "YYYY-MM-DD or null",
   "total_gross": 0.00,
   "total_tax": 0.00,
-  "tax_items": [{"rate": 19.0, "net": 0.00, "tax": 0.00, "gross": 0.00}],
+  "tax_items": [{"rate": 19.0, "net": 0.00, "tax": 0.00, "gross": 0.00, "category_hint": "goods"}],
   "tax_type": "gross",
   "category_suggestion": "One-line description of what this invoice is for",
   "category_id": "Alias code (e.g. C017) of the single best matching category from the AVAILABLE CATEGORIES list",
@@ -175,6 +175,10 @@ Return a single JSON object:
 tax_type: gross (VAT included) | net (VAT on top) | vatfree (§4 UStG / Kleinunternehmer)
 tax_items: one entry per tax rate. If all items at same rate → one entry. Multiple rates → one per rate.
 If no tax_items can be extracted but you have total_gross and total_tax, infer one tax_item.
+category_hint: "goods" for ordinary purchases, "deposit" for pass-through deposit charges (Pfand/Leergut —
+returnable packaging/container deposits on German retail and wholesale receipts). A deposit charge is
+ALWAYS its own separate tax_item, even when it shares the same VAT rate as the regular goods — never
+merge it into the goods total. Omit category_hint (or use "goods") for everything else.
 confidence: your own confidence (0.0-1.0) that the category is correct.
 needs_human: true if you are genuinely unsure and a human should review this instead of trusting your pick.`;
 
