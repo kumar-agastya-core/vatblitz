@@ -1402,7 +1402,12 @@ export type Database = {
         | "rejected"
         | "permanently_failed"
         | "failed_category"
-      run_status: "running" | "completed" | "completed_with_errors" | "failed" | "cancelled"
+      run_status:
+        | "running"
+        | "completed"
+        | "completed_with_errors"
+        | "failed"
+        | "cancelled"
       staff_role: "owner" | "staff"
       verify_status: "ok" | "failed" | "never_tested"
     }
@@ -1567,7 +1572,13 @@ export const Constants = {
         "permanently_failed",
         "failed_category",
       ],
-      run_status: ["running", "completed", "completed_with_errors", "failed", "cancelled"],
+      run_status: [
+        "running",
+        "completed",
+        "completed_with_errors",
+        "failed",
+        "cancelled",
+      ],
       staff_role: ["owner", "staff"],
       verify_status: ["ok", "failed", "never_tested"],
     },
