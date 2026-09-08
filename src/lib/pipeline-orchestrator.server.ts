@@ -296,7 +296,18 @@ export type OrchestratorResult = {
   pdfsBooked: number;
   pdfsSkipped: number;
   pdfsFailed: number;
+  /** True when more unchecked vouchers were waiting beyond this
+   * invocation's cap — the caller (triggerRun's continuation loop, or the
+   * cron dispatcher) should call again with the same runId. */
+  hasMore: boolean;
 };
+
+/** Per-invocation voucher cap — keeps a single Cloudflare Workers request
+ * well under its duration limit regardless of how large a client's
+ * unchecked-voucher backlog is. A fresh client with 60+ vouchers and zero
+ * contacts (every one needs its own extraction call before it can even be
+ * checked for a contact match) is exactly the case this protects against. */
+const DEFAULT_MAX_VOUCHERS_PER_RUN = 20;
 
 /** Runs the full pipeline for one client and writes the result into the
  * already-created `runId` row via applyPipelineReport. Never throws —
@@ -305,6 +316,7 @@ export async function runPipelineForClient(
   supabase: DB,
   clientId: string,
   runId: string,
+  maxVouchers: number = DEFAULT_MAX_VOUCHERS_PER_RUN,
 ): Promise<OrchestratorResult> {
   const log = createRunLogger(supabase, runId, clientId);
   log.info("setup", "Lauf gestartet");
@@ -350,7 +362,7 @@ export async function runPipelineForClient(
       log.error("report", "Fehler-Report konnte nicht gespeichert werden", errorDetail(e));
     }
     await log.flush();
-    return { status: "failed", pdfsFound: 0, pdfsBooked, pdfsSkipped, pdfsFailed };
+    return { status: "failed", pdfsFound: 0, pdfsBooked, pdfsSkipped, pdfsFailed, hasMore: false };
   };
 
   const anthropicKey = await resolveAnthropicApiKey(supabase);
@@ -468,16 +480,26 @@ export async function runPipelineForClient(
     vendorRules: applicableRules.length,
   });
 
-  let vouchers;
+  let allVouchers;
   try {
-    vouchers = await fetchUncheckedVouchers(apiKey);
-    log.info("fetch_vouchers", `${vouchers.length} offene Belege gefunden`, {
-      count: vouchers.length,
+    allVouchers = await fetchUncheckedVouchers(apiKey);
+    log.info("fetch_vouchers", `${allVouchers.length} offene Belege gefunden`, {
+      count: allVouchers.length,
     });
   } catch (e) {
     return fail(
       `Beleg-Liste konnte nicht geladen werden: ${e instanceof Error ? e.message : String(e)}`,
       errorDetail(e),
+    );
+  }
+
+  const vouchers = allVouchers.slice(0, maxVouchers);
+  const hasMore = allVouchers.length > vouchers.length;
+  if (hasMore) {
+    log.info(
+      "fetch_vouchers",
+      `Verarbeite ${vouchers.length} von ${allVouchers.length} — Rest folgt im nächsten Batch`,
+      { batchSize: vouchers.length, totalFound: allVouchers.length },
     );
   }
 
@@ -611,21 +633,27 @@ export async function runPipelineForClient(
       items,
       pendingContacts,
       exceptions,
+      isFinalBatch: !hasMore,
     });
   } catch (e) {
     log.error("report", "Ergebnis-Report konnte nicht gespeichert werden", errorDetail(e));
   }
 
   // Best-effort contact mirror sync — only after the run's final status is
-  // written above, never mid-run, never in parallel with booking calls.
-  // Sequential (awaited here, not backgrounded) but internally timeout-
-  // guarded and fully failure-isolated: it cannot change `status` or throw
-  // out of this function. See contact-sync.server.ts.
-  await syncLexwareContactsAfterRun({ supabase, clientId, apiKey, log });
+  // written above, never mid-run, never in parallel with booking calls. Only
+  // on the last batch — an intermediate batch isn't "the run's final
+  // status" yet, and re-syncing the full contact list on every one of N
+  // batches would be pure waste. Sequential (awaited here, not
+  // backgrounded) but internally timeout-guarded and fully
+  // failure-isolated: it cannot change `status` or throw out of this
+  // function. See contact-sync.server.ts.
+  if (!hasMore) {
+    await syncLexwareContactsAfterRun({ supabase, clientId, apiKey, log });
+  }
 
   await log.flush();
 
-  return { status, pdfsFound: vouchers.length, pdfsBooked, pdfsSkipped, pdfsFailed };
+  return { status, pdfsFound: vouchers.length, pdfsBooked, pdfsSkipped, pdfsFailed, hasMore };
 }
 
 type VoucherContext = {

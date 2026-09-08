@@ -286,6 +286,7 @@ function ClientDetailPage() {
   }, [detail]);
 
   const [busy, setBusy] = useState(false);
+  const [runBatchCount, setRunBatchCount] = useState(0);
   const runHistoryBatch = useServerFn(runHistoryBootstrapBatch);
   const [historyBusy, setHistoryBusy] = useState(false);
   const [historyProgress, setHistoryProgress] = useState<{
@@ -421,16 +422,33 @@ function ClientDetailPage() {
     }
   };
 
+  // Each server call processes one bounded batch of vouchers (see
+  // runPipelineForClient's maxVouchers cap — protects against Cloudflare's
+  // request-duration limit on a client with a large unchecked-voucher
+  // backlog). This loop keeps calling with the SAME runId, so every
+  // batch's stats accumulate onto one run row, until the server reports
+  // no more vouchers are waiting.
   const handleTriggerRun = async () => {
     setBusy(true);
+    setRunBatchCount(0);
     try {
-      const result = await runTrigger({ data: { clientId: id } });
-      toast.success(t("clientDetail.toasts.runStarted", { id: result.id.slice(0, 8) }));
-      await invalidateAll();
+      let runId: string | undefined;
+      let hasMore = true;
+      let batches = 0;
+      while (hasMore) {
+        const result = await runTrigger({ data: { clientId: id, runId } });
+        runId = result.id;
+        hasMore = result.hasMore;
+        batches += 1;
+        setRunBatchCount(batches);
+        await invalidateAll();
+      }
+      toast.success(t("clientDetail.toasts.runStarted", { id: runId!.slice(0, 8) }));
     } catch (error) {
       toast.error(error instanceof Error ? error.message : t("clientDetail.toasts.runFailed"));
     } finally {
       setBusy(false);
+      setRunBatchCount(0);
     }
   };
 
@@ -718,7 +736,10 @@ function ClientDetailPage() {
               </Button>
             ) : null}
             <Button variant="outline" onClick={() => void handleTriggerRun()} disabled={busy}>
-              <Play className="mr-2 h-4 w-4" /> {t("clientDetail.startRun")}
+              <Play className="mr-2 h-4 w-4" />
+              {busy && runBatchCount > 0
+                ? t("clientDetail.startRunBatch", { count: runBatchCount })
+                : t("clientDetail.startRun")}
             </Button>
             <Button variant="outline" onClick={() => void handleToggleStatus()} disabled={busy}>
               {client.status === "active" ? t("clientDetail.pause") : t("clientDetail.activate")}

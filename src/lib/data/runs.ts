@@ -49,9 +49,25 @@ export async function listRunsTokensToday(supabase: DB, todayIso: string) {
 /** Client IDs with a currently-"running" pipeline_runs row — the cron
  * dispatcher skips these (one-active-run-per-client, same guard the
  * target-solution doc gives via a partial unique index; expressed here as
- * an application-level check since this project has no such index). */
-export async function listRunningClientIds(supabase: DB) {
-  return supabase.from("pipeline_runs").select("client_id").eq("status", "running");
+ * an application-level check since this project has no such index).
+ *
+ * Excludes rows whose `started_at` is older than `staleAfterMinutes`
+ * (default 15) — a run that got cut off by a platform timeout mid-batch
+ * used to stay "running" forever and permanently block every future
+ * scheduled run for that client, since this function never distinguished
+ * "genuinely still going" from "abandoned". 15 minutes is comfortably
+ * longer than any single bounded batch (see runPipelineForClient's
+ * maxVouchers) but shorter than the gap between cron ticks
+ * (hourly/daily), so a legitimately in-progress multi-batch run — which
+ * loops within one cron invocation, never spanning ticks — is never
+ * mistaken for stale. */
+export async function listRunningClientIds(supabase: DB, staleAfterMinutes = 15) {
+  const cutoff = new Date(Date.now() - staleAfterMinutes * 60 * 1000).toISOString();
+  return supabase
+    .from("pipeline_runs")
+    .select("client_id")
+    .eq("status", "running")
+    .gte("started_at", cutoff);
 }
 
 export async function listFailedRunsSince(supabase: DB, sinceIso: string) {

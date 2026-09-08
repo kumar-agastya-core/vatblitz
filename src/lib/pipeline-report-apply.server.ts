@@ -100,9 +100,26 @@ export const reportPayloadSchema = z.object({
       }),
     )
     .default([]),
+  // Batched runs (a client's unchecked-voucher backlog processed across
+  // multiple bounded invocations to stay under Cloudflare's request-duration
+  // limit — see runPipelineForClient's maxVouchers) call this once per
+  // batch against the SAME runId. Defaulting true keeps every existing
+  // caller (resume-voucher's single-voucher reports, the external webhook,
+  // a non-batched orchestrator run) byte-identical to today: one call,
+  // immediately finalized.
+  isFinalBatch: z.boolean().default(true),
 });
 
-export type ReportPayload = z.infer<typeof reportPayloadSchema>;
+// isFinalBatch alone stays optional on top of the schema's normal parsed
+// (z.infer) type — every existing caller (resume-voucher, the
+// orchestrator's non-batched fail() path, runs.functions.ts) constructs a
+// plain object literal without it and shouldn't have to. Using z.input for
+// the whole type instead would cascade optionality onto every other
+// `.default()`d field in the schema too (item.tokensUsed, etc.) — much
+// bigger blast radius than intended, so this only touches the one field.
+export type ReportPayload = Omit<z.infer<typeof reportPayloadSchema>, "isFinalBatch"> & {
+  isFinalBatch?: boolean;
+};
 
 /** Writes a completed/failed run report into pipeline_runs / run_items /
  * pending_contacts / exceptions, using the admin (service-role) client since
@@ -110,22 +127,50 @@ export type ReportPayload = z.infer<typeof reportPayloadSchema>;
 export async function applyPipelineReport(payload: ReportPayload): Promise<{ runId: string }> {
   const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
 
+  const isFinalBatch = payload.isFinalBatch ?? true;
+  const stats = payload.stats;
+  const items = payload.items;
+  const pendingContacts = payload.pendingContacts;
+  const exceptions = payload.exceptions;
+
   let runId = payload.runId ?? null;
   if (runId) {
-    const { error } = await supabaseAdmin
+    // Accumulate on top of whatever's already on the row rather than
+    // overwrite — a fresh run row starts every counter at 0 (insertRun),
+    // so for a single-batch caller (isFinalBatch defaults true, first and
+    // only call) this is 0 + stats = stats, byte-identical to the old
+    // overwrite behavior. For a batched run, each batch's stats land on
+    // top of the previous batches' instead of replacing them.
+    const { data: existing, error: readErr } = await supabaseAdmin
       .from("pipeline_runs")
-      .update({
-        status: payload.status,
-        finished_at: payload.finishedAt ?? new Date().toISOString(),
-        pdfs_found: payload.stats.pdfsFound,
-        pdfs_booked: payload.stats.pdfsBooked,
-        pdfs_skipped: payload.stats.pdfsSkipped,
-        pdfs_failed: payload.stats.pdfsFailed,
-        tokens_used_total: payload.stats.tokensUsedTotal,
-        tokens_input_total: payload.stats.tokensInputTotal,
-        tokens_output_total: payload.stats.tokensOutputTotal,
-      })
-      .eq("id", runId);
+      .select(
+        "pdfs_found, pdfs_booked, pdfs_skipped, pdfs_failed, tokens_used_total, tokens_input_total, tokens_output_total",
+      )
+      .eq("id", runId)
+      .single();
+    if (readErr) throw new Error(readErr.message);
+
+    const accumulated = {
+      pdfs_found: existing.pdfs_found + stats.pdfsFound,
+      pdfs_booked: existing.pdfs_booked + stats.pdfsBooked,
+      pdfs_skipped: existing.pdfs_skipped + stats.pdfsSkipped,
+      pdfs_failed: existing.pdfs_failed + stats.pdfsFailed,
+      tokens_used_total: existing.tokens_used_total + stats.tokensUsedTotal,
+      tokens_input_total: existing.tokens_input_total + stats.tokensInputTotal,
+      tokens_output_total: existing.tokens_output_total + stats.tokensOutputTotal,
+    };
+    // Intermediate batch — keep the row visibly "running" with no finish
+    // time, so a client watching the run (or the cron staleness check)
+    // can tell the difference between "still going" and "actually finished".
+    const update = isFinalBatch
+      ? {
+          ...accumulated,
+          status: payload.status,
+          finished_at: payload.finishedAt ?? new Date().toISOString(),
+        }
+      : { ...accumulated, status: "running" as const };
+
+    const { error } = await supabaseAdmin.from("pipeline_runs").update(update).eq("id", runId);
     if (error) throw new Error(error.message);
   } else {
     const { data: run, error } = await supabaseAdmin
@@ -135,13 +180,13 @@ export async function applyPipelineReport(payload: ReportPayload): Promise<{ run
         status: payload.status,
         started_at: payload.startedAt ?? new Date().toISOString(),
         finished_at: payload.finishedAt ?? new Date().toISOString(),
-        pdfs_found: payload.stats.pdfsFound,
-        pdfs_booked: payload.stats.pdfsBooked,
-        pdfs_skipped: payload.stats.pdfsSkipped,
-        pdfs_failed: payload.stats.pdfsFailed,
-        tokens_used_total: payload.stats.tokensUsedTotal,
-        tokens_input_total: payload.stats.tokensInputTotal,
-        tokens_output_total: payload.stats.tokensOutputTotal,
+        pdfs_found: stats.pdfsFound,
+        pdfs_booked: stats.pdfsBooked,
+        pdfs_skipped: stats.pdfsSkipped,
+        pdfs_failed: stats.pdfsFailed,
+        tokens_used_total: stats.tokensUsedTotal,
+        tokens_input_total: stats.tokensInputTotal,
+        tokens_output_total: stats.tokensOutputTotal,
       })
       .select("id")
       .single();
@@ -149,8 +194,8 @@ export async function applyPipelineReport(payload: ReportPayload): Promise<{ run
     runId = run.id;
   }
 
-  if (payload.items.length > 0) {
-    const rows = payload.items.map((item) => ({
+  if (items.length > 0) {
+    const rows = items.map((item) => ({
       run_id: runId,
       client_id: payload.clientId,
       voucher_id: item.voucherId ?? null,
@@ -213,7 +258,7 @@ export async function applyPipelineReport(payload: ReportPayload): Promise<{ run
     }
   }
 
-  for (const pending of payload.pendingContacts) {
+  for (const pending of pendingContacts) {
     const { data: existing } = await supabaseAdmin
       .from("pending_contacts")
       .select("id, invoice_count_waiting")
@@ -235,9 +280,9 @@ export async function applyPipelineReport(payload: ReportPayload): Promise<{ run
     }
   }
 
-  if (payload.exceptions.length > 0) {
+  if (exceptions.length > 0) {
     const { error } = await supabaseAdmin.from("exceptions").insert(
-      payload.exceptions.map((ex) => ({
+      exceptions.map((ex) => ({
         client_id: payload.clientId,
         type: ex.type,
         summary: ex.summary,

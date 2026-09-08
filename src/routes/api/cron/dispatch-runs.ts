@@ -25,9 +25,13 @@ function nextRunAt(schedule: string, fromIso: string): string {
  *
  * Runs each due client's pipeline inline, sequentially, in this same
  * request — the same accepted tradeoff as the manual "Jetzt ausführen"
- * button (no queue/Workflow in this build). A client whose run is cut off
- * by a platform timeout simply stays "running" until the next dispatch
- * tick re-evaluates it, same as today.
+ * button (no queue/Workflow in this build). Each client's backlog is
+ * processed in bounded batches (runPipelineForClient's maxVouchers cap),
+ * looped within this same invocation until nothing's left, so a large
+ * backlog doesn't have to wait for the next scheduled tick. A run that
+ * genuinely gets cut off by a platform timeout mid-batch no longer blocks
+ * every future tick for that client forever — listRunningClientIds treats
+ * a "running" row older than 15 minutes as stale, not a real block.
  */
 export const Route = createFileRoute("/api/cron/dispatch-runs")({
   server: {
@@ -48,7 +52,8 @@ export const Route = createFileRoute("/api/cron/dispatch-runs")({
         const runningIds = new Set((running ?? []).map((r) => r.client_id));
         const toRun = (due ?? []).filter((c) => !runningIds.has(c.id));
 
-        const results: Array<{ clientId: string; name: string; status: string }> = [];
+        const results: Array<{ clientId: string; name: string; status: string; batches: number }> =
+          [];
         for (const client of toRun) {
           const { data: run, error: insertErr } = await insertRun(supabaseAdmin, client.id);
           if (insertErr || !run) {
@@ -56,17 +61,34 @@ export const Route = createFileRoute("/api/cron/dispatch-runs")({
               clientId: client.id,
               name: client.name,
               status: `insert_failed: ${insertErr?.message ?? ""}`,
+              batches: 0,
             });
             continue;
           }
+          // Loop batches for this client within this same cron invocation
+          // (see runPipelineForClient's maxVouchers cap) until nothing's
+          // left, rather than one call per tick — a client whose backlog
+          // needs several batches shouldn't have to wait for the next
+          // scheduled tick (up to 24h away for a "daily" client) to make
+          // further progress. Each batch stays individually bounded even
+          // though the whole client's backlog might take several.
+          let batches = 0;
+          let hasMore = true;
+          let lastStatus = "unknown";
           try {
-            const result = await runPipelineForClient(supabaseAdmin, client.id, run.id);
-            results.push({ clientId: client.id, name: client.name, status: result.status });
+            while (hasMore) {
+              const result = await runPipelineForClient(supabaseAdmin, client.id, run.id);
+              batches += 1;
+              hasMore = result.hasMore;
+              lastStatus = result.status;
+            }
+            results.push({ clientId: client.id, name: client.name, status: lastStatus, batches });
           } catch (e) {
             results.push({
               clientId: client.id,
               name: client.name,
               status: `error: ${e instanceof Error ? e.message : String(e)}`,
+              batches,
             });
           }
           await updateClientNextRunAt(

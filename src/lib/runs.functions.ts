@@ -48,7 +48,9 @@ export const listRuns = createServerFn({ method: "GET" })
 
 export const triggerRun = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
-  .inputValidator((input: unknown) => z.object({ clientId: z.string().uuid() }).parse(input))
+  .inputValidator((input: unknown) =>
+    z.object({ clientId: z.string().uuid(), runId: z.string().uuid().optional() }).parse(input),
+  )
   .handler(async ({ data, context }) => {
     const { supabase } = context;
     const { data: client } = await getClientIdNameStatusById(supabase, data.clientId);
@@ -56,24 +58,36 @@ export const triggerRun = createServerFn({ method: "POST" })
     if (client.status !== "active") {
       throw new Error("Nur aktive Mandanten können verarbeitet werden");
     }
-    const { data: run, error } = await insertRun(supabase, data.clientId);
-    if (error) throw new Error(error.message);
-    await writeAudit(supabase, {
-      actor: actorFromClaims(context.claims),
-      action: "pipeline_triggered",
-      clientId: data.clientId,
-      detail: { runId: run.id },
-    });
 
-    // Runs the pipeline inline, in this same request. On Cloudflare Workers
-    // this risks the platform's request-timeout on a client with many
-    // unchecked vouchers (each Claude call alone is throttled to one per
-    // 15s) — acceptable for now: the run row is already "running" so a cut
-    // request just leaves it stuck rather than losing data, and this is
-    // still the testing phase. Revisit with a queue/cron dispatch once a
-    // hosting decision extends beyond this deployment.
+    // A batched continuation (data.runId given) reuses the SAME run row
+    // across multiple invocations instead of creating a new one per
+    // batch — each batch's stats accumulate onto it (see
+    // applyPipelineReport's isFinalBatch handling) rather than
+    // overwriting. Only the very first call in a run's lifecycle creates
+    // the row / writes the trigger audit entry.
+    let runId = data.runId;
+    if (!runId) {
+      const { data: run, error } = await insertRun(supabase, data.clientId);
+      if (error) throw new Error(error.message);
+      runId = run.id;
+      await writeAudit(supabase, {
+        actor: actorFromClaims(context.claims),
+        action: "pipeline_triggered",
+        clientId: data.clientId,
+        detail: { runId },
+      });
+    }
+
+    // Runs one bounded batch inline, in this same request — bounded by
+    // runPipelineForClient's own maxVouchers cap, specifically so this
+    // can't hit Cloudflare's request-duration limit regardless of how
+    // large the client's unchecked-voucher backlog is. The caller
+    // (client-side continuation loop) keeps calling with the same runId
+    // while `hasMore` comes back true.
+    let hasMore = false;
     try {
-      await runPipelineForClient(supabase, data.clientId, run.id);
+      const result = await runPipelineForClient(supabase, data.clientId, runId);
+      hasMore = result.hasMore;
     } catch (e) {
       // runPipelineForClient itself writes a "failed" report on every
       // handled error path — this only catches something escaping that,
@@ -81,7 +95,7 @@ export const triggerRun = createServerFn({ method: "POST" })
       const { applyPipelineReport } = await import("./pipeline-report-apply.server");
       await applyPipelineReport({
         clientId: data.clientId,
-        runId: run.id,
+        runId,
         status: "failed",
         stats: {
           pdfsFound: 0,
@@ -101,7 +115,7 @@ export const triggerRun = createServerFn({ method: "POST" })
       });
     }
 
-    return { id: run.id };
+    return { id: runId, hasMore };
   });
 
 export const listRunItems = createServerFn({ method: "GET" })

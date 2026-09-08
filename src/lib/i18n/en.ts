@@ -173,6 +173,7 @@ export const en: Dictionary = {
     },
     loading: "Loading client …",
     startRun: "Start run",
+    startRunBatch: "Batch {{count}}…",
     pendingVouchers: {
       label: "Bills pending",
       unavailable: "Bills: unavailable",

@@ -173,6 +173,7 @@ export const de = {
     },
     loading: "Lade Mandant …",
     startRun: "Lauf starten",
+    startRunBatch: "Stapel {{count}}…",
     pendingVouchers: {
       label: "Belege ausstehend",
       unavailable: "Belege: nicht verfügbar",
