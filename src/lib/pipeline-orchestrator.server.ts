@@ -50,6 +50,7 @@ import {
   findBookedDuplicate,
   getVoucherResetAt,
   listRecentOutcomesForVoucher,
+  getRunCancelRequested,
 } from "@/lib/data/runs";
 import { decryptSecret } from "@/lib/crypto.server";
 import {
@@ -291,7 +292,7 @@ export const BOOKING_FAILURE_OUTCOMES = new Set<string>([
 ]);
 
 export type OrchestratorResult = {
-  status: "completed" | "completed_with_errors" | "failed";
+  status: "completed" | "completed_with_errors" | "failed" | "cancelled";
   pdfsFound: number;
   pdfsBooked: number;
   pdfsSkipped: number;
@@ -503,7 +504,27 @@ export async function runPipelineForClient(
     );
   }
 
+  let wasCancelled = false;
   for (const voucher of vouchers) {
+    // Cooperative kill switch — checked once per voucher, not held from
+    // the top of the function, so a cancellation requested mid-batch is
+    // seen on the very next voucher. Can't interrupt a single
+    // already-in-flight external API call (that's what the Gemini/Claude
+    // fetch timeouts are for) — this only stops the run from *starting*
+    // another one.
+    const { data: cancelRow } = await getRunCancelRequested(supabase, runId);
+    if (cancelRow?.cancel_requested) {
+      log.info(
+        "book",
+        "Lauf durch Nutzer abgebrochen — verbleibende Belege werden nicht verarbeitet",
+        {
+          remaining: vouchers.length - items.length,
+        },
+      );
+      wasCancelled = true;
+      break;
+    }
+
     const vlog = log.forVoucher(voucher.id);
 
     const { data: resetRow } = await getVoucherResetAt(supabase, clientId, voucher.id);
@@ -604,8 +625,15 @@ export async function runPipelineForClient(
     }
   }
 
-  const status: OrchestratorResult["status"] =
-    pdfsFailed > 0 ? "completed_with_errors" : "completed";
+  const status: OrchestratorResult["status"] = wasCancelled
+    ? "cancelled"
+    : pdfsFailed > 0
+      ? "completed_with_errors"
+      : "completed";
+  // A cancellation always finalizes the run, regardless of whether more
+  // vouchers were technically waiting — the whole point is to stop, not
+  // to have the client/cron continuation loop immediately call again.
+  const effectiveHasMore = wasCancelled ? false : hasMore;
   log.info("report", `Lauf beendet: ${status}`, {
     status,
     pdfsBooked,
@@ -633,7 +661,7 @@ export async function runPipelineForClient(
       items,
       pendingContacts,
       exceptions,
-      isFinalBatch: !hasMore,
+      isFinalBatch: !effectiveHasMore,
     });
   } catch (e) {
     log.error("report", "Ergebnis-Report konnte nicht gespeichert werden", errorDetail(e));
@@ -647,13 +675,20 @@ export async function runPipelineForClient(
   // backgrounded) but internally timeout-guarded and fully
   // failure-isolated: it cannot change `status` or throw out of this
   // function. See contact-sync.server.ts.
-  if (!hasMore) {
+  if (!effectiveHasMore) {
     await syncLexwareContactsAfterRun({ supabase, clientId, apiKey, log });
   }
 
   await log.flush();
 
-  return { status, pdfsFound: vouchers.length, pdfsBooked, pdfsSkipped, pdfsFailed, hasMore };
+  return {
+    status,
+    pdfsFound: vouchers.length,
+    pdfsBooked,
+    pdfsSkipped,
+    pdfsFailed,
+    hasMore: effectiveHasMore,
+  };
 }
 
 type VoucherContext = {

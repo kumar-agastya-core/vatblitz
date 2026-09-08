@@ -11,6 +11,13 @@ const ANTHROPIC_API_ROOT = "https://api.anthropic.com/v1";
 const ANTHROPIC_API_BASE = `${ANTHROPIC_API_ROOT}/messages`;
 const ANTHROPIC_VERSION = "2023-06-01";
 
+// No timeout on this fetch used to mean a genuinely hung request (network
+// stall, provider never responding) froze the entire run forever — nothing
+// downstream (the 429/5xx retry loop below, the per-voucher loop, the cron
+// dispatcher) can recover from a fetch() that simply never resolves. This
+// converts silence past 90s into a normal, already-handled failure instead.
+const CLAUDE_FETCH_TIMEOUT_MS = 90_000;
+
 export const DEFAULT_CLAUDE_MODEL = "claude-haiku-4-5-20251001";
 
 // Mirrors processor.py's _CLAUDE_MIN_GAP — Anthropic rate limits are per-key,
@@ -68,20 +75,43 @@ async function callClaudeMessages(opts: {
 
   for (let attempt = 0; attempt < 4; attempt++) {
     await throttleClaude();
-    const res = await fetch(ANTHROPIC_API_BASE, {
-      method: "POST",
-      headers: {
-        "x-api-key": opts.apiKey,
-        "anthropic-version": ANTHROPIC_VERSION,
-        "content-type": "application/json",
-      },
-      body: JSON.stringify({
-        model,
-        max_tokens: opts.maxTokens ?? 1400,
-        system: opts.system,
-        messages: [{ role: "user", content: opts.content }],
-      }),
-    });
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), CLAUDE_FETCH_TIMEOUT_MS);
+    let res: Response;
+    try {
+      res = await fetch(ANTHROPIC_API_BASE, {
+        method: "POST",
+        headers: {
+          "x-api-key": opts.apiKey,
+          "anthropic-version": ANTHROPIC_VERSION,
+          "content-type": "application/json",
+        },
+        body: JSON.stringify({
+          model,
+          max_tokens: opts.maxTokens ?? 1400,
+          system: opts.system,
+          messages: [{ role: "user", content: opts.content }],
+        }),
+        signal: controller.signal,
+      });
+    } catch (e) {
+      const timedOut = e instanceof Error && e.name === "AbortError";
+      if (attempt >= 3) {
+        throw new Error(
+          timedOut
+            ? `Claude-Anfrage nach ${CLAUDE_FETCH_TIMEOUT_MS / 1000}s ohne Antwort abgebrochen (4 Versuche)`
+            : `Claude-Anfrage fehlgeschlagen: ${e instanceof Error ? e.message : String(e)}`,
+        );
+      }
+      // Same backoff-and-retry treatment as a 429/5xx below — a hang is
+      // just as transient/retryable as an overload response.
+      await new Promise((resolve) => setTimeout(resolve, wait));
+      wait *= 1.5;
+      lastClaudeCallAt = Date.now();
+      continue;
+    } finally {
+      clearTimeout(timeoutId);
+    }
 
     if (res.status === 429 || res.status >= 500) {
       if (attempt >= 3) {

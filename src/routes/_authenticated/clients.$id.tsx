@@ -1,7 +1,7 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { createFileRoute, Link, Outlet, useMatches, useNavigate } from "@tanstack/react-router";
 import { useServerFn } from "@tanstack/react-start";
-import { FileText, FlaskConical, Loader2, Play, RefreshCcw, Trash2 } from "lucide-react";
+import { FileText, FlaskConical, Loader2, Play, RefreshCcw, Square, Trash2 } from "lucide-react";
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
 
@@ -84,6 +84,7 @@ import {
   resetPermanentlyFailedItem,
   clearVoucherAiCache,
   triggerRun,
+  cancelRun,
   updateRunItemCategory,
 } from "@/lib/runs.functions";
 import type { RunItemWithClient } from "@/lib/types";
@@ -137,6 +138,7 @@ function ClientDetailPage() {
   const runDelete = useServerFn(deleteClient);
   const runPurge = useServerFn(purgeClient);
   const runTrigger = useServerFn(triggerRun);
+  const runCancel = useServerFn(cancelRun);
   const runTestConnection = useServerFn(testCredentialNow);
   const runReplaceCredential = useServerFn(replaceCredential);
   const fetchNotes = useServerFn(listClientNotes);
@@ -287,6 +289,7 @@ function ClientDetailPage() {
 
   const [busy, setBusy] = useState(false);
   const [runBatchCount, setRunBatchCount] = useState(0);
+  const [cancelling, setCancelling] = useState(false);
   const runHistoryBatch = useServerFn(runHistoryBootstrapBatch);
   const [historyBusy, setHistoryBusy] = useState(false);
   const [historyProgress, setHistoryProgress] = useState<{
@@ -449,6 +452,23 @@ function ClientDetailPage() {
     } finally {
       setBusy(false);
       setRunBatchCount(0);
+    }
+  };
+
+  // Cooperative — checked once per voucher inside runPipelineForClient, not
+  // a forceful interrupt of whatever external call is in flight right now.
+  // The Debug tab's own live polling (every 2s) picks up the status flip to
+  // "cancelled" on its own once the loop notices — no extra plumbing here.
+  const handleCancelRun = async (runId: string) => {
+    setCancelling(true);
+    try {
+      await runCancel({ data: { runId } });
+      toast.success(t("clientDetail.toasts.runCancelRequested"));
+      await invalidateAll();
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : t("clientDetail.toasts.runFailed"));
+    } finally {
+      setCancelling(false);
     }
   };
 
@@ -741,6 +761,26 @@ function ClientDetailPage() {
                 ? t("clientDetail.startRunBatch", { count: runBatchCount })
                 : t("clientDetail.startRun")}
             </Button>
+            {(() => {
+              const activeRun = runs?.find((r) => r.status === "running");
+              if (!activeRun) return null;
+              return (
+                <Button
+                  variant="destructive"
+                  onClick={() => void handleCancelRun(activeRun.id)}
+                  disabled={cancelling || activeRun.cancel_requested}
+                >
+                  {cancelling ? (
+                    <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+                  ) : (
+                    <Square className="mr-2 h-4 w-4" />
+                  )}
+                  {activeRun.cancel_requested
+                    ? t("clientDetail.runCancelling")
+                    : t("clientDetail.stopRun")}
+                </Button>
+              );
+            })()}
             <Button variant="outline" onClick={() => void handleToggleStatus()} disabled={busy}>
               {client.status === "active" ? t("clientDetail.pause") : t("clientDetail.activate")}
             </Button>

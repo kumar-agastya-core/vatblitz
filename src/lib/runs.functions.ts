@@ -16,6 +16,7 @@ import {
   listRuns as listRunsRows,
   updateRunItemCategoryFields,
   upsertVoucherReset,
+  requestRunCancellation,
 } from "./data/runs";
 import { runPipelineForClient } from "./pipeline-orchestrator.server";
 import type { RunItemWithClient, RunWithClient } from "./types";
@@ -116,6 +117,27 @@ export const triggerRun = createServerFn({ method: "POST" })
     }
 
     return { id: runId, hasMore };
+  });
+
+/** The kill switch — sets a cooperative cancel flag on a running run.
+ * runPipelineForClient checks it once per voucher and stops before
+ * starting the next one; it cannot interrupt a single already-in-flight
+ * external API call (see the Gemini/Claude fetch timeouts for that half
+ * of "an unrecoverable hang"). The live Debug view already polls every
+ * 2s, so the run flipping to 'cancelled' shows up there on its own —
+ * no extra plumbing needed for "real time". */
+export const cancelRun = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
+  .inputValidator((input: unknown) => z.object({ runId: z.string().uuid() }).parse(input))
+  .handler(async ({ data, context }) => {
+    const { error } = await requestRunCancellation(context.supabase, data.runId);
+    if (error) throw new Error(error.message);
+    await writeAudit(context.supabase, {
+      actor: actorFromClaims(context.claims),
+      action: "pipeline_cancel_requested",
+      detail: { runId: data.runId },
+    });
+    return { ok: true };
   });
 
 export const listRunItems = createServerFn({ method: "GET" })

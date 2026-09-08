@@ -60,7 +60,7 @@ export const reportItemSchema = z.object({
 export const reportPayloadSchema = z.object({
   clientId: z.string().uuid(),
   runId: z.string().uuid().optional(),
-  status: z.enum(["completed", "completed_with_errors", "failed"]),
+  status: z.enum(["completed", "completed_with_errors", "failed", "cancelled"]),
   startedAt: z.string().optional(),
   finishedAt: z.string().optional(),
   stats: z

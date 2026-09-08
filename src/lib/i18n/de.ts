@@ -174,6 +174,8 @@ export const de = {
     loading: "Lade Mandant …",
     startRun: "Lauf starten",
     startRunBatch: "Stapel {{count}}…",
+    stopRun: "Lauf stoppen",
+    runCancelling: "Wird gestoppt…",
     pendingVouchers: {
       label: "Belege ausstehend",
       unavailable: "Belege: nicht verfügbar",
@@ -486,6 +488,7 @@ export const de = {
       statusChangeFailed: "Statuswechsel fehlgeschlagen",
       runStarted: "Lauf gestartet ({{id}}…)",
       runFailed: "Lauf konnte nicht gestartet werden",
+      runCancelRequested: "Abbruch angefordert — stoppt nach dem aktuell laufenden Beleg",
       contactsImported: "{{count}} Kontakte importiert",
       importFailed: "Import fehlgeschlagen",
       vatResolved: "USt-IdNr. hinterlegt — Kontakt aufgelöst",

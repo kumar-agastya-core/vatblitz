@@ -70,6 +70,27 @@ export async function listRunningClientIds(supabase: DB, staleAfterMinutes = 15)
     .gte("started_at", cutoff);
 }
 
+/** The kill switch — sets a cooperative flag on a running row. Scoped to
+ * status='running' so this can never resurrect an already-finished run.
+ * Checked once per voucher inside runPipelineForClient's loop; it cannot
+ * interrupt a single already-in-flight external API call (see the fetch
+ * timeouts in anthropic.server.ts / gemini.server.ts for that half). */
+export async function requestRunCancellation(supabase: DB, runId: string) {
+  return supabase
+    .from("pipeline_runs")
+    .update({ cancel_requested: true })
+    .eq("id", runId)
+    .eq("status", "running");
+}
+
+/** Read the flag `requestRunCancellation` sets — polled once per voucher,
+ * not held in memory for the run's whole lifetime, so a cancellation
+ * requested mid-run is seen on the very next check regardless of which
+ * batch/invocation is currently executing. */
+export async function getRunCancelRequested(supabase: DB, runId: string) {
+  return supabase.from("pipeline_runs").select("cancel_requested").eq("id", runId).maybeSingle();
+}
+
 export async function listFailedRunsSince(supabase: DB, sinceIso: string) {
   return supabase
     .from("pipeline_runs")

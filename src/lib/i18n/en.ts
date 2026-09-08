@@ -174,6 +174,8 @@ export const en: Dictionary = {
     loading: "Loading client …",
     startRun: "Start run",
     startRunBatch: "Batch {{count}}…",
+    stopRun: "Stop run",
+    runCancelling: "Stopping…",
     pendingVouchers: {
       label: "Bills pending",
       unavailable: "Bills: unavailable",
@@ -485,6 +487,7 @@ export const en: Dictionary = {
       statusChangeFailed: "Status change failed",
       runStarted: "Run started ({{id}}…)",
       runFailed: "Run could not be started",
+      runCancelRequested: "Stop requested — halts after the voucher currently in progress",
       contactsImported: "{{count}} contacts imported",
       importFailed: "Import failed",
       vatResolved: "VAT ID saved — contact resolved",

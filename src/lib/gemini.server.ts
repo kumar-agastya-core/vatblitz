@@ -9,6 +9,13 @@ import { getGeminiKeyRow } from "./data/admin";
 import { decryptSecret } from "./crypto.server";
 
 const GEMINI_API_ROOT = "https://generativelanguage.googleapis.com/v1beta";
+
+// No timeout on this fetch used to mean a genuinely hung request (network
+// stall, Google's API never responding) froze the entire pipeline run
+// forever — nothing downstream could recover from a fetch() that simply
+// never resolves. This converts silence past 90s into a normal, already
+// -handled failure (falls through to Claude, same as any other Gemini error).
+const GEMINI_FETCH_TIMEOUT_MS = 90_000;
 // gemini-2.5-flash was retired for new users (404 "no longer available to
 // new users", pointing callers at this replacement — confirmed directly
 // from Google's own API error, not guessed). This is only the last-resort
@@ -228,26 +235,48 @@ export async function callGeminiExtract(opts: {
       ? `${EXTRACT_PROMPT}\n\nYour previous response failed validation: ${lastError}\nReturn corrected JSON matching the schema exactly.`
       : EXTRACT_PROMPT;
 
-    const res = await fetch(`${GEMINI_API_ROOT}/models/${model}:generateContent`, {
-      method: "POST",
-      headers: { "x-goog-api-key": opts.apiKey, "content-type": "application/json" },
-      body: JSON.stringify({
-        contents: [
-          {
-            role: "user",
-            parts: [
-              { inline_data: { mime_type: "application/pdf", data: opts.pdfBase64 } },
-              { text: prompt },
-            ],
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), GEMINI_FETCH_TIMEOUT_MS);
+    let res: Response;
+    try {
+      res = await fetch(`${GEMINI_API_ROOT}/models/${model}:generateContent`, {
+        method: "POST",
+        headers: { "x-goog-api-key": opts.apiKey, "content-type": "application/json" },
+        body: JSON.stringify({
+          contents: [
+            {
+              role: "user",
+              parts: [
+                { inline_data: { mime_type: "application/pdf", data: opts.pdfBase64 } },
+                { text: prompt },
+              ],
+            },
+          ],
+          generationConfig: {
+            responseMimeType: "application/json",
+            responseSchema: RESPONSE_SCHEMA,
+            temperature: 0,
           },
-        ],
-        generationConfig: {
-          responseMimeType: "application/json",
-          responseSchema: RESPONSE_SCHEMA,
-          temperature: 0,
-        },
-      }),
-    });
+        }),
+        signal: controller.signal,
+      });
+    } catch (e) {
+      const timedOut = e instanceof Error && e.name === "AbortError";
+      // Same transient treatment as a 429/5xx below — a hang is just as
+      // retryable as an overload response, and either way this falls
+      // through to Claude if the retry also fails.
+      if (attempt === 0) {
+        await new Promise((resolve) => setTimeout(resolve, 1000));
+        continue;
+      }
+      throw new Error(
+        timedOut
+          ? `Gemini-Anfrage nach ${GEMINI_FETCH_TIMEOUT_MS / 1000}s ohne Antwort abgebrochen`
+          : `Gemini-Anfrage fehlgeschlagen: ${e instanceof Error ? e.message : String(e)}`,
+      );
+    } finally {
+      clearTimeout(timeoutId);
+    }
 
     if (!res.ok) {
       const body = await res.text().catch(() => "");

@@ -1020,6 +1020,7 @@ export type Database = {
       }
       pipeline_runs: {
         Row: {
+          cancel_requested: boolean
           client_id: string
           finished_at: string | null
           id: string
@@ -1034,6 +1035,7 @@ export type Database = {
           tokens_used_total: number
         }
         Insert: {
+          cancel_requested?: boolean
           client_id: string
           finished_at?: string | null
           id?: string
@@ -1048,6 +1050,7 @@ export type Database = {
           tokens_used_total?: number
         }
         Update: {
+          cancel_requested?: boolean
           client_id?: string
           finished_at?: string | null
           id?: string
@@ -1399,7 +1402,7 @@ export type Database = {
         | "rejected"
         | "permanently_failed"
         | "failed_category"
-      run_status: "running" | "completed" | "completed_with_errors" | "failed"
+      run_status: "running" | "completed" | "completed_with_errors" | "failed" | "cancelled"
       staff_role: "owner" | "staff"
       verify_status: "ok" | "failed" | "never_tested"
     }
@@ -1564,7 +1567,7 @@ export const Constants = {
         "permanently_failed",
         "failed_category",
       ],
-      run_status: ["running", "completed", "completed_with_errors", "failed"],
+      run_status: ["running", "completed", "completed_with_errors", "failed", "cancelled"],
       staff_role: ["owner", "staff"],
       verify_status: ["ok", "failed", "never_tested"],
     },
