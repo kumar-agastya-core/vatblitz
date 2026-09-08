@@ -24,6 +24,19 @@ const GEMINI_FETCH_TIMEOUT_MS = 90_000;
 // live model list via listGeminiModels.
 export const DEFAULT_GEMINI_MODEL = "gemini-3.6-flash";
 
+/** Thrown when Gemini answers 429 and a single retry still 429s — signals
+ * quota exhaustion (not a momentary blip) to the orchestrator, which uses
+ * this to stop calling Gemini for the rest of the run instead of paying a
+ * failed call + retry on every remaining voucher (see the run-freeze bug
+ * this fixes: 63 vouchers, every one burning a 429+retry before falling
+ * through to Claude, one at a time). */
+export class GeminiQuotaError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "GeminiQuotaError";
+  }
+}
+
 /** Resolves the Gemini API key: stored (encrypted) key from Settings takes
  * priority, falling back to the GEMINI_API_KEY env var. Mirrors
  * resolveAnthropicApiKey exactly. Returns null if neither is configured —
@@ -287,6 +300,9 @@ export async function callGeminiExtract(opts: {
       if (transient && attempt === 0) {
         await new Promise((resolve) => setTimeout(resolve, 1000));
         continue;
+      }
+      if (res.status === 429) {
+        throw new GeminiQuotaError(`Gemini API-Fehler 429: ${body.slice(0, 300)}`);
       }
       throw new Error(`Gemini API-Fehler ${res.status}: ${body.slice(0, 300)}`);
     }

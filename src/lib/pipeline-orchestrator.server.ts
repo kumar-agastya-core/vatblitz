@@ -74,6 +74,7 @@ import {
 import {
   resolveGeminiApiKey,
   callGeminiExtract,
+  GeminiQuotaError,
   DEFAULT_GEMINI_MODEL,
   type GeminiExtraction,
 } from "@/lib/gemini.server";
@@ -376,6 +377,14 @@ export async function runPipelineForClient(
       : "Kein Gemini-Schlüssel — Extraktion läuft über Claude",
     {},
   );
+  // Per-run circuit breaker: one confirmed quota exhaustion (429 surviving
+  // its own retry) disables Gemini for every remaining voucher in this
+  // run, instead of paying a failed call + retry per voucher for the rest
+  // of a large backlog (the actual cause of the run that froze — 63
+  // vouchers, every single one hitting Gemini 429 before falling through
+  // to Claude's own throttle, one at a time). Scoped to this invocation
+  // only; the next batch/run starts fresh in case the quota window resets.
+  const geminiCircuit = { quotaExceeded: false };
 
   const { data: client, error: clientErr } = await getClientById(supabase, clientId);
   if (clientErr || !client) return fail(`Mandant nicht gefunden: ${clientErr?.message ?? ""}`);
@@ -571,6 +580,7 @@ export async function runPipelineForClient(
         apiKey,
         anthropicKey,
         geminiKey,
+        geminiCircuit,
         claudeModel,
         geminiModel,
         client,
@@ -697,6 +707,7 @@ type VoucherContext = {
   apiKey: string;
   anthropicKey: string;
   geminiKey: string | null;
+  geminiCircuit: { quotaExceeded: boolean };
   claudeModel: string;
   geminiModel: string;
   client: { name: string; own_vat_id: string | null; supervised: boolean };
@@ -732,6 +743,7 @@ async function processVoucher(ctx: VoucherContext): Promise<void> {
     apiKey,
     anthropicKey,
     geminiKey,
+    geminiCircuit,
     claudeModel,
     geminiModel,
     client,
@@ -846,6 +858,7 @@ async function processVoucher(ctx: VoucherContext): Promise<void> {
       apiKey,
       anthropicKey,
       geminiKey,
+      geminiCircuit,
       claudeModel,
       geminiModel,
       ownVat: client.own_vat_id ?? "",
@@ -886,6 +899,7 @@ async function processVoucher(ctx: VoucherContext): Promise<void> {
         apiKey,
         anthropicKey,
         geminiKey,
+        geminiCircuit,
         claudeModel,
         geminiModel,
         ownVat: client.own_vat_id ?? "",
@@ -1730,6 +1744,7 @@ async function extractInvoice(opts: {
   apiKey: string;
   anthropicKey: string;
   geminiKey: string | null;
+  geminiCircuit: { quotaExceeded: boolean };
   claudeModel: string;
   geminiModel: string;
   ownVat: string;
@@ -1760,7 +1775,7 @@ async function extractInvoice(opts: {
     };
   }
 
-  if (opts.geminiKey) {
+  if (opts.geminiKey && !opts.geminiCircuit.quotaExceeded) {
     try {
       const capped = await capPdfPages(opts.pdfBytes);
       opts.vlog.info("claude", "Stufe 2: Gemini Flash Extraktion", {});
@@ -1782,11 +1797,20 @@ async function extractInvoice(opts: {
         outputTokens,
       };
     } catch (e) {
-      opts.vlog.warn(
-        "claude",
-        "Gemini-Extraktion fehlgeschlagen — Fallback auf Claude",
-        errorDetail(e),
-      );
+      if (e instanceof GeminiQuotaError) {
+        opts.geminiCircuit.quotaExceeded = true;
+        opts.vlog.warn(
+          "claude",
+          "Gemini-Kontingent erschöpft — für den Rest dieses Laufs deaktiviert, ab jetzt direkt Claude",
+          errorDetail(e),
+        );
+      } else {
+        opts.vlog.warn(
+          "claude",
+          "Gemini-Extraktion fehlgeschlagen — Fallback auf Claude",
+          errorDetail(e),
+        );
+      }
     }
   }
 
