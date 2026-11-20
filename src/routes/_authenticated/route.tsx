@@ -1,4 +1,10 @@
-import { createFileRoute, Outlet, redirect, useRouter } from "@tanstack/react-router";
+import {
+  createFileRoute,
+  Outlet,
+  redirect,
+  useRouter,
+  type ErrorRouteComponent,
+} from "@tanstack/react-router";
 import { useEffect } from "react";
 
 import { AppShell } from "@/components/app-shell";
@@ -19,7 +25,9 @@ export const Route = createFileRoute("/_authenticated")({
   // up and the admin can navigate away. Without this, an error here would
   // bubble to the root route's errorComponent instead, which renders a
   // full-page takeover with no nav at all.
-  errorComponent: AuthenticatedErrorComponent,
+  // Router 1.170 types this option as a lazy/async component; the cast keeps
+  // the plain function component rendering exactly as before.
+  errorComponent: AuthenticatedErrorComponent as ErrorRouteComponent,
 });
 
 function AuthenticatedLayout() {
