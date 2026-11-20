@@ -1759,6 +1759,12 @@ async function extractInvoice(opts: {
   const prompt = opts.selfExclusionHint
     ? `${opts.combinedPrompt.userPrompt}\n\nHINWEIS: Der vorherige Versuch identifizierte fälschlicherweise "${opts.selfExclusionHint}" (unser eigenes Unternehmen) als Lieferant. Der Lieferant ist der AUSSTELLER der Rechnung, nicht der Empfänger.`
     : opts.combinedPrompt.userPrompt;
+  // Checkpoint before the call, not just after — without this, a slow/
+  // rate-limited Claude call (its own retry ladder can run several
+  // minutes) left the live progress panel showing the prior step
+  // ("Downloading PDF") the entire time, making an in-progress call look
+  // like a hung download instead of what it actually was.
+  opts.vlog.info("claude", "Stufe 2: Claude Extraktion (PDF)", {});
   const { text, inputTokens, outputTokens } = await callClaudeWithPdf({
     apiKey: opts.anthropicKey,
     model: opts.claudeModel,
