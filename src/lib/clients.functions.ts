@@ -27,6 +27,7 @@ import {
   upsertClientProfileCategories,
 } from "./data/categories";
 import {
+  deleteContactsNotIn,
   getPendingContactById,
   listContactsForClient,
   listWaitingPendingContacts,
@@ -536,6 +537,12 @@ export const listPendingContacts = createServerFn({ method: "GET" })
     return rows ?? [];
   });
 
+/** Full sync, not a one-way import — the local `contacts` mirror ends up
+ * exactly matching Lexware's current vendor list: new/changed ones are
+ * upserted, and any local contact no longer returned by Lexware (deleted
+ * or un-vendored on their side) is removed here too. An empty response
+ * from Lexware legitimately empties the local table (see
+ * deleteContactsNotIn's doc comment for why that's safe). */
 export const importContacts = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .inputValidator((input: unknown) => z.object({ clientId: z.string().uuid() }).parse(input))
@@ -552,13 +559,19 @@ export const importContacts = createServerFn({ method: "POST" })
       );
       if (error) throw new Error(error.message);
     }
+    const { error: deleteError, deletedIds } = await deleteContactsNotIn(
+      supabase,
+      data.clientId,
+      contacts.map((c) => c.id),
+    );
+    if (deleteError) throw new Error(deleteError.message);
     await writeAudit(supabase, {
       actor: actorFromClaims(context.claims),
       action: "contacts_imported",
       clientId: data.clientId,
-      detail: { count: contacts.length },
+      detail: { count: contacts.length, removed: deletedIds.length },
     });
-    return { imported: contacts.length };
+    return { imported: contacts.length, removed: deletedIds.length };
   });
 
 export const resolvePendingContact = createServerFn({ method: "POST" })

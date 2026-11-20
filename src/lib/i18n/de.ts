@@ -489,7 +489,7 @@ export const de = {
       runStarted: "Lauf gestartet ({{id}}…)",
       runFailed: "Lauf konnte nicht gestartet werden",
       runCancelRequested: "Abbruch angefordert — stoppt nach dem aktuell laufenden Beleg",
-      contactsImported: "{{count}} Kontakte importiert",
+      contactsImported: "{{count}} Kontakte synchronisiert, {{removed}} entfernt",
       importFailed: "Import fehlgeschlagen",
       vatResolved: "USt-IdNr. hinterlegt — Kontakt aufgelöst",
       resolveFailed: "Auflösen fehlgeschlagen",

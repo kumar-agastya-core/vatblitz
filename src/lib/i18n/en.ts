@@ -488,7 +488,7 @@ export const en: Dictionary = {
       runStarted: "Run started ({{id}}…)",
       runFailed: "Run could not be started",
       runCancelRequested: "Stop requested — halts after the voucher currently in progress",
-      contactsImported: "{{count}} contacts imported",
+      contactsImported: "{{count}} contacts synced, {{removed}} removed",
       importFailed: "Import failed",
       vatResolved: "VAT ID saved — contact resolved",
       resolveFailed: "Resolve failed",
