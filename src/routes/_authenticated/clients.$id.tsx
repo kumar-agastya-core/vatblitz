@@ -18,6 +18,17 @@ import {
   TierBadge,
   VerifyStatusBadge,
 } from "@/components/status-badges";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+  AlertDialogTrigger,
+} from "@/components/ui/alert-dialog";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -77,6 +88,7 @@ import {
 import { addClientNote, listClientNotes } from "@/lib/notes.functions";
 import { getRunItemDocument } from "@/lib/contact-requests.functions";
 import { SANDBOX_CLIENT_ID } from "@/lib/pipeline-lab.server";
+import { labClearTestDataFn } from "@/lib/pipeline-lab.functions";
 import {
   listRunItems,
   listRunLogs,
@@ -155,6 +167,9 @@ function ClientDetailPage() {
   const runClearAiCache = useServerFn(clearVoucherAiCache);
   const [resetBusyId, setResetBusyId] = useState<string | null>(null);
   const [cacheBusyId, setCacheBusyId] = useState<string | null>(null);
+  const [clearTestDataOpen, setClearTestDataOpen] = useState(false);
+  const [clearingTestData, setClearingTestData] = useState(false);
+  const runClearTestData = useServerFn(labClearTestDataFn);
 
   const { data: detail, isLoading } = useQuery({
     queryKey: ["client", id],
@@ -493,6 +508,24 @@ function ClientDetailPage() {
     }
   };
 
+  const handleClearTestData = async () => {
+    setClearingTestData(true);
+    try {
+      const result = await runClearTestData({ data: { clientId: id } });
+      if (result.ok) {
+        toast.success(`Cleared: ${result.tablesCleared.join(", ")}`);
+      } else {
+        toast.error(`Some tables failed to clear: ${JSON.stringify(result.tablesFailed)}`);
+      }
+      await invalidateAll();
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Clear failed");
+    } finally {
+      setClearingTestData(false);
+      setClearTestDataOpen(false);
+    }
+  };
+
   const handleImportContacts = async () => {
     setBusy(true);
     try {
@@ -775,11 +808,41 @@ function ClientDetailPage() {
             ) : null}
             <ClientStatusBadge value={client.status} />
             {id === SANDBOX_CLIENT_ID ? (
-              <Button variant="outline" asChild>
-                <Link to="/clients/$id/lab" params={{ id }}>
-                  <FlaskConical className="mr-2 h-4 w-4" /> Pipeline Lab
-                </Link>
-              </Button>
+              <>
+                <Button variant="outline" asChild>
+                  <Link to="/clients/$id/lab" params={{ id }}>
+                    <FlaskConical className="mr-2 h-4 w-4" /> Pipeline Lab
+                  </Link>
+                </Button>
+                <AlertDialog open={clearTestDataOpen} onOpenChange={setClearTestDataOpen}>
+                  <AlertDialogTrigger asChild>
+                    <Button variant="destructive">
+                      <Trash2 className="mr-2 h-4 w-4" /> Clear Test Data
+                    </Button>
+                  </AlertDialogTrigger>
+                  <AlertDialogContent>
+                    <AlertDialogHeader>
+                      <AlertDialogTitle>Clear all sandbox pipeline data?</AlertDialogTitle>
+                      <AlertDialogDescription>
+                        Deletes pipeline_runs, run_items, pipeline_run_logs, voucher_extractions,
+                        pending_contacts, contact_enrichment_suggestions, booking_patterns, and
+                        contact_aliases — scoped strictly to this sandbox client only. Lexware
+                        data is not affected. Cannot be undone.
+                      </AlertDialogDescription>
+                    </AlertDialogHeader>
+                    <AlertDialogFooter>
+                      <AlertDialogCancel>Cancel</AlertDialogCancel>
+                      <AlertDialogAction
+                        onClick={() => void handleClearTestData()}
+                        disabled={clearingTestData}
+                      >
+                        {clearingTestData && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
+                        Yes, clear it
+                      </AlertDialogAction>
+                    </AlertDialogFooter>
+                  </AlertDialogContent>
+                </AlertDialog>
+              </>
             ) : null}
             <Button variant="outline" onClick={() => void handleTriggerRun()} disabled={busy}>
               <Play className="mr-2 h-4 w-4" />
