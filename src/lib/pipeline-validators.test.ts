@@ -35,6 +35,9 @@ describe("vatIdFormatValid", () => {
   it("rejects an unknown country prefix", () => {
     expect(vatIdFormatValid("XX123456789")).toBe(false);
   });
+  it("accepts an EU OSS-scheme VAT number (e.g. Canva Pty Ltd, AU)", () => {
+    expect(vatIdFormatValid("EU372042198")).toBe(true);
+  });
   it("rejects null/empty", () => {
     expect(vatIdFormatValid(null)).toBe(false);
     expect(vatIdFormatValid("")).toBe(false);
@@ -66,6 +69,9 @@ describe("vendorCountryFromVat", () => {
   });
   it("returns UNKNOWN with nothing to go on", () => {
     expect(vendorCountryFromVat(null, null)).toBe("UNKNOWN");
+  });
+  it("doesn't treat an EU OSS-scheme VAT number as an EU-member VAT ID", () => {
+    expect(vendorCountryFromVat("EU372042198")).toBe("UNKNOWN");
   });
 });
 

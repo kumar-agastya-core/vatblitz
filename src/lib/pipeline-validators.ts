@@ -38,6 +38,13 @@ const VAT_FORMATS: Record<string, RegExp> = {
   CY: /^CY\d{8}[A-Z]$/,
   CZ: /^CZ\d{8,10}$/,
   DE: /^DE\d{9}$/,
+  // Not a country — the EU "Union"/"non-Union" OSS scheme VAT number
+  // non-EU and EU businesses register for digital-services VAT in one
+  // member state instead of every one they sell into (e.g. Canva Pty Ltd,
+  // AU, charges EU-destination VAT under "VAT EU372042198"). Genuinely a
+  // valid VIES-recognised format — excluded from EU_COUNTRY_CODES below
+  // since it says nothing about the vendor's actual country.
+  EU: /^EU\d{9}$/,
   DK: /^DK\d{8}$/,
   EE: /^EE\d{9}$/,
   ES: /^ES[A-Z0-9]\d{7}[A-Z0-9]$/,
@@ -61,7 +68,9 @@ const VAT_FORMATS: Record<string, RegExp> = {
   SK: /^SK\d{10}$/,
 };
 
-const EU_COUNTRY_CODES = new Set(Object.keys(VAT_FORMATS).filter((c) => c !== "GB"));
+const EU_COUNTRY_CODES = new Set(
+  Object.keys(VAT_FORMATS).filter((c) => c !== "GB" && c !== "EU"),
+);
 
 /** True if `vatId` matches the two-letter-prefixed numeric format for its
  * own country prefix. Format-only — does not call VIES (see vies.server.ts
