@@ -20,15 +20,62 @@ const CLAUDE_FETCH_TIMEOUT_MS = 90_000;
 
 export const DEFAULT_CLAUDE_MODEL = "claude-haiku-4-5-20251001";
 
-// Mirrors processor.py's _CLAUDE_MIN_GAP — Anthropic rate limits are per-key,
-// not per-request-type, so throttle every call from this process the same way.
-const CLAUDE_MIN_GAP_MS = 15_000;
+// Real-limit-aware pacing instead of a guessed fixed gap: processor.py's
+// flat 15s-between-every-call rule (ported here unchanged) had no relation
+// to this key's actual Anthropic rate limit — too slow on a generous tier
+// (every voucher now needs a Claude call since Gemini was removed from the
+// extraction cascade, so 15s/call adds minutes across a batch for no
+// reason), and it wouldn't have been tight enough to avoid a 429 on a
+// stingier one either, since it isn't based on anything Anthropic actually
+// reports. Anthropic's own response headers
+// (anthropic-ratelimit-<resource>-remaining/-reset) say exactly how much
+// headroom is left on every resource (requests, tokens, …) and when it
+// resets — tracked here and only waited on for real once one of them is
+// actually exhausted, never on a guess.
+type RateLimitState = { remaining: number; resetAt: number };
+let rateLimitState: RateLimitState | null = null;
 let lastClaudeCallAt = 0;
+
+// A stale/bad reading should never stall a voucher for minutes by itself —
+// the 429 retry ladder below is the real safety net for that. This just
+// caps how long the proactive wait can ever be.
+const MAX_PROACTIVE_WAIT_MS = 20_000;
+// Floor only — guarantees two calls in the same tick never literally
+// overlap. Everything else is paced by the real remaining-quota reading
+// above, not a fixed interval.
+const MIN_GAP_FLOOR_MS = 250;
+
+const RATE_LIMIT_RESOURCES = ["requests", "tokens", "input-tokens", "output-tokens"];
+
+/** Reads whichever of Anthropic's per-resource rate-limit header pairs are
+ * present on this response and keeps whichever is most restrictive right
+ * now — any single one hitting 0 is what actually triggers a 429, so the
+ * tightest one is the one that matters for pacing the next call. */
+function captureRateLimitHeaders(headers: Headers): void {
+  let tightest: RateLimitState | null = null;
+  for (const resource of RATE_LIMIT_RESOURCES) {
+    const remainingHeader = headers.get(`anthropic-ratelimit-${resource}-remaining`);
+    const resetHeader = headers.get(`anthropic-ratelimit-${resource}-reset`);
+    if (remainingHeader == null || resetHeader == null) continue;
+    const remaining = Number(remainingHeader);
+    const resetAt = new Date(resetHeader).getTime();
+    if (!Number.isFinite(remaining) || !Number.isFinite(resetAt)) continue;
+    if (!tightest || remaining < tightest.remaining) tightest = { remaining, resetAt };
+  }
+  if (tightest) rateLimitState = tightest;
+}
 
 async function throttleClaude(): Promise<void> {
   const elapsed = Date.now() - lastClaudeCallAt;
-  if (elapsed < CLAUDE_MIN_GAP_MS) {
-    await new Promise((resolve) => setTimeout(resolve, CLAUDE_MIN_GAP_MS - elapsed));
+  if (elapsed < MIN_GAP_FLOOR_MS) {
+    await new Promise((resolve) => setTimeout(resolve, MIN_GAP_FLOOR_MS - elapsed));
+  }
+  if (rateLimitState && rateLimitState.remaining <= 0) {
+    const waitMs = Math.min(
+      Math.max(rateLimitState.resetAt - Date.now(), 0),
+      MAX_PROACTIVE_WAIT_MS,
+    );
+    if (waitMs > 0) await new Promise((resolve) => setTimeout(resolve, waitMs));
   }
   lastClaudeCallAt = Date.now();
 }
@@ -113,12 +160,25 @@ async function callClaudeMessages(opts: {
       clearTimeout(timeoutId);
     }
 
+    // Capture on every response, success or not — this is what makes the
+    // NEXT call's throttleClaude() pacing decision reflect Anthropic's
+    // actual current state instead of a guess.
+    captureRateLimitHeaders(res.headers);
+
     if (res.status === 429 || res.status >= 500) {
       if (attempt >= 3) {
         const body = await res.text().catch(() => "");
         throw new Error(`Claude API-Fehler ${res.status} nach 4 Versuchen: ${body.slice(0, 200)}`);
       }
-      await new Promise((resolve) => setTimeout(resolve, wait));
+      // Honor Retry-After when Anthropic sends one (same pattern already
+      // used for Lexware's 429 handling) — only fall back to the fixed
+      // escalating ladder when it doesn't.
+      const retryAfterHeader = Number(res.headers.get("retry-after"));
+      const waitMs =
+        Number.isFinite(retryAfterHeader) && retryAfterHeader > 0
+          ? retryAfterHeader * 1000
+          : wait;
+      await new Promise((resolve) => setTimeout(resolve, waitMs));
       wait *= 1.5;
       lastClaudeCallAt = Date.now();
       continue;

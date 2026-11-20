@@ -3,10 +3,15 @@ import type { RunLogger } from "@/lib/pipeline-log.server";
 
 const LEXWARE_API_BASE = "https://api.lexware.io/v1";
 
-// Lexware's hard limit is 2 req/sec. The original Python pipeline slept
-// 1.1s before every call to stay well under it — same rule here, since
-// bursting past it gets a run 429'd partway through.
-const REQUEST_DELAY_MS = 1100;
+// Lexware's hard limit is 2 req/sec (500ms/request). The original Python
+// pipeline slept a flat 1.1s before every call — more than double the real
+// floor, and with a voucher needing anywhere from 2 (fetch+download) to 6+
+// Lexware calls (category resolves, the booking PUT, a post-PUT re-fetch,
+// the file re-attach) that excess adds up to real minutes across a batch
+// for no safety benefit. 600ms keeps a working margin under the 500ms
+// floor instead of doubling it; the 429 retry-with-backoff below is still
+// the actual safety net if this ever cuts it too close.
+const REQUEST_DELAY_MS = 600;
 function throttle(): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, REQUEST_DELAY_MS));
 }
