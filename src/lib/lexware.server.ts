@@ -50,6 +50,36 @@ export class LexwareCategoryNotFoundError extends Error {
 // (honoring Retry-After if Lexware sends one) before giving up for real.
 const RATE_LIMIT_MAX_RETRIES = 4;
 
+// Same reasoning as anthropic.server.ts's CLAUDE_FETCH_TIMEOUT_MS: a plain
+// fetch() with no timeout can simply hang forever on a network stall or a
+// Lexware request that never responds — nothing downstream (the per-voucher
+// loop, the cron dispatcher) can recover from a Promise that never settles.
+// This was the actual cause of a run looking "stuck downloading" with no
+// error and no progress. Converts silence past 30s into a normal, already-
+// handled failure instead. Lexware itself should answer in well under this;
+// 30s is generous headroom, not an expected normal wait.
+const LEXWARE_FETCH_TIMEOUT_MS = 30_000;
+
+/** fetch() with the above abort-on-timeout behavior, nothing else — every
+ * raw fetch call in this file goes through this instead of calling fetch()
+ * directly, so none of them can hang silently. */
+async function fetchWithTimeout(url: string, init: RequestInit): Promise<Response> {
+  const controller = new AbortController();
+  const timeoutId = setTimeout(() => controller.abort(), LEXWARE_FETCH_TIMEOUT_MS);
+  try {
+    return await fetch(url, { ...init, signal: controller.signal });
+  } catch (e) {
+    if (e instanceof Error && e.name === "AbortError") {
+      throw new Error(
+        `Lexware-Anfrage nach ${LEXWARE_FETCH_TIMEOUT_MS / 1000}s ohne Antwort abgebrochen`,
+      );
+    }
+    throw e;
+  } finally {
+    clearTimeout(timeoutId);
+  }
+}
+
 async function lexwareFetch<T>(
   apiKey: string,
   path: string,
@@ -64,15 +94,26 @@ async function lexwareFetch<T>(
   let attempt = 0;
   for (;;) {
     await throttle();
-    const res = await fetch(`${LEXWARE_API_BASE}${path}`, {
-      method: init?.method ?? "GET",
-      headers: {
-        Authorization: `Bearer ${apiKey}`,
-        Accept: init?.accept ?? "application/json",
-        ...(init?.body ? { "Content-Type": "application/json" } : {}),
-      },
-      ...(init?.body ? { body: JSON.stringify(init.body) } : {}),
-    });
+    let res: Response;
+    try {
+      res = await fetchWithTimeout(`${LEXWARE_API_BASE}${path}`, {
+        method: init?.method ?? "GET",
+        headers: {
+          Authorization: `Bearer ${apiKey}`,
+          Accept: init?.accept ?? "application/json",
+          ...(init?.body ? { "Content-Type": "application/json" } : {}),
+        },
+        ...(init?.body ? { body: JSON.stringify(init.body) } : {}),
+      });
+    } catch (e) {
+      // A hang is just as transient/retryable as a 429 — same backoff.
+      if (attempt < RATE_LIMIT_MAX_RETRIES) {
+        attempt += 1;
+        await new Promise((resolve) => setTimeout(resolve, 1000 * 2 ** attempt));
+        continue;
+      }
+      throw e;
+    }
     if (res.status === 429 && attempt < RATE_LIMIT_MAX_RETRIES) {
       const retryAfterHeader = Number(res.headers.get("retry-after"));
       const waitMs =
@@ -553,7 +594,7 @@ export function extractBookedDecision(raw: Record<string, unknown>): {
  * since that always parses the response as JSON. */
 export async function downloadVoucherFile(apiKey: string, fileId: string): Promise<Uint8Array> {
   await throttle();
-  const res = await fetch(`${LEXWARE_API_BASE}/files/${fileId}`, {
+  const res = await fetchWithTimeout(`${LEXWARE_API_BASE}/files/${fileId}`, {
     headers: { Authorization: `Bearer ${apiKey}`, Accept: "application/pdf" },
   });
   if (!res.ok) {
@@ -581,7 +622,7 @@ export async function attachVoucherFile(
     new Blob([bytes as unknown as BlobPart], { type: "application/pdf" }),
     filename,
   );
-  const res = await fetch(`${LEXWARE_API_BASE}/vouchers/${voucherId}/files`, {
+  const res = await fetchWithTimeout(`${LEXWARE_API_BASE}/vouchers/${voucherId}/files`, {
     method: "POST",
     headers: { Authorization: `Bearer ${apiKey}`, Accept: "application/json" },
     body: form,
@@ -664,7 +705,7 @@ export async function checkLexwareContactExists(
   contactId: string,
 ): Promise<boolean> {
   await throttle();
-  const res = await fetch(`${LEXWARE_API_BASE}/contacts/${contactId}`, {
+  const res = await fetchWithTimeout(`${LEXWARE_API_BASE}/contacts/${contactId}`, {
     headers: { Authorization: `Bearer ${apiKey}`, Accept: "application/json" },
   });
   if (res.status === 404) return false;
