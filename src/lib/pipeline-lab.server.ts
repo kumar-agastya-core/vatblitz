@@ -76,7 +76,6 @@ import {
 } from "@/lib/pipeline-identity";
 import { vatIdFormatValid, ibanChecksumValid } from "@/lib/pipeline-validators";
 import { tryZugferdExtraction } from "@/lib/zugferd.server";
-import { callGeminiExtract, resolveGeminiApiKey, DEFAULT_GEMINI_MODEL } from "@/lib/gemini.server";
 import {
   callClaudeWithPdf,
   callClaudeText,
@@ -85,12 +84,10 @@ import {
 } from "@/lib/anthropic.server";
 import { decideTier, type TierInput } from "@/lib/pipeline-tiers";
 import { mathCheck, buildUpdatePayload, type InvoiceData } from "@/lib/pipeline-tax.server";
-import { capPdfPages } from "@/lib/pdf-pages.server";
 import { resumeAndBookVoucher, resumeWithCategorization } from "@/lib/resume-voucher.server";
 import {
   bytesToBase64,
   parseClaudeInvoice,
-  invoiceFromGemini,
   parseCategoryJson,
   disambiguateSameEntity,
   CIRCUIT_BREAKER_THRESHOLD,
@@ -150,9 +147,11 @@ export async function labFetchVoucher(supabase: DB, clientId: string, voucherId:
 }
 
 // ─────────────────────────────────────────────────────────────────────────
-// Step 1 — Extraction (ZUGFeRD → Gemini → Claude, same cascade order as
+// Step 1 — Extraction (ZUGFeRD → Claude, same cascade order as
 // extractInvoice() in the orchestrator, run standalone here since that
 // function also needs a live RunLogger/combinedPrompt from a full run).
+// Gemini removed from this cascade — every non-ZUGFeRD voucher goes
+// straight to Claude.
 // ─────────────────────────────────────────────────────────────────────────
 
 export async function labExtract(supabase: DB, clientId: string, pdfBase64: string) {
@@ -165,40 +164,10 @@ export async function labExtract(supabase: DB, clientId: string, pdfBase64: stri
       method: "zugferd" as const,
       result: zugferd.invoice,
       flags: zugferd.flags,
-      fallbackUsed: false,
     };
   }
 
-  // Diagnostics for why extraction fell through to Claude — the real
-  // pipeline swallows this on purpose (fail-soft), but the lab exists to
-  // show exactly what happened, so surface it instead of hiding it.
   const { data: defaultModels } = await getDefaultModels(supabase);
-  let geminiError: string | null = null;
-  const geminiKey = await resolveGeminiApiKey(supabase);
-  if (geminiKey) {
-    try {
-      const capped = await capPdfPages(pdfBytes);
-      const { extraction, inputTokens, outputTokens } = await callGeminiExtract({
-        apiKey: geminiKey,
-        model: defaultModels?.default_gemini_model ?? DEFAULT_GEMINI_MODEL,
-        pdfBase64: bytesToBase64(capped),
-      });
-      return {
-        method: "gemini" as const,
-        result: invoiceFromGemini(extraction),
-        flags: extraction.flags,
-        confidence: extraction.confidence,
-        fallbackUsed: false,
-        inputTokens,
-        outputTokens,
-      };
-    } catch (e) {
-      geminiError = e instanceof Error ? e.message : String(e);
-    }
-  } else {
-    geminiError = "No Gemini API key configured (Settings, or GEMINI_API_KEY env var)";
-  }
-
   const client = await getClientById(supabase, clientId);
   const ownVat = client.data?.own_vat_id ?? "";
   const anthropicKey = await resolveAnthropicApiKey(supabase);
@@ -225,8 +194,6 @@ export async function labExtract(supabase: DB, clientId: string, pdfBase64: stri
     method: "claude" as const,
     result: parseClaudeInvoice(json),
     flags: [],
-    fallbackUsed: true,
-    geminiError,
     rawResponse: text,
     inputTokens,
     outputTokens,

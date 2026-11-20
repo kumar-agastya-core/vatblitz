@@ -5,9 +5,9 @@
 //   1. Intake — list unchecked vouchers, download each PDF, dedupe by
 //      sha256(pdf) against voucher_extractions (never re-extract the same
 //      document twice).
-//   2. Read — ZUGFeRD/XRechnung embedded XML (zero tokens) → Gemini Flash
-//      (cheap, structured) → Claude Haiku/Sonnet fallback (extraction +
-//      a category guess, reused directly if Tier C is needed anyway).
+//   2. Read — ZUGFeRD/XRechnung embedded XML (zero tokens) → Claude (every
+//      other voucher goes straight here — extraction + a category guess,
+//      reused directly if Tier C is needed anyway).
 //   3. Identify — VAT ID → IBAN → tax number → learned alias → bigram-
 //      similarity name match (≥0.92, same country) → borderline (one cheap
 //      "same entity?" call) → new-vendor gate → contact_creation_requests
@@ -71,15 +71,7 @@ import {
   resolveAnthropicApiKey,
   type SystemBlock,
 } from "@/lib/anthropic.server";
-import {
-  resolveGeminiApiKey,
-  callGeminiExtract,
-  GeminiQuotaError,
-  DEFAULT_GEMINI_MODEL,
-  type GeminiExtraction,
-} from "@/lib/gemini.server";
 import { tryZugferdExtraction } from "@/lib/zugferd.server";
-import { capPdfPages } from "@/lib/pdf-pages.server";
 import {
   buildCachedPromptParts,
   buildCategorizeOnlyPromptParts,
@@ -211,29 +203,6 @@ export function parseClaudeInvoice(json: ClaudeExtractedJson): InvoiceData {
     taxItems,
     taxType: json.tax_type ?? "gross",
     categorySuggestion: json.category_suggestion ?? null,
-  };
-}
-
-export function invoiceFromGemini(g: GeminiExtraction): InvoiceData {
-  return {
-    vendorName: g.vendor.legal_name ?? g.vendor.raw_name,
-    iban: g.vendor.iban,
-    vatId: g.vendor.vat_id,
-    taxNumber: g.vendor.tax_number,
-    invoiceNumber: g.invoice_number,
-    invoiceDate: g.issue_date,
-    dueDate: g.due_date,
-    totalGross: g.totals.gross,
-    totalTax: g.totals.tax,
-    taxItems: g.tax_lines.map((t) => ({
-      rate: normalizeRatePercent(t.rate),
-      net: t.net,
-      tax: t.tax,
-      gross: t.net + t.tax,
-      ...(t.category_hint === "deposit" ? { categoryHint: "deposit" as const } : {}),
-    })),
-    taxType: "gross",
-    categorySuggestion: g.description,
   };
 }
 
@@ -370,22 +339,6 @@ export async function runPipelineForClient(
 
   const anthropicKey = await resolveAnthropicApiKey(supabase);
   if (!anthropicKey) return fail("Kein Claude API-Schlüssel hinterlegt (Einstellungen)");
-  const geminiKey = await resolveGeminiApiKey(supabase);
-  log.info(
-    "setup",
-    geminiKey
-      ? "Gemini-Schlüssel gefunden (Stufe 2 aktiv)"
-      : "Kein Gemini-Schlüssel — Extraktion läuft über Claude",
-    {},
-  );
-  // Per-run circuit breaker: one confirmed quota exhaustion (429 surviving
-  // its own retry) disables Gemini for every remaining voucher in this
-  // run, instead of paying a failed call + retry per voucher for the rest
-  // of a large backlog (the actual cause of the run that froze — 63
-  // vouchers, every single one hitting Gemini 429 before falling through
-  // to Claude's own throttle, one at a time). Scoped to this invocation
-  // only; the next batch/run starts fresh in case the quota window resets.
-  const geminiCircuit = { quotaExceeded: false };
 
   const { data: client, error: clientErr } = await getClientById(supabase, clientId);
   if (clientErr || !client) return fail(`Mandant nicht gefunden: ${clientErr?.message ?? ""}`);
@@ -412,12 +365,9 @@ export async function runPipelineForClient(
     return fail("Keine 'Zu prüfen'-Kategorie hinterlegt — Kategorien zuerst synchronisieren");
 
   const { data: defaultModels } = await getDefaultModels(supabase);
-  // Per-client override (existing) -> Settings-level default (new) ->
-  // hardcoded fallback, in that order. Gemini has no per-client override,
-  // so it only ever has the middle two.
+  // Per-client override -> Settings-level default -> hardcoded fallback.
   const claudeModel =
     client.claude_model ?? defaultModels?.default_claude_model ?? DEFAULT_CLAUDE_MODEL;
-  const geminiModel = defaultModels?.default_gemini_model ?? DEFAULT_GEMINI_MODEL;
   const ownNameNorm = normName(client.name);
 
   const { data: enabledRow } = await getEnabledCategoryIds(supabase, clientId);
@@ -472,8 +422,8 @@ export async function runPipelineForClient(
     categories: outgoCategories.map((c) => ({ id: c.id, name: c.name, groupName: c.group_name })),
     zuPruefenUuid: zuPruefenId,
   };
-  // Combined-extraction fallback (claude_fallback — extraction hasn't run
-  // yet, so no vendor is known to filter by) still gets every rule baked
+  // Combined-extraction call (Claude — extraction hasn't run yet, so no
+  // vendor is known to filter by) still gets every rule baked
   // into its cached block, unchanged. categorizeOnlyPrompt does NOT — Tier
   // C injects only the matching vendor's rule(s) per voucher instead (see
   // buildVendorRuleBlock at the call site below).
@@ -484,7 +434,6 @@ export async function runPipelineForClient(
 
   log.info("setup", "Konfiguration geladen", {
     claudeModel,
-    geminiConfigured: Boolean(geminiKey),
     enabledOutgoCategories: outgoCategories.length,
     contacts: contacts.length,
     aliases: aliases.length,
@@ -581,10 +530,7 @@ export async function runPipelineForClient(
         mode,
         apiKey,
         anthropicKey,
-        geminiKey,
-        geminiCircuit,
         claudeModel,
-        geminiModel,
         client,
         zuPruefenId,
         ownNameNorm,
@@ -716,10 +662,7 @@ type VoucherContext = {
   mode: "full" | "contacts_only";
   apiKey: string;
   anthropicKey: string;
-  geminiKey: string | null;
-  geminiCircuit: { quotaExceeded: boolean };
   claudeModel: string;
-  geminiModel: string;
   client: { name: string; own_vat_id: string | null; supervised: boolean };
   zuPruefenId: string;
   ownNameNorm: string;
@@ -753,10 +696,7 @@ async function processVoucher(ctx: VoucherContext): Promise<void> {
     mode,
     apiKey,
     anthropicKey,
-    geminiKey,
-    geminiCircuit,
     claudeModel,
-    geminiModel,
     client,
     zuPruefenId,
     ownNameNorm,
@@ -833,7 +773,7 @@ async function processVoucher(ctx: VoucherContext): Promise<void> {
 
   // ── Stage 1 dedupe + Stage 2 extraction cascade ─────────────────────────
   let inv: InvoiceData;
-  let extractionSource: "zugferd" | "gemini" | "claude_fallback" | "cached";
+  let extractionSource: "zugferd" | "claude" | "cached";
   let flags: string[] = [];
   let categoryGroupHint: string | null = null;
   let billKind = "";
@@ -868,10 +808,7 @@ async function processVoucher(ctx: VoucherContext): Promise<void> {
       pdfBytes,
       apiKey,
       anthropicKey,
-      geminiKey,
-      geminiCircuit,
       claudeModel,
-      geminiModel,
       ownVat: client.own_vat_id ?? "",
       combinedPrompt,
       validCategoryIds,
@@ -909,10 +846,7 @@ async function processVoucher(ctx: VoucherContext): Promise<void> {
         pdfBytes,
         apiKey,
         anthropicKey,
-        geminiKey,
-        geminiCircuit,
         claudeModel,
-        geminiModel,
         ownVat: client.own_vat_id ?? "",
         combinedPrompt,
         validCategoryIds,
@@ -1768,7 +1702,7 @@ async function processVoucher(ctx: VoucherContext): Promise<void> {
 
 type ExtractResult = {
   invoice: InvoiceData;
-  source: "zugferd" | "gemini" | "claude_fallback";
+  source: "zugferd" | "claude";
   flags: string[];
   categoryGroup: string | null;
   billKind: string;
@@ -1785,17 +1719,15 @@ type ExtractResult = {
   outputTokens: number;
 };
 
-/** Stage 2 extraction cascade: ZUGFeRD (zero tokens) → Gemini Flash (cheap)
- * → Claude fallback (extraction + a category guess we can reuse for Tier
- * C, avoiding a second Claude call). */
+/** Stage 2 extraction cascade: ZUGFeRD (zero tokens) → Claude (extraction +
+ * a category guess we can reuse for Tier C, avoiding a second Claude call).
+ * Gemini was removed from this cascade — every non-ZUGFeRD voucher now
+ * goes straight to Claude. */
 async function extractInvoice(opts: {
   pdfBytes: Uint8Array;
   apiKey: string;
   anthropicKey: string;
-  geminiKey: string | null;
-  geminiCircuit: { quotaExceeded: boolean };
   claudeModel: string;
-  geminiModel: string;
   ownVat: string;
   combinedPrompt: ReturnType<typeof buildCachedPromptParts>;
   validCategoryIds: Set<string>;
@@ -1822,45 +1754,6 @@ async function extractInvoice(opts: {
       inputTokens: 0,
       outputTokens: 0,
     };
-  }
-
-  if (opts.geminiKey && !opts.geminiCircuit.quotaExceeded) {
-    try {
-      const capped = await capPdfPages(opts.pdfBytes);
-      opts.vlog.info("claude", "Stufe 2: Gemini Flash Extraktion", {});
-      const { extraction, inputTokens, outputTokens } = await callGeminiExtract({
-        apiKey: opts.geminiKey,
-        model: opts.geminiModel,
-        pdfBase64: bytesToBase64(capped),
-      });
-      return {
-        invoice: invoiceFromGemini(extraction),
-        source: "gemini",
-        flags: extraction.flags,
-        categoryGroup: extraction.category_group,
-        billKind: extraction.bill_kind,
-        vendorCountry: extraction.vendor.address.country,
-        claudeCategoryGuess: null,
-        model: opts.geminiModel,
-        inputTokens,
-        outputTokens,
-      };
-    } catch (e) {
-      if (e instanceof GeminiQuotaError) {
-        opts.geminiCircuit.quotaExceeded = true;
-        opts.vlog.warn(
-          "claude",
-          "Gemini-Kontingent erschöpft — für den Rest dieses Laufs deaktiviert, ab jetzt direkt Claude",
-          errorDetail(e),
-        );
-      } else {
-        opts.vlog.warn(
-          "claude",
-          "Gemini-Extraktion fehlgeschlagen — Fallback auf Claude",
-          errorDetail(e),
-        );
-      }
-    }
   }
 
   const prompt = opts.selfExclusionHint
@@ -1890,7 +1783,7 @@ async function extractInvoice(opts: {
   }
   return {
     invoice,
-    source: "claude_fallback",
+    source: "claude",
     flags: [],
     categoryGroup: json.category_group ?? null,
     billKind: json.category_suggestion ?? "",
