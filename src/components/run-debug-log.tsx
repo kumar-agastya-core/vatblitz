@@ -35,7 +35,7 @@ import { useT } from "@/lib/i18n/use-translation";
 import { listRunLogs } from "@/lib/runs.functions";
 import type { RunWithClient } from "@/lib/types";
 
-type LogRow = {
+export type LogRow = {
   id: string;
   level: string;
   step: string | null;
@@ -109,7 +109,13 @@ function useTicker(enabled: boolean) {
 
 const STUCK_THRESHOLD_MS = 90_000;
 
-function RunLiveProgress({ logs, status }: { logs: LogRow[]; status: RunWithClient["status"] }) {
+export function RunLiveProgress({
+  logs,
+  status,
+}: {
+  logs: LogRow[];
+  status: RunWithClient["status"];
+}) {
   const { t } = useT();
   const progress = computeLiveProgress(logs, status);
   useTicker(progress?.running ?? false); // re-render every second so the elapsed-time text ticks

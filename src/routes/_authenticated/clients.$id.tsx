@@ -6,7 +6,7 @@ import { useEffect, useState } from "react";
 import { toast } from "sonner";
 
 import { EmptyState, PageHeader } from "@/components/page-header";
-import { RunDebugLog } from "@/components/run-debug-log";
+import { RunDebugLog, RunLiveProgress } from "@/components/run-debug-log";
 import { ReviewQueue } from "@/components/review-queue";
 import { ViewDocumentButton } from "@/components/view-document-button";
 import { CategoryRecommendations } from "@/components/category-recommendations";
@@ -79,6 +79,7 @@ import { getRunItemDocument } from "@/lib/contact-requests.functions";
 import { SANDBOX_CLIENT_ID } from "@/lib/pipeline-lab.server";
 import {
   listRunItems,
+  listRunLogs,
   listRuns,
   rebookItem,
   resetPermanentlyFailedItem,
@@ -196,6 +197,25 @@ function ClientDetailPage() {
   const { data: items } = useQuery({
     queryKey: ["run-items", id],
     queryFn: () => fetchItems({ data: { clientId: id } }),
+  });
+
+  // Live progress panel shown right under the page header while a run is
+  // in flight — so "Start Run" no longer jumps straight from click to
+  // results with no feedback in between. Reuses the same per-step log
+  // feed and progress component as the Debug tab.
+  const [liveRunId, setLiveRunId] = useState<string | null>(null);
+  useEffect(() => {
+    const activeRun = runs?.find((r) => r.status === "running");
+    if (activeRun && !liveRunId) setLiveRunId(activeRun.id);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [runs]);
+  const fetchLiveLogs = useServerFn(listRunLogs);
+  const liveRun = runs?.find((r) => r.id === liveRunId) ?? null;
+  const { data: liveLogs } = useQuery({
+    queryKey: ["run-logs-live", liveRunId],
+    queryFn: () => fetchLiveLogs({ data: { runId: liveRunId! } }),
+    enabled: Boolean(liveRunId),
+    refetchInterval: liveRun?.status === "running" ? 2_000 : false,
   });
   const { data: exceptions } = useQuery({
     queryKey: ["exceptions", id],
@@ -441,6 +461,7 @@ function ClientDetailPage() {
       while (hasMore) {
         const result = await runTrigger({ data: { clientId: id, runId } });
         runId = result.id;
+        setLiveRunId(runId);
         hasMore = result.hasMore;
         batches += 1;
         setRunBatchCount(batches);
@@ -476,7 +497,12 @@ function ClientDetailPage() {
     setBusy(true);
     try {
       const result = await runImportContacts({ data: { clientId: id } });
-      toast.success(t("clientDetail.toasts.contactsImported", { count: result.imported }));
+      toast.success(
+        t("clientDetail.toasts.contactsImported", {
+          count: result.imported,
+          removed: result.removed,
+        }),
+      );
       await invalidateAll();
     } catch (error) {
       toast.error(error instanceof Error ? error.message : t("clientDetail.toasts.importFailed"));
@@ -787,6 +813,12 @@ function ClientDetailPage() {
           </div>
         }
       />
+
+      {liveRunId && (liveLogs?.length ?? 0) > 0 && (
+        <div className="mb-4">
+          <RunLiveProgress logs={liveLogs ?? []} status={liveRun?.status ?? "running"} />
+        </div>
+      )}
 
       <Tabs defaultValue="settings">
         <TabsList>
