@@ -119,6 +119,77 @@ export const triggerRun = createServerFn({ method: "POST" })
     return { id: runId, hasMore };
   });
 
+/** "Contacts only" — scans every unchecked voucher for vendor identity
+ * alone (fetch + extract + contact match/new-vendor request), never
+ * categorises or books. Built for a backlog with many unknown vendors:
+ * get them ALL into the New Vendors review queue in one pass, approve
+ * them there, then a normal run (triggerRun) books cleanly with nothing
+ * left blocked. Never trips the possible-duplicate guard either — that
+ * check only means anything relative to an actual booking, which this
+ * mode never performs. Otherwise identical batching/continuation shape
+ * to triggerRun. */
+export const triggerContactsOnlyRun = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
+  .inputValidator((input: unknown) =>
+    z.object({ clientId: z.string().uuid(), runId: z.string().uuid().optional() }).parse(input),
+  )
+  .handler(async ({ data, context }) => {
+    const { supabase } = context;
+    const { data: client } = await getClientIdNameStatusById(supabase, data.clientId);
+    if (!client) throw new Error("Mandant nicht gefunden");
+    if (client.status !== "active") {
+      throw new Error("Nur aktive Mandanten können verarbeitet werden");
+    }
+
+    let runId = data.runId;
+    if (!runId) {
+      const { data: run, error } = await insertRun(supabase, data.clientId, "contacts_only");
+      if (error) throw new Error(error.message);
+      runId = run.id;
+      await writeAudit(supabase, {
+        actor: actorFromClaims(context.claims),
+        action: "pipeline_contacts_only_triggered",
+        clientId: data.clientId,
+        detail: { runId },
+      });
+    }
+
+    let hasMore = false;
+    try {
+      const result = await runPipelineForClient(
+        supabase,
+        data.clientId,
+        runId,
+        undefined,
+        "contacts_only",
+      );
+      hasMore = result.hasMore;
+    } catch (e) {
+      const { applyPipelineReport } = await import("./pipeline-report-apply.server");
+      await applyPipelineReport({
+        clientId: data.clientId,
+        runId,
+        status: "failed",
+        stats: {
+          pdfsFound: 0,
+          pdfsBooked: 0,
+          pdfsSkipped: 0,
+          pdfsFailed: 0,
+          tokensUsedTotal: 0,
+          tokensInputTotal: 0,
+          tokensOutputTotal: 0,
+        },
+        items: [],
+        pendingContacts: [],
+        exceptions: [{ type: "hard_failure", summary: e instanceof Error ? e.message : String(e) }],
+      }).catch(() => {
+        // Best-effort — same reasoning as triggerRun's catch above.
+      });
+    }
+
+    return { id: runId, hasMore };
+  });
+
 /** The kill switch — sets a cooperative cancel flag on a running run.
  * runPipelineForClient checks it once per voucher and stops before
  * starting the next one; it cannot interrupt a single already-in-flight

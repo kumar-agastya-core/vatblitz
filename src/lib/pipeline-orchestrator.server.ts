@@ -319,6 +319,7 @@ export async function runPipelineForClient(
   clientId: string,
   runId: string,
   maxVouchers: number = DEFAULT_MAX_VOUCHERS_PER_RUN,
+  mode: "full" | "contacts_only" = "full",
 ): Promise<OrchestratorResult> {
   const log = createRunLogger(supabase, runId, clientId);
   log.info("setup", "Lauf gestartet");
@@ -577,6 +578,7 @@ export async function runPipelineForClient(
       await processVoucher({
         supabase,
         clientId,
+        mode,
         apiKey,
         anthropicKey,
         geminiKey,
@@ -704,6 +706,14 @@ export async function runPipelineForClient(
 type VoucherContext = {
   supabase: DB;
   clientId: string;
+  /** "contacts_only": fetch + extract + contact match/new-vendor request
+   * only — never reaches the duplicate check, categorisation, or booking.
+   * Lets a client with a large backlog of unknown vendors get them ALL
+   * into the New Vendors review queue in one pass, without spending a
+   * second (categorize) model call or a Lexware PUT on any of them, and
+   * without ever tripping the possible-duplicate guard (which only means
+   * anything relative to an actual booking). */
+  mode: "full" | "contacts_only";
   apiKey: string;
   anthropicKey: string;
   geminiKey: string | null;
@@ -740,6 +750,7 @@ async function processVoucher(ctx: VoucherContext): Promise<void> {
   const {
     supabase,
     clientId,
+    mode,
     apiKey,
     anthropicKey,
     geminiKey,
@@ -1177,6 +1188,26 @@ async function processVoucher(ctx: VoucherContext): Promise<void> {
         {},
       );
     }
+  }
+
+  // Contacts-only run: the contact is known (or was just requested above,
+  // which already returned) — stop here on purpose. Never runs the
+  // duplicate-booking guard below (meaningless without an actual booking),
+  // never spends a second model call on categorisation, never touches
+  // Lexware at all beyond the read-only fetch already done upstream.
+  if (mode === "contacts_only") {
+    vlog.info("contact", "Kontakt bekannt — contacts-only Lauf, keine Buchung", {});
+    pushItem({
+      voucherId: voucher.id,
+      vendorName: inv.vendorName ?? undefined,
+      contactId,
+      outcome: "contact_checked",
+      tokensUsed: totalTokensIn + totalTokensOut,
+      inputTokens: totalTokensIn,
+      outputTokens: totalTokensOut,
+      model: primaryModel(),
+    });
+    return;
   }
 
   // ── Stage 4 guard: duplicate invoice ────────────────────────────────────

@@ -174,6 +174,9 @@ export const en: Dictionary = {
     loading: "Loading client …",
     startRun: "Start run",
     startRunBatch: "Batch {{count}}…",
+    startContactsOnlyRun: "Find contacts only",
+    contactsOnlyRunHint:
+      "Scans every pending voucher for vendor identity only — no categorization, no booking, no duplicate check. New vendors land in Approvals; already-known ones are just skipped.",
     stopRun: "Stop run",
     runCancelling: "Stopping…",
     pendingVouchers: {
@@ -486,6 +489,7 @@ export const en: Dictionary = {
       paused: "Client paused",
       statusChangeFailed: "Status change failed",
       runStarted: "Run started ({{id}}…)",
+      contactsOnlyRunStarted: "Contacts-only run done ({{id}}…) — check Approvals for new vendors",
       runFailed: "Run could not be started",
       runCancelRequested: "Stop requested — halts after the voucher currently in progress",
       contactsImported: "{{count}} contacts synced, {{removed}} removed",
@@ -1098,6 +1102,7 @@ export const en: Dictionary = {
       rejected: "Rejected",
       permanently_failed: "Permanently blocked",
       failed_category: "Category error",
+      contact_checked: "Contact checked",
     },
     tier: {
       cache: "Cache",

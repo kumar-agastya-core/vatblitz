@@ -62,7 +62,12 @@ export function RunStatusBadge({ value, className }: BadgeProps) {
 
 export function OutcomeBadge({ value, className }: BadgeProps) {
   const { t } = useT();
-  const tone = value === "booked" ? "green" : value === "skipped_pending_contact" ? "amber" : "red";
+  const tone =
+    value === "booked"
+      ? "green"
+      : value === "skipped_pending_contact" || value === "contact_checked"
+        ? "amber"
+        : "red";
   return (
     <ColoredBadge
       label={value ? t(`constants.outcome.${value}`) : "–"}

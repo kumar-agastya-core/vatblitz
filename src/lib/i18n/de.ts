@@ -174,6 +174,9 @@ export const de = {
     loading: "Lade Mandant …",
     startRun: "Lauf starten",
     startRunBatch: "Stapel {{count}}…",
+    startContactsOnlyRun: "Nur Kontakte finden",
+    contactsOnlyRunHint:
+      "Prüft jeden offenen Beleg nur auf Lieferanten-Identität — keine Kategorisierung, keine Buchung, keine Duplikatsprüfung. Neue Lieferanten landen in Freigaben; bekannte werden einfach übersprungen.",
     stopRun: "Lauf stoppen",
     runCancelling: "Wird gestoppt…",
     pendingVouchers: {
@@ -487,6 +490,8 @@ export const de = {
       paused: "Mandant pausiert",
       statusChangeFailed: "Statuswechsel fehlgeschlagen",
       runStarted: "Lauf gestartet ({{id}}…)",
+      contactsOnlyRunStarted:
+        "Kontakt-Lauf fertig ({{id}}…) — neue Lieferanten unter Freigaben prüfen",
       runFailed: "Lauf konnte nicht gestartet werden",
       runCancelRequested: "Abbruch angefordert — stoppt nach dem aktuell laufenden Beleg",
       contactsImported: "{{count}} Kontakte synchronisiert, {{removed}} entfernt",
@@ -1102,6 +1107,7 @@ export const de = {
       rejected: "Abgelehnt",
       permanently_failed: "Dauerhaft blockiert",
       failed_category: "Kategorie-Fehler",
+      contact_checked: "Kontakt geprüft",
     },
     tier: {
       cache: "Cache",

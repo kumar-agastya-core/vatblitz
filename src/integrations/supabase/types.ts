@@ -1024,6 +1024,7 @@ export type Database = {
           client_id: string
           finished_at: string | null
           id: string
+          mode: string
           pdfs_booked: number
           pdfs_failed: number
           pdfs_found: number
@@ -1039,6 +1040,7 @@ export type Database = {
           client_id: string
           finished_at?: string | null
           id?: string
+          mode?: string
           pdfs_booked?: number
           pdfs_failed?: number
           pdfs_found?: number
@@ -1054,6 +1056,7 @@ export type Database = {
           client_id?: string
           finished_at?: string | null
           id?: string
+          mode?: string
           pdfs_booked?: number
           pdfs_failed?: number
           pdfs_found?: number
@@ -1402,6 +1405,7 @@ export type Database = {
         | "rejected"
         | "permanently_failed"
         | "failed_category"
+        | "contact_checked"
       run_status:
         | "running"
         | "completed"
@@ -1571,6 +1575,7 @@ export const Constants = {
         "rejected",
         "permanently_failed",
         "failed_category",
+        "contact_checked",
       ],
       run_status: [
         "running",

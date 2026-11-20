@@ -29,17 +29,25 @@ export async function listRuns(
   return query;
 }
 
-export async function insertRun(supabase: DB, clientId: string) {
+export async function insertRun(
+  supabase: DB,
+  clientId: string,
+  mode: "full" | "contacts_only" = "full",
+) {
   return supabase
     .from("pipeline_runs")
-    .insert({ client_id: clientId, status: "running" })
+    .insert({ client_id: clientId, status: "running", mode })
     .select()
     .single();
 }
 
 /** Same insert, but the caller doesn't need the created row back. */
-export async function insertRunBare(supabase: DB, clientId: string) {
-  return supabase.from("pipeline_runs").insert({ client_id: clientId, status: "running" });
+export async function insertRunBare(
+  supabase: DB,
+  clientId: string,
+  mode: "full" | "contacts_only" = "full",
+) {
+  return supabase.from("pipeline_runs").insert({ client_id: clientId, status: "running", mode });
 }
 
 export async function listRunsTokensToday(supabase: DB, todayIso: string) {

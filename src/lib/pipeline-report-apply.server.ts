@@ -46,6 +46,7 @@ export const reportItemSchema = z.object({
     "pending_review",
     "permanently_failed",
     "failed_category",
+    "contact_checked",
   ]),
   errorDetail: z.string().optional(),
   blockedReason: z.string().optional(),

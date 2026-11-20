@@ -1,7 +1,16 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { createFileRoute, Link, Outlet, useMatches, useNavigate } from "@tanstack/react-router";
 import { useServerFn } from "@tanstack/react-start";
-import { FileText, FlaskConical, Loader2, Play, RefreshCcw, Square, Trash2 } from "lucide-react";
+import {
+  FileText,
+  FlaskConical,
+  Loader2,
+  Play,
+  RefreshCcw,
+  Square,
+  Trash2,
+  UserPlus,
+} from "lucide-react";
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
 
@@ -97,6 +106,7 @@ import {
   resetPermanentlyFailedItem,
   clearVoucherAiCache,
   triggerRun,
+  triggerContactsOnlyRun,
   cancelRun,
   updateRunItemCategory,
 } from "@/lib/runs.functions";
@@ -491,6 +501,37 @@ function ClientDetailPage() {
     }
   };
 
+  // Same batching shape as handleTriggerRun above, pointed at the
+  // contacts-only server fn instead — every voucher gets fetched +
+  // extracted + contact-matched, nothing is categorised or booked.
+  const runTriggerContactsOnly = useServerFn(triggerContactsOnlyRun);
+  const [contactsOnlyBusy, setContactsOnlyBusy] = useState(false);
+  const [contactsOnlyBatchCount, setContactsOnlyBatchCount] = useState(0);
+  const handleTriggerContactsOnlyRun = async () => {
+    setContactsOnlyBusy(true);
+    setContactsOnlyBatchCount(0);
+    try {
+      let runId: string | undefined;
+      let hasMore = true;
+      let batches = 0;
+      while (hasMore) {
+        const result = await runTriggerContactsOnly({ data: { clientId: id, runId } });
+        runId = result.id;
+        setLiveRunId(runId);
+        hasMore = result.hasMore;
+        batches += 1;
+        setContactsOnlyBatchCount(batches);
+        await invalidateAll();
+      }
+      toast.success(t("clientDetail.toasts.contactsOnlyRunStarted", { id: runId!.slice(0, 8) }));
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : t("clientDetail.toasts.runFailed"));
+    } finally {
+      setContactsOnlyBusy(false);
+      setContactsOnlyBatchCount(0);
+    }
+  };
+
   // Cooperative — checked once per voucher inside runPipelineForClient, not
   // a forceful interrupt of whatever external call is in flight right now.
   // The Debug tab's own live polling (every 2s) picks up the status flip to
@@ -844,11 +885,30 @@ function ClientDetailPage() {
                 </AlertDialog>
               </>
             ) : null}
-            <Button variant="outline" onClick={() => void handleTriggerRun()} disabled={busy}>
+            <Button
+              variant="outline"
+              onClick={() => void handleTriggerRun()}
+              disabled={busy || contactsOnlyBusy}
+            >
               <Play className="mr-2 h-4 w-4" />
               {busy && runBatchCount > 0
                 ? t("clientDetail.startRunBatch", { count: runBatchCount })
                 : t("clientDetail.startRun")}
+            </Button>
+            <Button
+              variant="outline"
+              onClick={() => void handleTriggerContactsOnlyRun()}
+              disabled={busy || contactsOnlyBusy}
+              title={t("clientDetail.contactsOnlyRunHint")}
+            >
+              {contactsOnlyBusy ? (
+                <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+              ) : (
+                <UserPlus className="mr-2 h-4 w-4" />
+              )}
+              {contactsOnlyBusy && contactsOnlyBatchCount > 0
+                ? t("clientDetail.startRunBatch", { count: contactsOnlyBatchCount })
+                : t("clientDetail.startContactsOnlyRun")}
             </Button>
             {(() => {
               const activeRun = runs?.find((r) => r.status === "running");
@@ -1496,7 +1556,14 @@ function ClientDetailPage() {
                           {formatDateTime(run.started_at)}
                         </TableCell>
                         <TableCell>
-                          <RunStatusBadge value={run.status} />
+                          <div className="flex items-center gap-1.5">
+                            <RunStatusBadge value={run.status} />
+                            {run.mode === "contacts_only" && (
+                              <Badge variant="outline" className="text-xs">
+                                {t("clientDetail.startContactsOnlyRun")}
+                              </Badge>
+                            )}
+                          </div>
                         </TableCell>
                         <TableCell className="text-right">{formatNumber(run.pdfs_found)}</TableCell>
                         <TableCell className="text-right">
