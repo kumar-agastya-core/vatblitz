@@ -1700,11 +1700,29 @@ async function processVoucher(ctx: VoucherContext): Promise<void> {
 
   // ── Attach the source PDF to the now-booked voucher ─────────────────────
   // Cosmetic only — a failure here never affects the booking outcome, which
-  // is already final by this point. `detail.files` was fetched at Step 1,
-  // before the PUT above, so this check can't race the booking itself; if
-  // the voucher already had a file (e.g. a prior partial run), skip — never
-  // double-attach.
-  if (detail.files.length === 0) {
+  // is already final by this point. MUST re-check against a fresh GET here,
+  // not the `detail.files` snapshot from Step 1 (before the PUT above): per
+  // Lexware's own voucher-update docs, omitting `files` on a PUT — which
+  // updateVoucherFull always does — strips whatever file was already
+  // attached, even though the voucher had one when `detail` was first
+  // fetched. Trusting that stale snapshot meant this skipped re-attaching
+  // on almost every booking (the voucher normally arrives with its source
+  // file already attached from Lexware's own inbox/import), silently
+  // leaving the now-booked voucher with no file at all. resumeAndBookVoucher
+  // (resume-voucher.server.ts) already re-fetches for this exact reason —
+  // this mirrors that.
+  let filesAfterBooking = detail.files;
+  try {
+    filesAfterBooking = (await getVoucherDetail(apiKey, voucher.id)).files;
+  } catch (e) {
+    vlog.warn(
+      "book",
+      "Beleg-Status nach Buchung konnte nicht erneut geladen werden — PDF-Anhang wird dennoch versucht",
+      errorDetail(e),
+    );
+    filesAfterBooking = [];
+  }
+  if (filesAfterBooking.length === 0) {
     try {
       await attachVoucherFile(apiKey, voucher.id, pdfBytes, `${voucher.id}.pdf`);
       vlog.info("book", "PDF an Lexware-Beleg angehängt ✓");

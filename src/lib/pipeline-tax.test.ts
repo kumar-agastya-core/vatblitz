@@ -94,15 +94,17 @@ describe("buildUpdatePayload", () => {
     expect(payload.totalTaxAmount).toBe(0);
   });
 
-  it("'Zu prüfen' fallback category forces rate=0, taxAmount=0, and adds a remark", () => {
+  it("'Zu prüfen' fallback category keeps the real extracted tax rate and adds a remark", () => {
     const payload = buildUpdatePayload({
       inv: baseInvoice(),
       ...commonArgs,
       categoryId: ZU_PRUEFEN,
       categoryName: "Zu prüfen",
     });
-    expect(payload.voucherItems[0]!.taxRatePercent).toBe(0);
-    expect(payload.voucherItems[0]!.taxAmount).toBe(0);
+    // Only the CATEGORY is unclear here — the VAT rate read off the invoice
+    // is just as real as on any other booking and must not be zeroed out.
+    expect(payload.voucherItems[0]!.taxRatePercent).toBe(19);
+    expect(payload.voucherItems[0]!.taxAmount).toBeCloseTo(19, 2);
     expect(payload.remark).toContain("Kategorie unbekannt");
   });
 

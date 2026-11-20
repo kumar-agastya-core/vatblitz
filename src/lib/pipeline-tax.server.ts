@@ -125,7 +125,6 @@ export function buildUpdatePayload(opts: {
       "Pfand/Leergut erkannt, aber 'Durchlaufende Posten' nicht gefunden — bitte Position manuell umbuchen",
     );
 
-  const isZuPruefen = categoryId === zuPruefenCategoryId;
   const is13b = categoryName.toLowerCase().includes("13b");
 
   const items: VoucherPutPayload["voucherItems"] = [];
@@ -143,10 +142,17 @@ export function buildUpdatePayload(opts: {
     if (is13b) {
       rate = 19;
       taxAmt = 0;
-    } else if (isZuPruefen) {
-      rate = 0;
-      taxAmt = 0;
     } else {
+      // "Zu prüfen" means the CATEGORY is unclear, not the tax rate — the
+      // rate was still read straight off the invoice and is just as
+      // trustworthy here as on any other booking. Previously this forced
+      // rate=0/taxAmt=0 for the whole "Zu prüfen" bucket, so every voucher
+      // that landed there (wrong category, failed live category resolve,
+      // low-confidence AI pick, …) showed up in Lexware as "keine Steuer"
+      // even when the invoice clearly showed e.g. 7%/19% — turning one
+      // review task (fix the category) into two (also re-figure the VAT
+      // from the source PDF by hand). Keep the real rate/amount regardless
+      // of which category bucket it ends up in.
       rate = rawRate;
       taxAmt =
         inv.taxType === "gross"
