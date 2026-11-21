@@ -80,7 +80,12 @@ import {
   buildSameEntityPrompt,
   stripFences,
 } from "@/lib/pipeline-prompt.server";
-import { mathCheck, buildUpdatePayload, type InvoiceData } from "@/lib/pipeline-tax.server";
+import {
+  mathCheck,
+  buildUpdatePayload,
+  findRateCategorySiblings,
+  type InvoiceData,
+} from "@/lib/pipeline-tax.server";
 import {
   lookupContactDebug,
   normName,
@@ -141,6 +146,7 @@ export type ClaudeExtractedJson = {
     tax?: number;
     gross?: number;
     category_hint?: "goods" | "deposit" | null;
+    description?: string | null;
   }>;
   tax_type?: string;
   category_suggestion?: string | null;
@@ -176,6 +182,7 @@ export function parseClaudeInvoice(json: ClaudeExtractedJson): InvoiceData {
         tax: Number(t.tax ?? 0),
         gross: Number(t.gross ?? 0),
         ...(t.category_hint === "deposit" ? { categoryHint: "deposit" as const } : {}),
+        ...(t.description ? { description: t.description } : {}),
       };
     });
 
@@ -380,6 +387,13 @@ export async function runPipelineForClient(
     return fail("Keine aktivierten Ausgaben-Kategorien für diesen Mandanten");
   const categoryLookup = new Map(outgoCategories.map((c) => [c.id, c.name]));
   const categoryGroupLookup = new Map(outgoCategories.map((c) => [c.id, c.group_name]));
+  // Lexware's own "can this category hold more than one voucherItem" flag,
+  // mirrored locally already but never consulted before — the safety net
+  // for compulsory mixed-rate split booking (see buildUpdatePayload's
+  // splitAllowedForCategory/rateCategoryOverrides).
+  const categorySplitAllowedLookup = new Map(
+    outgoCategories.map((c) => [c.id, Boolean(c.split_allowed)]),
+  );
 
   const { data: allRules } = await listVendorRules(supabase);
   const applicableRules = (allRules ?? []).filter(
@@ -538,6 +552,7 @@ export async function runPipelineForClient(
         contacts,
         aliases,
         outgoCategories,
+        categorySplitAllowedLookup,
         categoryLookup,
         categoryGroupLookup,
         validCategoryIds,
@@ -670,6 +685,7 @@ type VoucherContext = {
   contacts: ContactCandidate[];
   aliases: Array<{ contactId: string; aliasNorm: string }>;
   outgoCategories: Array<{ id: string; name: string; group_name: string }>;
+  categorySplitAllowedLookup: Map<string, boolean>;
   categoryLookup: Map<string, string>;
   categoryGroupLookup: Map<string, string>;
   validCategoryIds: Set<string>;
@@ -704,6 +720,7 @@ async function processVoucher(ctx: VoucherContext): Promise<void> {
     contacts,
     aliases,
     outgoCategories,
+    categorySplitAllowedLookup,
     categoryLookup,
     categoryGroupLookup,
     validCategoryIds,
@@ -1221,7 +1238,12 @@ async function processVoucher(ctx: VoucherContext): Promise<void> {
         vatTreatment,
         description: inv.categorySuggestion ?? billKind,
         billKind: billKind || "unknown",
-        lineItems: [],
+        // Real per-rate-group content from extraction, not an empty array —
+        // this is what lets the category decision reason about what was
+        // actually bought instead of guessing from one squashed sentence.
+        lineItems: inv.taxItems
+          .filter((t) => t.description)
+          .map((t) => ({ desc: t.description!, net: t.net, rate: t.rate })),
         totalGross: inv.totalGross,
         flags,
         categoryGroupHint,
@@ -1458,6 +1480,18 @@ async function processVoucher(ctx: VoucherContext): Promise<void> {
     }
   }
 
+  // Mixed-rate split booking is unconditional (buildUpdatePayload always
+  // emits one line per distinct rate) — this only decides whether those
+  // lines can share categoryId, by asking Lexware's own split_allowed flag,
+  // with an opportunistic same-family sibling lookup as the fallback.
+  const distinctInvoiceRates = new Set(inv.taxItems.map((t) => Math.round(t.rate)));
+  const splitAllowedForCategory =
+    distinctInvoiceRates.size > 1 ? categorySplitAllowedLookup.get(categoryId) : undefined;
+  const rateCategoryOverrides =
+    splitAllowedForCategory === false
+      ? findRateCategorySiblings(outgoCategories, categoryName)
+      : undefined;
+
   const payload = buildUpdatePayload({
     inv,
     contactId,
@@ -1468,6 +1502,8 @@ async function processVoucher(ctx: VoucherContext): Promise<void> {
     isCreditNote,
     zuPruefenCategoryId: zuPruefenId,
     durchlaufendePostenCategoryId,
+    splitAllowedForCategory,
+    rateCategoryOverrides,
   });
 
   vlog.info("book", "PUT an Lexware", { payload: payload as unknown as Record<string, unknown> });
@@ -1494,8 +1530,9 @@ async function processVoucher(ctx: VoucherContext): Promise<void> {
       // *live* "Zu prüfen" id here too instead of trusting that stored
       // value blindly, so the fallback itself can't be the thing that 406s.
       let livePruefenId: string = zuPruefenId;
+      let remote: Awaited<ReturnType<typeof fetchLexwarePostingCategories>> = [];
       try {
-        const remote = await fetchLexwarePostingCategories(apiKey);
+        remote = await fetchLexwarePostingCategories(apiKey);
         if (remote.length > 0) {
           await upsertPostingCategories(
             supabase,
@@ -1540,6 +1577,18 @@ async function processVoucher(ctx: VoucherContext): Promise<void> {
       const staleCategoryId = categoryId;
       categoryId = freshId;
       categoryName = retryName;
+      // categoryId just changed to a live-refetched id that may not be in
+      // categorySplitAllowedLookup's original snapshot — re-derive from the
+      // just-synced `remote` list (same source) when available; best-effort
+      // only, this retry path is already a rare edge case.
+      const retrySplitAllowedForCategory =
+        distinctInvoiceRates.size > 1
+          ? remote.find((c) => c.id === categoryId)?.splitAllowed
+          : undefined;
+      const retryRateCategoryOverrides =
+        retrySplitAllowedForCategory === false
+          ? findRateCategorySiblings(remote, categoryName)
+          : undefined;
       const retryPayload = buildUpdatePayload({
         inv,
         contactId,
@@ -1550,6 +1599,8 @@ async function processVoucher(ctx: VoucherContext): Promise<void> {
         isCreditNote,
         zuPruefenCategoryId: zuPruefenId,
         durchlaufendePostenCategoryId,
+        splitAllowedForCategory: retrySplitAllowedForCategory,
+        rateCategoryOverrides: retryRateCategoryOverrides,
       });
       try {
         await updateVoucherFull(apiKey, voucher.id, retryPayload);

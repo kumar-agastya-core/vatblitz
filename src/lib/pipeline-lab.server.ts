@@ -759,7 +759,7 @@ async function labFullChainInner(
       totalGross: inv.totalGross,
       flags: extraction.flags,
       lineItems: inv.taxItems.map((t) => ({
-        desc: t.categoryHint === "deposit" ? "Pfand/Leergut" : "Ware",
+        desc: t.description ?? (t.categoryHint === "deposit" ? "Pfand/Leergut" : "Ware"),
         net: t.net,
         rate: t.rate,
       })),

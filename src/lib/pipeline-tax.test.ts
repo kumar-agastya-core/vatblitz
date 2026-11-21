@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import {
   buildUpdatePayload,
+  findRateCategorySiblings,
   mathCheck,
   spaltenmethodeTax,
   type InvoiceData,
@@ -108,6 +109,61 @@ describe("buildUpdatePayload", () => {
     expect(payload.remark).toContain("Kategorie unbekannt");
   });
 
+  it("mixed-rate invoice (7%+19%) always books both rates as separate lines, same category by default", () => {
+    const mixed = baseInvoice({
+      totalGross: 133.15,
+      totalTax: 13.15,
+      taxItems: [
+        { rate: 7, net: 93.0, tax: 6.51, gross: 99.51 },
+        { rate: 19, net: 28.0, tax: 5.32, gross: 33.32 },
+      ],
+    });
+    const payload = buildUpdatePayload({ inv: mixed, ...commonArgs });
+    expect(payload.voucherItems).toHaveLength(2);
+    expect(payload.voucherItems.map((i) => i.taxRatePercent).sort((a, b) => a - b)).toEqual([
+      7, 19,
+    ]);
+    // Never collapsed to one "majority" rate — every rate present is kept.
+    expect(payload.voucherItems.every((i) => i.categoryId === commonArgs.categoryId)).toBe(true);
+  });
+
+  it("mixed-rate invoice reroutes the second rate to its sibling when the category can't split", () => {
+    const mixed = baseInvoice({
+      taxItems: [
+        { rate: 7, net: 93.0, tax: 6.51, gross: 99.51 },
+        { rate: 19, net: 28.0, tax: 5.32, gross: 33.32 },
+      ],
+    });
+    const payload = buildUpdatePayload({
+      inv: mixed,
+      ...commonArgs,
+      categoryName: "Wareneinkauf 7% USt",
+      splitAllowedForCategory: false,
+      rateCategoryOverrides: new Map([[19, { id: "cat-19", name: "Wareneinkauf 19% USt" }]]),
+    });
+    const byRate = new Map(payload.voucherItems.map((i) => [i.taxRatePercent, i.categoryId]));
+    expect(byRate.get(7)).toBe(commonArgs.categoryId);
+    expect(byRate.get(19)).toBe("cat-19");
+  });
+
+  it("mixed-rate invoice keeps the original category and adds a remark when no sibling is found", () => {
+    const mixed = baseInvoice({
+      taxItems: [
+        { rate: 7, net: 93.0, tax: 6.51, gross: 99.51 },
+        { rate: 19, net: 28.0, tax: 5.32, gross: 33.32 },
+      ],
+    });
+    const payload = buildUpdatePayload({
+      inv: mixed,
+      ...commonArgs,
+      splitAllowedForCategory: false,
+    });
+    // Never silently drops the second rate — still books it, just flags it.
+    expect(payload.voucherItems).toHaveLength(2);
+    expect(payload.voucherItems.every((i) => i.categoryId === commonArgs.categoryId)).toBe(true);
+    expect(payload.remark).toContain("erlaubt keine mehrzeiligen Belege");
+  });
+
   it("normal category uses spaltenmethode tax from the gross amount", () => {
     const payload = buildUpdatePayload({ inv: baseInvoice(), ...commonArgs });
     expect(payload.voucherItems[0]!.taxRatePercent).toBe(19);
@@ -170,5 +226,32 @@ describe("buildUpdatePayload", () => {
       const payload = buildUpdatePayload({ inv: baseInvoice(), ...commonArgs });
       expect(payload.remark ?? "").not.toContain("Durchlaufende Posten");
     });
+  });
+});
+
+describe("findRateCategorySiblings", () => {
+  const categories = [
+    { id: "c7", name: "Wareneinkauf 7% USt" },
+    { id: "c19", name: "Wareneinkauf 19% USt" },
+    { id: "cOther", name: "Bürobedarf" },
+  ];
+
+  it("finds the sibling by stripping the trailing rate marker", () => {
+    const siblings = findRateCategorySiblings(categories, "Wareneinkauf 7% USt");
+    expect(siblings.get(7)).toEqual({ id: "c7", name: "Wareneinkauf 7% USt" });
+    expect(siblings.get(19)).toEqual({ id: "c19", name: "Wareneinkauf 19% USt" });
+  });
+
+  it("returns empty when the resolved category name has no rate marker", () => {
+    const siblings = findRateCategorySiblings(categories, "Bürobedarf");
+    expect(siblings.size).toBe(0);
+  });
+
+  it("never matches a differently-named category that happens to mention a rate", () => {
+    const siblings = findRateCategorySiblings(
+      [{ id: "cX", name: "Reisekosten 19%" }],
+      "Wareneinkauf 7% USt",
+    );
+    expect(siblings.has(19)).toBe(false);
   });
 });

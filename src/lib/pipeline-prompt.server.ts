@@ -119,7 +119,31 @@ Physical hardware is NEVER Fremdleistungen. Domains/hosting are NOT Telekommunik
 Team meals → Personalkosten; Bewirtungskosten = external partners ONLY.
 
 ═══ FALLBACK ═══
-If genuinely unclear → use category ${zuPruefenUuid}`;
+If genuinely unclear → use category ${zuPruefenUuid}
+
+═══ MIXED TAX RATES ARE NORMAL — NEVER A REASON FOR LOW CONFIDENCE (added) ═══
+A single invoice legally and routinely carries more than one VAT rate in separate tax_items
+under the SAME category — this is not a special case, it is the system's default, compulsory
+behavior whenever an invoice has more than one rate. The hotel example above (room 7% +
+breakfast 19%, both Reisen > Übernachtung) is one instance of a general rule: pick ONE category
+for what the invoice is actually for, and let tax_items carry as many distinct rates as the
+invoice actually shows — each one gets booked as its own line at its own real rate, automatically.
+Seeing two or three different rates on one invoice must NEVER by itself lower your confidence or
+set needs_human — confidence reflects only whether the CATEGORY is right, not whether the rates
+are mixed. Never collapse multiple rates into one ("majority rate") and never recommend a human
+pick one rate over another — every rate actually present must be kept and reported, in full,
+in its own tax_items entry.
+
+═══ ECONOMIC SUBSTANCE OVER KEYWORDS (added — not ported) ═══
+A packaging-recycling / dual-system license fee (Lizenzentgelt, Systembeteiligung, VerpackG
+participation — e.g. an invoice titled "Lizenzierung Ihrer Verpackungen") is NEVER
+Verpackungsmaterial. It is a compliance/licensing cost, not a materials purchase — only an
+invoice for physical packaging SUPPLIES (boxes, bags, tape, void fill) is Verpackungsmaterial.
+Classify by the DOMINANT line item's economic substance, not by a keyword match or an incidental
+freight/shipping line riding along on a goods purchase. A supplier invoice for goods that happens
+to include their own small delivery/freight charge is still Material/Waren > Wareneinkauf — not
+Kosten der Warenabgabe (that category is for YOUR OWN outbound distribution/selling costs: your
+carrier's invoice for shipping sold products to your customers, or marketplace selling fees).`;
 
 /** The stable alias for the "Zu prüfen" fallback category. */
 export const ZU_PRUEFEN_ALIAS = "C000";
@@ -161,7 +185,7 @@ Return a single JSON object:
   "due_date": "YYYY-MM-DD or null",
   "total_gross": 0.00,
   "total_tax": 0.00,
-  "tax_items": [{"rate": 19.0, "net": 0.00, "tax": 0.00, "gross": 0.00, "category_hint": "goods"}],
+  "tax_items": [{"rate": 19.0, "net": 0.00, "tax": 0.00, "gross": 0.00, "category_hint": "goods", "description": "short phrase naming what this rate group actually covers, e.g. '4x Bio Curryblätter' or 'DHL return shipping line'"}],
   "tax_type": "gross",
   "category_suggestion": "One-line description of what this invoice is for",
   "category_id": "Alias code (e.g. C017) of the single best matching category from the AVAILABLE CATEGORIES list",
@@ -175,6 +199,10 @@ Return a single JSON object:
 tax_type: gross (VAT included) | net (VAT on top) | vatfree (§4 UStG / Kleinunternehmer)
 tax_items: one entry per tax rate. If all items at same rate → one entry. Multiple rates → one per rate.
 If no tax_items can be extracted but you have total_gross and total_tax, infer one tax_item.
+description (per tax_item): name the actual item(s)/service(s) in that rate group in a few words —
+this is what lets the category decision reason about what was really bought, not just the rate.
+Never leave it empty when the invoice names its line items; fall back to category_suggestion's
+content only if the invoice truly has no itemized text (e.g. a lump-sum receipt).
 category_hint: "goods" for ordinary purchases, "deposit" for pass-through deposit charges (Pfand/Leergut —
 returnable packaging/container deposits on German retail and wholesale receipts). A deposit charge is
 ALWAYS its own separate tax_item, even when it shares the same VAT rate as the regular goods — never

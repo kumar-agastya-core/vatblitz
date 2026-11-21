@@ -17,7 +17,12 @@ import {
   updateVoucherFull,
   LexwareVoucherLockedError,
 } from "@/lib/lexware.server";
-import { mathCheck, buildUpdatePayload, type InvoiceData } from "@/lib/pipeline-tax.server";
+import {
+  mathCheck,
+  buildUpdatePayload,
+  findRateCategorySiblings,
+  type InvoiceData,
+} from "@/lib/pipeline-tax.server";
 import { insertRun } from "@/lib/data/runs";
 import { applyPipelineReport } from "@/lib/pipeline-report-apply.server";
 import { createRunLogger, errorDetail } from "@/lib/pipeline-log.server";
@@ -191,8 +196,10 @@ export async function resumeAndBookVoucher(
   // mirror is refreshed with the same response so the next run starts clean
   // (still useful for AI-category-name → Lexware-category-name mapping and
   // the Categories UI page — just never trusted for the UUID itself below).
+  let remoteCategories: Awaited<ReturnType<typeof fetchLexwarePostingCategories>> = [];
   try {
     const remote = await fetchLexwarePostingCategories(apiKey);
+    remoteCategories = remote;
     if (remote.length > 0) {
       await upsertPostingCategories(
         supabase,
@@ -313,6 +320,16 @@ export async function resumeAndBookVoucher(
     }
   }
 
+  const distinctInvoiceRates = new Set(invCopy.taxItems.map((t) => Math.round(t.rate)));
+  const splitAllowedForCategory =
+    distinctInvoiceRates.size > 1
+      ? remoteCategories.find((c) => c.id === resolvedCategoryId)?.splitAllowed
+      : undefined;
+  const rateCategoryOverrides =
+    splitAllowedForCategory === false
+      ? findRateCategorySiblings(remoteCategories, resolvedCategoryName)
+      : undefined;
+
   const payload = buildUpdatePayload({
     inv: invCopy,
     contactId,
@@ -323,6 +340,8 @@ export async function resumeAndBookVoucher(
     isCreditNote,
     zuPruefenCategoryId: effectiveZuPruefenId,
     durchlaufendePostenCategoryId,
+    splitAllowedForCategory,
+    rateCategoryOverrides,
   });
 
   // Debug aid requested for verifying the categoryId sent on this exact PUT
@@ -572,7 +591,9 @@ export async function resumeWithCategorization(
       vatTreatment,
       description: inv.categorySuggestion ?? extractionRow.bill_kind ?? "",
       billKind: extractionRow.bill_kind || "unknown",
-      lineItems: [],
+      lineItems: inv.taxItems
+        .filter((t) => t.description)
+        .map((t) => ({ desc: t.description!, net: t.net, rate: t.rate })),
       totalGross: inv.totalGross,
       flags,
       categoryGroupHint: extractionRow.category_group,

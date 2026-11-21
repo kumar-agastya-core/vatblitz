@@ -12,6 +12,15 @@ export type TaxItem = {
    * booking category ("Durchlaufende Posten"). Optional/undefined for
    * every extraction path that predates this — unaffected. */
   categoryHint?: "goods" | "deposit";
+  /** Short human-readable summary of what this rate group actually covers
+   * (e.g. "4x Bio Curryblätter"), as named by extraction — never a stand-in
+   * for the whole invoice. Feeds the categorize call with real per-item
+   * context instead of one invoice-wide description, and is the per-bucket
+   * context used when a mixed-rate invoice is categorized rate-group by
+   * rate-group (see processVoucher's split-booking path). Optional/
+   * undefined for ZUGFeRD-sourced items and anything extracted before this
+   * field existed. */
+  description?: string;
 };
 
 export type InvoiceData = {
@@ -28,6 +37,40 @@ export type InvoiceData = {
   taxType: string;
   categorySuggestion: string | null;
 };
+
+// Matches a trailing rate marker like " 19% USt", " (7%)", " 19%" at the
+// end of a category name — used only to find a same-family sibling
+// category when the base chart of accounts splits one economic category
+// into separate per-rate accounts (common SKR03/04 practice, e.g.
+// "Wareneinkauf 7% USt" / "Wareneinkauf 19% USt").
+const TRAILING_RATE_RE = /\s+\(?\d{1,2}\s?%\)?[^()]*$/i;
+
+function categoryBaseName(name: string): string {
+  return name.replace(TRAILING_RATE_RE, "").trim();
+}
+
+/** Opportunistic, name-pattern-only sibling lookup — never required for
+ * split booking to work (that's unconditional in buildUpdatePayload), only
+ * consulted when a category's own split_allowed says it can't hold more
+ * than one line itself. Returns an empty map (not an error) whenever the
+ * resolved category's name carries no rate marker to key off, or no sibling
+ * shares its base name — callers must treat an empty/missing entry as
+ * "no mapping found", not "this rate doesn't need booking". */
+export function findRateCategorySiblings(
+  categories: Array<{ id: string; name: string }>,
+  resolvedCategoryName: string,
+): Map<number, { id: string; name: string }> {
+  const base = categoryBaseName(resolvedCategoryName);
+  const result = new Map<number, { id: string; name: string }>();
+  if (base === resolvedCategoryName) return result;
+  for (const c of categories) {
+    const m = c.name.match(/(\d{1,2})\s?%/);
+    if (!m) continue;
+    if (categoryBaseName(c.name) !== base) continue;
+    result.set(Number(m[1]), { id: c.id, name: c.name });
+  }
+  return result;
+}
 
 /** tax = gross - gross / (1 + rate/100) — Lexware's own internal calculation. */
 export function spaltenmethodeTax(gross: number, rate: number): number {
@@ -101,6 +144,25 @@ export function buildUpdatePayload(opts: {
    * main categoryId, same as before this existed (fail-soft, never a hard
    * failure over a missing category). */
   durchlaufendePostenCategoryId?: string | undefined;
+  /** Lexware's own per-category "can this category hold more than one
+   * voucherItem" flag (posting_categories.split_allowed) — fetched and
+   * mirrored locally but never actually consulted before this. A mixed-
+   * VAT-rate invoice (e.g. 7%+19% on one bill) is the normal, compulsory
+   * case for ending up with >1 voucherItem here: every distinct rate in
+   * inv.taxItems ALWAYS becomes its own line, never collapsed to a
+   * "majority rate" — this flag only decides whether those lines can
+   * share categoryId, or must be routed to a rate-specific sibling
+   * instead. Omit/true: behave as before (all lines share categoryId). */
+  splitAllowedForCategory?: boolean | undefined;
+  /** Rate-specific sibling categories for the SAME economic category (e.g.
+   * a chart-of-accounts that splits "Wareneinkauf" into separate 7%/19%
+   * accounts) — keyed by rounded VAT rate. Only consulted when
+   * splitAllowedForCategory is false and the invoice actually has more
+   * than one distinct rate; the first-seen rate always keeps the
+   * originally resolved categoryId regardless, so a voucher with no
+   * sibling mapping at all still books exactly as it did before this
+   * existed. */
+  rateCategoryOverrides?: Map<number, { id: string; name: string }> | undefined;
 }): VoucherPutPayload {
   const {
     inv,
@@ -112,6 +174,8 @@ export function buildUpdatePayload(opts: {
     isCreditNote,
     zuPruefenCategoryId,
     durchlaufendePostenCategoryId,
+    splitAllowedForCategory,
+    rateCategoryOverrides,
   } = opts;
 
   const remarkParts: string[] = [];
@@ -124,6 +188,11 @@ export function buildUpdatePayload(opts: {
     remarkParts.push(
       "Pfand/Leergut erkannt, aber 'Durchlaufende Posten' nicht gefunden — bitte Position manuell umbuchen",
     );
+
+  const distinctRates = new Set(inv.taxItems.map((t) => Math.round(t.rate)));
+  const needsSplitSafety = distinctRates.size > 1 && splitAllowedForCategory === false;
+  let firstRateSeen: number | null = null;
+  const unmappedSplitRates = new Set<number>();
 
   const is13b = categoryName.toLowerCase().includes("13b");
 
@@ -161,16 +230,44 @@ export function buildUpdatePayload(opts: {
     }
 
     totalTaxCalc += taxAmt;
-    const itemCategoryId =
+    let itemCategoryId =
       item.categoryHint === "deposit" && durchlaufendePostenCategoryId
         ? durchlaufendePostenCategoryId
         : categoryId;
+
+    // Split-safety: only ever reroutes a line AWAY from the originally
+    // resolved category, never silently drops a rate. The first distinct
+    // rate encountered always keeps categoryId; only a LATER distinct rate,
+    // on a category that can't hold more than one line, gets redirected —
+    // to its mapped sibling if one exists, otherwise it stays on categoryId
+    // anyway (Lexware is the final arbiter) and the missing mapping is
+    // surfaced as a remark instead of silently hoping for the best.
+    if (needsSplitSafety && itemCategoryId === categoryId && item.categoryHint !== "deposit") {
+      const roundedRate = Math.round(item.rate);
+      if (firstRateSeen === null) {
+        firstRateSeen = roundedRate;
+      } else if (roundedRate !== firstRateSeen) {
+        const override = rateCategoryOverrides?.get(roundedRate);
+        if (override) {
+          itemCategoryId = override.id;
+        } else {
+          unmappedSplitRates.add(roundedRate);
+        }
+      }
+    }
+
     items.push({
       amount,
       taxAmount: Math.round(taxAmt * 100) / 100,
       taxRatePercent: rate,
       categoryId: itemCategoryId,
     });
+  }
+
+  if (unmappedSplitRates.size > 0) {
+    remarkParts.push(
+      `"${categoryName}" erlaubt keine mehrzeiligen Belege, aber eine passende ${[...unmappedSplitRates].map((r) => `${r}%`).join("/")}-Kategorie wurde nicht gefunden — bitte Positionen manuell prüfen`,
+    );
   }
 
   const payload: VoucherPutPayload = {
