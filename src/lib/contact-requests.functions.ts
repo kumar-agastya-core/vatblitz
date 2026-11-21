@@ -302,7 +302,20 @@ export const getCategoryRecommendations = createServerFn({ method: "GET" })
 
 export const approvePendingReviewItem = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
-  .inputValidator((input: unknown) => z.object({ itemId: z.string().uuid() }).parse(input))
+  .inputValidator((input: unknown) =>
+    z
+      .object({
+        itemId: z.string().uuid(),
+        // Lets the reviewer correct a wrong category at approval time
+        // instead of only accept/reject — approving the AI's original pick
+        // as-is would otherwise teach booking_patterns the wrong category
+        // permanently (the exact gap that let Reclay/pikantum/Hansepack24
+        // stay wrong). Both must be given together or not at all.
+        categoryOverrideId: z.string().optional(),
+        categoryOverrideName: z.string().optional(),
+      })
+      .parse(input),
+  )
   .handler(async ({ data, context }) => {
     const { data: items } = await getRunItemsByIds(context.supabase, [data.itemId]);
     const item = items?.[0];
@@ -310,13 +323,15 @@ export const approvePendingReviewItem = createServerFn({ method: "POST" })
     if (!item.voucher_id || !item.contact_id || !item.category_id) {
       throw new Error("Datensatz unvollständig — fehlende Beleg-/Kontakt-/Kategorie-ID");
     }
+    const categoryId = data.categoryOverrideId ?? item.category_id;
+    const categoryName = data.categoryOverrideName ?? item.category_name ?? "Zu prüfen";
     const result = await resumeAndBookVoucher(
       context.supabase,
       item.client_id,
       item.voucher_id,
       item.contact_id,
-      item.category_id,
-      item.category_name ?? "Zu prüfen",
+      categoryId,
+      categoryName,
     );
     // resumeAndBookVoucher reports the actual booking result as a *new*
     // run_item under its own run — this original pending_review row would

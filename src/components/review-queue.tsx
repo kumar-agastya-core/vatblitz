@@ -25,6 +25,14 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Checkbox } from "@/components/ui/checkbox";
 import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
+import { listCategories } from "@/lib/categories.functions";
+import {
   approveEnrichment,
   approvePendingReviewItem,
   approveVendorRequest,
@@ -179,6 +187,7 @@ export function ReviewQueue({ clientId }: { clientId: string }) {
   const fetchVendorDocument = useServerFn(getVendorRequestDocument);
   const fetchEnrichmentDocument = useServerFn(getEnrichmentDocument);
   const fetchReviewDocument = useServerFn(getRunItemDocument);
+  const fetchCategories = useServerFn(listCategories);
 
   const { data: vendorRequests } = useQuery({
     queryKey: ["vendor-requests", clientId],
@@ -192,6 +201,19 @@ export function ReviewQueue({ clientId }: { clientId: string }) {
     queryKey: ["pending-review", clientId],
     queryFn: () => fetchPendingReview({ data: { clientId } }),
   });
+  // Lets a reviewer fix a wrong category right here instead of only ever
+  // accept/reject what the AI proposed — approving a wrong pick as-is would
+  // otherwise book it uncorrected every time. staleTime: the category list
+  // barely changes within one review session.
+  const { data: categoriesResult } = useQuery({
+    queryKey: ["categories-for-review"],
+    queryFn: () => fetchCategories(),
+    staleTime: 60_000,
+  });
+  const availableCategories = categoriesResult?.categories ?? [];
+  const [categoryOverrides, setCategoryOverrides] = useState<
+    Record<string, { id: string; name: string } | undefined>
+  >({});
 
   const invalidate = async () => {
     await Promise.all([
@@ -447,63 +469,109 @@ export function ReviewQueue({ clientId }: { clientId: string }) {
                 void runBulkApprove(
                   "review",
                   reviewIds.filter((id) => selectedReview.has(id)),
-                  (id) => runApproveReview({ data: { itemId: id } }),
+                  (id) => {
+                    const override = categoryOverrides[id];
+                    return runApproveReview({
+                      data: {
+                        itemId: id,
+                        ...(override
+                          ? { categoryOverrideId: override.id, categoryOverrideName: override.name }
+                          : {}),
+                      },
+                    });
+                  },
                   () => setSelectedReview(new Set()),
                 )
               }
             />
-            {pendingReview!.map((item) => (
-              <div
-                key={item.id}
-                className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border p-3"
-              >
-                <div className="flex items-center gap-3">
-                  <Checkbox
-                    checked={selectedReview.has(item.id)}
-                    disabled={anyBulkRunning}
-                    onCheckedChange={(checked) =>
-                      setSelectedReview((prev) => {
-                        const next = new Set(prev);
-                        if (checked === true) next.add(item.id);
-                        else next.delete(item.id);
-                        return next;
-                      })
-                    }
-                  />
-                  <div>
-                    <p className="text-sm font-medium">
-                      {item.vendor_name_extracted ?? "–"} → {item.category_name ?? "–"}
-                    </p>
-                    <p className="text-xs text-muted-foreground">
-                      {item.total_gross != null ? formatEur(item.total_gross) : ""}
-                      {item.blocked_reason ? ` · ${item.blocked_reason}` : ""}
-                    </p>
+            {pendingReview!.map((item) => {
+              const override = categoryOverrides[item.id];
+              return (
+                <div
+                  key={item.id}
+                  className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border p-3"
+                >
+                  <div className="flex items-center gap-3">
+                    <Checkbox
+                      checked={selectedReview.has(item.id)}
+                      disabled={anyBulkRunning}
+                      onCheckedChange={(checked) =>
+                        setSelectedReview((prev) => {
+                          const next = new Set(prev);
+                          if (checked === true) next.add(item.id);
+                          else next.delete(item.id);
+                          return next;
+                        })
+                      }
+                    />
+                    <div>
+                      <p className="text-sm font-medium">{item.vendor_name_extracted ?? "–"}</p>
+                      <p className="text-xs text-muted-foreground">
+                        {item.total_gross != null ? formatEur(item.total_gross) : ""}
+                        {item.blocked_reason ? ` · ${item.blocked_reason}` : ""}
+                      </p>
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    {/* Defaults to the AI's own pick — changing it here is what
+                        lets a wrong category get corrected AT approval time,
+                        not just accepted or rejected outright. */}
+                    <Select
+                      value={override?.id ?? item.category_id ?? ""}
+                      onValueChange={(id) => {
+                        const cat = availableCategories.find((c) => c.id === id);
+                        setCategoryOverrides((prev) => ({
+                          ...prev,
+                          [item.id]: cat ? { id: cat.id, name: cat.name } : undefined,
+                        }));
+                      }}
+                    >
+                      <SelectTrigger className="h-8 w-56 text-xs">
+                        <SelectValue placeholder={item.category_name ?? "–"} />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {availableCategories.map((c) => (
+                          <SelectItem key={c.id} value={c.id}>
+                            {c.group_name ? `${c.group_name} > ${c.name}` : c.name}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                    <ViewDocumentButton
+                      fetchDoc={() => fetchReviewDocument({ data: { itemId: item.id } })}
+                    />
+                    <ActionButtons
+                      busy={busyId === item.id}
+                      onApprove={() =>
+                        void withBusy(
+                          item.id,
+                          () =>
+                            runApproveReview({
+                              data: {
+                                itemId: item.id,
+                                ...(override
+                                  ? {
+                                      categoryOverrideId: override.id,
+                                      categoryOverrideName: override.name,
+                                    }
+                                  : {}),
+                              },
+                            }),
+                          t("clientDetail.reviewQueue.reviewApproved"),
+                        )
+                      }
+                      onReject={() =>
+                        void withBusy(
+                          item.id,
+                          () => runRejectReview({ data: { itemId: item.id } }),
+                          t("clientDetail.reviewQueue.reviewRejected"),
+                        )
+                      }
+                    />
                   </div>
                 </div>
-                <div className="flex items-center gap-2">
-                  <ViewDocumentButton
-                    fetchDoc={() => fetchReviewDocument({ data: { itemId: item.id } })}
-                  />
-                  <ActionButtons
-                    busy={busyId === item.id}
-                    onApprove={() =>
-                      void withBusy(
-                        item.id,
-                        () => runApproveReview({ data: { itemId: item.id } }),
-                        t("clientDetail.reviewQueue.reviewApproved"),
-                      )
-                    }
-                    onReject={() =>
-                      void withBusy(
-                        item.id,
-                        () => runRejectReview({ data: { itemId: item.id } }),
-                        t("clientDetail.reviewQueue.reviewRejected"),
-                      )
-                    }
-                  />
-                </div>
-              </div>
-            ))}
+              );
+            })}
           </CardContent>
         </Card>
       )}
