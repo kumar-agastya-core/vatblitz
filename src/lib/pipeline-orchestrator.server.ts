@@ -67,6 +67,7 @@ import {
 import {
   callClaudeWithPdf,
   callClaudeText,
+  logClaudeRetry,
   DEFAULT_CLAUDE_MODEL,
   resolveAnthropicApiKey,
   type SystemBlock,
@@ -1265,6 +1266,7 @@ async function processVoucher(ctx: VoucherContext): Promise<void> {
         model: claudeModel,
         system: systemBlocksForThisCall,
         prompt: userPrompt,
+        onRetry: logClaudeRetry(vlog),
       });
       addUsage(claudeModel, catRes.inputTokens, catRes.outputTokens);
       try {
@@ -1821,6 +1823,7 @@ async function extractInvoice(opts: {
     model: opts.claudeModel,
     system: opts.combinedPrompt.systemBlocks,
     prompt,
+    onRetry: logClaudeRetry(opts.vlog),
     pdfBase64: bytesToBase64(opts.pdfBytes),
   });
   const json = JSON.parse(stripFences(text)) as ClaudeExtractedJson;

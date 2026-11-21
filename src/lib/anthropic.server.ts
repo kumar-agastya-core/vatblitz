@@ -116,6 +116,18 @@ async function callClaudeMessages(opts: {
   system: string | SystemBlock[];
   content: ClaudeContentBlock[];
   maxTokens?: number | undefined;
+  /** Fired right before each retry wait — without this, a run's Debug tab
+   * showed the "Claude Extraktion" checkpoint and then total silence for
+   * however long the retry ladder took (up to ~10 minutes worst case across
+   * 4 attempts), with no way to tell a timeout from a 429 from a 5xx. */
+  onRetry?:
+    | ((info: {
+        attempt: number;
+        reason: "timeout" | "network_error" | "rate_limited" | "server_error";
+        waitMs: number;
+        status?: number;
+      }) => void)
+    | undefined;
 }): Promise<ClaudeExtractResult> {
   const model = opts.model ?? DEFAULT_CLAUDE_MODEL;
   let wait = 60_000;
@@ -152,6 +164,11 @@ async function callClaudeMessages(opts: {
       }
       // Same backoff-and-retry treatment as a 429/5xx below — a hang is
       // just as transient/retryable as an overload response.
+      opts.onRetry?.({
+        attempt: attempt + 1,
+        reason: timedOut ? "timeout" : "network_error",
+        waitMs: wait,
+      });
       await new Promise((resolve) => setTimeout(resolve, wait));
       wait *= 1.5;
       lastClaudeCallAt = Date.now();
@@ -178,6 +195,12 @@ async function callClaudeMessages(opts: {
         Number.isFinite(retryAfterHeader) && retryAfterHeader > 0
           ? retryAfterHeader * 1000
           : wait;
+      opts.onRetry?.({
+        attempt: attempt + 1,
+        reason: res.status === 429 ? "rate_limited" : "server_error",
+        waitMs,
+        status: res.status,
+      });
       await new Promise((resolve) => setTimeout(resolve, waitMs));
       wait *= 1.5;
       lastClaudeCallAt = Date.now();
@@ -218,6 +241,31 @@ async function callClaudeMessages(opts: {
 /** Sends a PDF (base64) + prompt to Claude in one combined call. `system`
  * accepts either a plain string (uncached, legacy) or an array of blocks
  * with cache_control markers (prompt caching). */
+/** Turns an onRetry callback into a human-readable warn-level log line —
+ * shared across every call site instead of each one formatting it slightly
+ * differently. Takes any logger shaped like RunLogger.forVoucher()'s
+ * return value (vlog) or RunLogger itself (log), both of which already
+ * expose warn(step, message, detail). */
+export function logClaudeRetry(
+  logger: { warn: (step: string, message: string, detail?: Record<string, unknown>) => void },
+): NonNullable<Parameters<typeof callClaudeMessages>[0]["onRetry"]> {
+  return (info) => {
+    const reasonText =
+      info.reason === "timeout"
+        ? `Zeitüberschreitung nach ${CLAUDE_FETCH_TIMEOUT_MS / 1000}s`
+        : info.reason === "rate_limited"
+          ? "Rate-Limit (429)"
+          : info.reason === "server_error"
+            ? `Server-Fehler (${info.status})`
+            : "Netzwerkfehler";
+    logger.warn(
+      "claude",
+      `Claude-Anfrage wird wiederholt (Versuch ${info.attempt}/4) — ${reasonText}, warte ${Math.round(info.waitMs / 1000)}s`,
+      { attempt: info.attempt, reason: info.reason, waitMs: info.waitMs, status: info.status },
+    );
+  };
+}
+
 export async function callClaudeWithPdf(opts: {
   apiKey: string;
   model?: string;
@@ -225,12 +273,14 @@ export async function callClaudeWithPdf(opts: {
   prompt: string;
   pdfBase64: string;
   maxTokens?: number;
+  onRetry?: Parameters<typeof callClaudeMessages>[0]["onRetry"] | undefined;
 }): Promise<ClaudeExtractResult> {
   return callClaudeMessages({
     apiKey: opts.apiKey,
     model: opts.model,
     system: opts.system,
     maxTokens: opts.maxTokens,
+    onRetry: opts.onRetry,
     content: [
       {
         type: "document",
@@ -251,12 +301,14 @@ export async function callClaudeText(opts: {
   system: string | SystemBlock[];
   prompt: string;
   maxTokens?: number;
+  onRetry?: Parameters<typeof callClaudeMessages>[0]["onRetry"] | undefined;
 }): Promise<ClaudeExtractResult> {
   return callClaudeMessages({
     apiKey: opts.apiKey,
     model: opts.model,
     system: opts.system,
     maxTokens: opts.maxTokens,
+    onRetry: opts.onRetry,
     content: [{ type: "text", text: opts.prompt }],
   });
 }
