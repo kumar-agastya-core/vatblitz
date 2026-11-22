@@ -136,9 +136,8 @@ async function callClaudeMessages(opts: {
     await throttleClaude();
     const controller = new AbortController();
     const timeoutId = setTimeout(() => controller.abort(), CLAUDE_FETCH_TIMEOUT_MS);
-    let res: Response;
     try {
-      res = await fetch(ANTHROPIC_API_BASE, {
+      const res = await fetch(ANTHROPIC_API_BASE, {
         method: "POST",
         headers: {
           "x-api-key": opts.apiKey,
@@ -153,17 +152,89 @@ async function callClaudeMessages(opts: {
         }),
         signal: controller.signal,
       });
+
+      // Capture on every response, success or not — this is what makes the
+      // NEXT call's throttleClaude() pacing decision reflect Anthropic's
+      // actual current state instead of a guess.
+      captureRateLimitHeaders(res.headers);
+
+      if (res.status === 429 || res.status >= 500) {
+        if (attempt >= 3) {
+          const body = await res.text().catch(() => "");
+          throw new Error(`Claude API-Fehler ${res.status} nach 4 Versuchen: ${body.slice(0, 200)}`);
+        }
+        // Honor Retry-After when Anthropic sends one (same pattern already
+        // used for Lexware's 429 handling) — only fall back to the fixed
+        // escalating ladder when it doesn't.
+        const retryAfterHeader = Number(res.headers.get("retry-after"));
+        const waitMs =
+          Number.isFinite(retryAfterHeader) && retryAfterHeader > 0
+            ? retryAfterHeader * 1000
+            : wait;
+        opts.onRetry?.({
+          attempt: attempt + 1,
+          reason: res.status === 429 ? "rate_limited" : "server_error",
+          waitMs,
+          status: res.status,
+        });
+        await new Promise((resolve) => setTimeout(resolve, waitMs));
+        wait *= 1.5;
+        lastClaudeCallAt = Date.now();
+        continue;
+      }
+
+      if (!res.ok) {
+        const body = await res.text().catch(() => "");
+        throw new Error(`Claude API-Fehler ${res.status}: ${body.slice(0, 300)}`);
+      }
+
+      // res.json() still reads under the same AbortSignal/timeout window as
+      // the fetch itself — clearing the timer only after this resolves is
+      // what closes the gap below: fetch() resolves once HEADERS arrive, not
+      // once the body is fully read, so a response that stalls mid-body used
+      // to hang forever with the timer already cancelled and no AbortError
+      // ever thrown.
+      const data = (await res.json()) as {
+        content?: Array<{ type: string; text?: string }>;
+        usage?: {
+          input_tokens?: number;
+          output_tokens?: number;
+          cache_creation_input_tokens?: number;
+          cache_read_input_tokens?: number;
+        };
+      };
+      const text = data.content?.find((c) => c.type === "text")?.text ?? "";
+      const inputTokens = data.usage?.input_tokens ?? 0;
+      const outputTokens = data.usage?.output_tokens ?? 0;
+      const cacheCreationTokens = data.usage?.cache_creation_input_tokens ?? 0;
+      const cacheReadTokens = data.usage?.cache_read_input_tokens ?? 0;
+      return {
+        text,
+        tokensUsed: inputTokens + outputTokens,
+        inputTokens,
+        outputTokens,
+        cacheCreationTokens,
+        cacheReadTokens,
+      };
     } catch (e) {
       const timedOut = e instanceof Error && e.name === "AbortError";
       if (attempt >= 3) {
         throw new Error(
           timedOut
             ? `Claude-Anfrage nach ${CLAUDE_FETCH_TIMEOUT_MS / 1000}s ohne Antwort abgebrochen (4 Versuche)`
-            : `Claude-Anfrage fehlgeschlagen: ${e instanceof Error ? e.message : String(e)}`,
+            : e instanceof Error && e.message.startsWith("Claude API-Fehler")
+              ? e.message
+              : `Claude-Anfrage fehlgeschlagen: ${e instanceof Error ? e.message : String(e)}`,
         );
       }
-      // Same backoff-and-retry treatment as a 429/5xx below — a hang is
-      // just as transient/retryable as an overload response.
+      if (e instanceof Error && e.message.startsWith("Claude API-Fehler")) {
+        // Already handled/retried above (429/5xx) — reaching here only on
+        // the final non-retryable `!res.ok` branch, which is a hard failure.
+        throw e;
+      }
+      // Same backoff-and-retry treatment as a 429/5xx — a hang (whether
+      // during the fetch itself or while streaming the body) is just as
+      // transient/retryable as an overload response.
       opts.onRetry?.({
         attempt: attempt + 1,
         reason: timedOut ? "timeout" : "network_error",
@@ -176,64 +247,6 @@ async function callClaudeMessages(opts: {
     } finally {
       clearTimeout(timeoutId);
     }
-
-    // Capture on every response, success or not — this is what makes the
-    // NEXT call's throttleClaude() pacing decision reflect Anthropic's
-    // actual current state instead of a guess.
-    captureRateLimitHeaders(res.headers);
-
-    if (res.status === 429 || res.status >= 500) {
-      if (attempt >= 3) {
-        const body = await res.text().catch(() => "");
-        throw new Error(`Claude API-Fehler ${res.status} nach 4 Versuchen: ${body.slice(0, 200)}`);
-      }
-      // Honor Retry-After when Anthropic sends one (same pattern already
-      // used for Lexware's 429 handling) — only fall back to the fixed
-      // escalating ladder when it doesn't.
-      const retryAfterHeader = Number(res.headers.get("retry-after"));
-      const waitMs =
-        Number.isFinite(retryAfterHeader) && retryAfterHeader > 0
-          ? retryAfterHeader * 1000
-          : wait;
-      opts.onRetry?.({
-        attempt: attempt + 1,
-        reason: res.status === 429 ? "rate_limited" : "server_error",
-        waitMs,
-        status: res.status,
-      });
-      await new Promise((resolve) => setTimeout(resolve, waitMs));
-      wait *= 1.5;
-      lastClaudeCallAt = Date.now();
-      continue;
-    }
-
-    if (!res.ok) {
-      const body = await res.text().catch(() => "");
-      throw new Error(`Claude API-Fehler ${res.status}: ${body.slice(0, 300)}`);
-    }
-
-    const data = (await res.json()) as {
-      content?: Array<{ type: string; text?: string }>;
-      usage?: {
-        input_tokens?: number;
-        output_tokens?: number;
-        cache_creation_input_tokens?: number;
-        cache_read_input_tokens?: number;
-      };
-    };
-    const text = data.content?.find((c) => c.type === "text")?.text ?? "";
-    const inputTokens = data.usage?.input_tokens ?? 0;
-    const outputTokens = data.usage?.output_tokens ?? 0;
-    const cacheCreationTokens = data.usage?.cache_creation_input_tokens ?? 0;
-    const cacheReadTokens = data.usage?.cache_read_input_tokens ?? 0;
-    return {
-      text,
-      tokensUsed: inputTokens + outputTokens,
-      inputTokens,
-      outputTokens,
-      cacheCreationTokens,
-      cacheReadTokens,
-    };
   }
   throw new Error("Claude retry loop exhausted");
 }
