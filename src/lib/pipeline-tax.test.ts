@@ -95,18 +95,23 @@ describe("buildUpdatePayload", () => {
     expect(payload.totalTaxAmount).toBe(0);
   });
 
-  it("'Zu prüfen' fallback category keeps the real extracted tax rate and adds a remark", () => {
+  it("'Zu prüfen' fallback category forces rate=0/taxAmount=0 (Lexware's own hard constraint) but keeps the real rate visible in the remark", () => {
     const payload = buildUpdatePayload({
       inv: baseInvoice(),
       ...commonArgs,
       categoryId: ZU_PRUEFEN,
       categoryName: "Zu prüfen",
     });
-    // Only the CATEGORY is unclear here — the VAT rate read off the invoice
-    // is just as real as on any other booking and must not be zeroed out.
-    expect(payload.voucherItems[0]!.taxRatePercent).toBe(19);
-    expect(payload.voucherItems[0]!.taxAmount).toBeCloseTo(19, 2);
+    // Confirmed against the live Lexware API: a non-zero taxRatePercent on
+    // the "Zu prüfen" category 406s with invalid_taxrate_19 — this isn't a
+    // style choice, Lexware itself rejects the whole voucher for it. The
+    // real rate must still be visible to the human reviewer, just via the
+    // remark instead of the actual posted line.
+    expect(payload.voucherItems[0]!.taxRatePercent).toBe(0);
+    expect(payload.voucherItems[0]!.taxAmount).toBe(0);
     expect(payload.remark).toContain("Kategorie unbekannt");
+    expect(payload.remark).toContain("Tatsächlich erkannte Steuer");
+    expect(payload.remark).toContain("19%");
   });
 
   it("mixed-rate invoice (7%+19%) always books both rates as separate lines, same category by default", () => {
@@ -178,6 +183,25 @@ describe("buildUpdatePayload", () => {
       mathReason: "gross mismatch: items sum to €100.00 but invoice total is €119.00 (diff €19.00)",
     });
     expect(payload.voucherStatus).toBe("open");
+    expect(payload.remark).toContain("Bitte prüfen");
+  });
+
+  it("reconciles totalGrossAmount to the real line-item sum on a math mismatch, instead of 406ing at Lexware", () => {
+    // The pikantum-shaped case: extraction's totalGross (589.02, mismatched)
+    // disagrees with what the voucherItems actually sum to — Lexware's own
+    // PUT validates totalGrossAmount against that sum and rejects
+    // (invalid_total_amount) if they disagree, confirmed live.
+    const mismatched = baseInvoice({
+      totalGross: 589.02,
+      taxItems: [{ rate: 19, net: 486.57, tax: 92.45, gross: 579.02 }],
+    });
+    const payload = buildUpdatePayload({
+      inv: mismatched,
+      ...commonArgs,
+      mathOk: false,
+      mathReason: "gross mismatch: items sum to €579.02 but invoice total is €589.02 (diff €10.00)",
+    });
+    expect(payload.totalGrossAmount).toBeCloseTo(579.02, 2);
     expect(payload.remark).toContain("Bitte prüfen");
   });
 

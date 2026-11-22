@@ -389,25 +389,44 @@ export type LexwarePostingCategory = {
 export async function fetchLexwarePostingCategories(
   apiKey: string,
 ): Promise<LexwarePostingCategory[]> {
-  const payload = await lexwareFetch<
-    LexwareListResponse<{
-      id: string;
-      name: string;
-      type: string;
-      groupName?: string;
-      splitAllowed?: boolean;
-      contactRequired?: boolean;
-    }>
-  >(apiKey, "/posting-categories?size=250");
-
-  return extractContent(payload).items.map((c) => ({
-    id: c.id,
-    name: c.name,
-    type: c.type === "income" ? "income" : "outgo",
-    groupName: c.groupName ?? "Sonstige",
-    splitAllowed: Boolean(c.splitAllowed),
-    contactRequired: Boolean(c.contactRequired),
-  }));
+  // Single-page fetch used to silently drop every category past the first
+  // 250 — harmless for a small chart of accounts, but this real account has
+  // 292, so up to 42 categories (whichever land past page 1 in Lexware's
+  // own ordering) were invisible to every lookup that uses this function:
+  // live category-UUID resolve at booking time, the sync that populates
+  // the local posting_categories mirror, the Categories admin page. A
+  // category that's completely real and enabled would get reported as
+  // "nicht (mehr) in Lexware gefunden" and silently rerouted to Zu prüfen
+  // — not because it was deleted, just because this never asked for page 2.
+  const all: LexwarePostingCategory[] = [];
+  let page = 0;
+  const maxPages = 20; // hard stop against a runaway pagination bug, same pattern as fetchUncheckedVouchers
+  for (;;) {
+    const payload = await lexwareFetch<
+      LexwareListResponse<{
+        id: string;
+        name: string;
+        type: string;
+        groupName?: string;
+        splitAllowed?: boolean;
+        contactRequired?: boolean;
+      }>
+    >(apiKey, `/posting-categories?size=250&page=${page}`);
+    const { items, totalPages } = extractContent(payload);
+    for (const c of items) {
+      all.push({
+        id: c.id,
+        name: c.name,
+        type: c.type === "income" ? "income" : "outgo",
+        groupName: c.groupName ?? "Sonstige",
+        splitAllowed: Boolean(c.splitAllowed),
+        contactRequired: Boolean(c.contactRequired),
+      });
+    }
+    page += 1;
+    if (page >= totalPages || items.length === 0 || page >= maxPages) break;
+  }
+  return all;
 }
 
 /** Live-resolves a posting category's CURRENT UUID by name (case-

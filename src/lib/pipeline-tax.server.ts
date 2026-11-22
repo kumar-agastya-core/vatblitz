@@ -195,14 +195,25 @@ export function buildUpdatePayload(opts: {
   const unmappedSplitRates = new Set<number>();
 
   const is13b = categoryName.toLowerCase().includes("13b");
+  const isZuPruefen = categoryId === zuPruefenCategoryId;
 
   const items: VoucherPutPayload["voucherItems"] = [];
+  const realRatesSuppressed: string[] = [];
   let totalTaxCalc = 0;
 
   for (const item of inv.taxItems) {
+    // Prefer the invoice's own stated total over the per-item gross for the
+    // common single-rate case (rounding-robustness: the printed total is
+    // usually the more trustworthy of the two) — but ONLY when mathCheck
+    // already confirmed they actually agree. When mathOk is false they're
+    // known to disagree (this is exactly what mathCheck just caught), so
+    // trusting totalGross here would feed the mismatch straight into the
+    // line item instead of the remark — confirmed live: this is what sent
+    // the wrong amount to Lexware's totalGrossAmount reconciliation below.
     const amount =
       Math.round(
-        (inv.taxItems.length === 1 && inv.totalGross ? inv.totalGross : item.gross) * 100,
+        (mathOk && inv.taxItems.length === 1 && inv.totalGross ? inv.totalGross : item.gross) *
+          100,
       ) / 100;
     const rawRate = Number.isInteger(item.rate) ? item.rate : item.rate;
 
@@ -211,17 +222,21 @@ export function buildUpdatePayload(opts: {
     if (is13b) {
       rate = 19;
       taxAmt = 0;
+    } else if (isZuPruefen) {
+      // Confirmed against the real Lexware API (406 invalid_taxrate_19):
+      // the "Zu prüfen" category itself only accepts a 0% line — sending
+      // the real extracted rate here isn't a style choice, Lexware
+      // actively rejects the whole voucher for it. Rate=0/taxAmt=0 stays
+      // compulsory for this one bucket; the real numbers go in the remark
+      // below instead of being silently lost, which is what this used to
+      // get wrong in the other direction (forcing 0 with no trace of the
+      // real rate anywhere).
+      rate = 0;
+      taxAmt = 0;
+      if (rawRate !== 0 || item.tax !== 0) {
+        realRatesSuppressed.push(`${rawRate}% (Netto ${item.net.toFixed(2)}, USt ${item.tax.toFixed(2)})`);
+      }
     } else {
-      // "Zu prüfen" means the CATEGORY is unclear, not the tax rate — the
-      // rate was still read straight off the invoice and is just as
-      // trustworthy here as on any other booking. Previously this forced
-      // rate=0/taxAmt=0 for the whole "Zu prüfen" bucket, so every voucher
-      // that landed there (wrong category, failed live category resolve,
-      // low-confidence AI pick, …) showed up in Lexware as "keine Steuer"
-      // even when the invoice clearly showed e.g. 7%/19% — turning one
-      // review task (fix the category) into two (also re-figure the VAT
-      // from the source PDF by hand). Keep the real rate/amount regardless
-      // of which category bucket it ends up in.
       rate = rawRate;
       taxAmt =
         inv.taxType === "gross"
@@ -269,6 +284,20 @@ export function buildUpdatePayload(opts: {
       `"${categoryName}" erlaubt keine mehrzeiligen Belege, aber eine passende ${[...unmappedSplitRates].map((r) => `${r}%`).join("/")}-Kategorie wurde nicht gefunden — bitte Positionen manuell prüfen`,
     );
   }
+  if (realRatesSuppressed.length > 0) {
+    remarkParts.push(`Tatsächlich erkannte Steuer: ${realRatesSuppressed.join(", ")}`);
+  }
+
+  // Lexware's own PUT validates totalGrossAmount against the sum of
+  // voucherItems' own amounts and 406s (invalid_total_amount) on a
+  // mismatch — confirmed live. inv.totalGross is extraction's read of the
+  // invoice's PRINTED total, which can legitimately disagree with the sum
+  // of the (possibly imperfectly split) line items mathCheck already
+  // flagged as inconsistent. Using the real sum here is what lets a
+  // math-mismatched voucher still book (with the discrepancy visible in
+  // the remark) instead of hard-failing at Lexware for a reason the
+  // remark already explains.
+  const computedGrossTotal = Math.round(items.reduce((s, i) => s + i.amount, 0) * 100) / 100;
 
   const payload: VoucherPutPayload = {
     type: "purchaseinvoice",
@@ -276,7 +305,7 @@ export function buildUpdatePayload(opts: {
     // Always "gross" — "vatfree" rejects taxRatePercent=0 on this endpoint;
     // genuine §4 UStG exemptions also go through as gross + rate=0 + taxAmount=0.
     taxType: "gross",
-    totalGrossAmount: inv.totalGross,
+    totalGrossAmount: computedGrossTotal,
     totalTaxAmount: Math.round(totalTaxCalc * 100) / 100,
     voucherItems: items,
     contactId,
