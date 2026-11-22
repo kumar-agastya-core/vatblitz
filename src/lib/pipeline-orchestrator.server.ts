@@ -209,9 +209,20 @@ export function parseClaudeInvoice(json: ClaudeExtractedJson): InvoiceData {
     totalGross,
     totalTax,
     taxItems,
-    taxType: json.tax_type ?? "gross",
+    taxType: normalizeTaxType(json.tax_type),
     categorySuggestion: json.category_suggestion ?? null,
   };
+}
+
+/** Claude has been seen returning a tax_type outside the schema's three
+ * allowed values (e.g. "VAT" instead of gross/net/vatfree) despite the
+ * prompt/schema saying otherwise — self-heal the same way
+ * normalizeRatePercent does for a corrupted rate, rather than let a free-
+ * form string silently pick the wrong branch in buildUpdatePayload's tax
+ * math. "gross" is the safe default: every §13b/Zu-prüfen/normal path
+ * already treats it as the common case. */
+function normalizeTaxType(raw: string | undefined): InvoiceData["taxType"] {
+  return raw === "gross" || raw === "net" || raw === "vatfree" ? raw : "gross";
 }
 
 export type CategoryDecision = {

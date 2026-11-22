@@ -34,7 +34,7 @@ export type InvoiceData = {
   totalGross: number | null;
   totalTax: number | null;
   taxItems: TaxItem[];
-  taxType: string;
+  taxType: "gross" | "net" | "vatfree";
   categorySuggestion: string | null;
 };
 

@@ -43,4 +43,30 @@ describe("parseClaudeInvoice", () => {
     expect(inv.taxItems[0]!.rate).toBe(19);
     expect(inv.taxItems[0]!.categoryHint).toBe("deposit");
   });
+
+  it("carries each tax_item's description through for the categorize call's lineItems", () => {
+    const json: ClaudeExtractedJson = {
+      tax_items: [{ rate: 19, net: 100, tax: 19, gross: 119, description: "4x Bio Curryblätter" }],
+    };
+    const inv = parseClaudeInvoice(json);
+    expect(inv.taxItems[0]!.description).toBe("4x Bio Curryblätter");
+  });
+
+  it("self-heals an out-of-schema tax_type (e.g. 'VAT') to the safe default 'gross'", () => {
+    const json: ClaudeExtractedJson = {
+      tax_type: "VAT",
+      tax_items: [{ rate: 19, net: 32.9, tax: 6.25, gross: 39.15 }],
+    };
+    const inv = parseClaudeInvoice(json);
+    expect(inv.taxType).toBe("gross");
+  });
+
+  it("leaves a genuine tax_type value untouched", () => {
+    const json: ClaudeExtractedJson = {
+      tax_type: "vatfree",
+      tax_items: [{ rate: 0, net: 100, tax: 0, gross: 100 }],
+    };
+    const inv = parseClaudeInvoice(json);
+    expect(inv.taxType).toBe("vatfree");
+  });
 });
