@@ -279,6 +279,22 @@ export function buildUpdatePayload(opts: {
     });
   }
 
+  // Confirmed against the real Lexware API: a voucherItem with amount=0
+  // AND taxAmount=0 (an extraction artifact — e.g. Claude emitting a
+  // second tax_item for a rate the invoice doesn't actually carry a
+  // nonzero line for) 500s the whole PUT. The line contributes nothing
+  // either way, so it's dropped rather than sent — unless it's the only
+  // item, since a voucher always needs at least one line to book.
+  const droppedZeroItems = items.filter((i) => i.amount === 0 && i.taxAmount === 0);
+  const nonZeroItems = items.filter((i) => !(i.amount === 0 && i.taxAmount === 0));
+  const finalItems = nonZeroItems.length > 0 ? nonZeroItems : items;
+  if (finalItems !== items && droppedZeroItems.length > 0) {
+    remarkParts.push(
+      `${droppedZeroItems.length} Position(en) mit 0,00 € entfernt (Extraktions-Artefakt, keine Buchungsrelevanz)`,
+    );
+    totalTaxCalc = finalItems.reduce((s, i) => s + i.taxAmount, 0);
+  }
+
   if (unmappedSplitRates.size > 0) {
     remarkParts.push(
       `"${categoryName}" erlaubt keine mehrzeiligen Belege, aber eine passende ${[...unmappedSplitRates].map((r) => `${r}%`).join("/")}-Kategorie wurde nicht gefunden — bitte Positionen manuell prüfen`,
@@ -297,7 +313,8 @@ export function buildUpdatePayload(opts: {
   // math-mismatched voucher still book (with the discrepancy visible in
   // the remark) instead of hard-failing at Lexware for a reason the
   // remark already explains.
-  const computedGrossTotal = Math.round(items.reduce((s, i) => s + i.amount, 0) * 100) / 100;
+  const computedGrossTotal =
+    Math.round(finalItems.reduce((s, i) => s + i.amount, 0) * 100) / 100;
 
   const payload: VoucherPutPayload = {
     type: "purchaseinvoice",
@@ -307,7 +324,7 @@ export function buildUpdatePayload(opts: {
     taxType: "gross",
     totalGrossAmount: computedGrossTotal,
     totalTaxAmount: Math.round(totalTaxCalc * 100) / 100,
-    voucherItems: items,
+    voucherItems: finalItems,
     contactId,
     useCollectiveContact: false,
   };

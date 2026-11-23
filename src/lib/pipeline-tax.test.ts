@@ -205,6 +205,38 @@ describe("buildUpdatePayload", () => {
     expect(payload.remark).toContain("Bitte prüfen");
   });
 
+  it("drops a 0,00 € voucherItem (extraction artifact) instead of sending it to Lexware", () => {
+    // Confirmed against the real Lexware API: a voucherItem with
+    // amount=0 AND taxAmount=0 — e.g. Claude emitting a second tax_item
+    // for a rate the invoice doesn't actually carry a nonzero line for —
+    // 500s the whole PUT. The real line (19%, 579.02) still books fine on
+    // its own once the dead 7% line is dropped.
+    const withZeroLine = baseInvoice({
+      totalGross: 579.02,
+      totalTax: 92.45,
+      taxItems: [
+        { rate: 7, net: 0, tax: 0, gross: 0 },
+        { rate: 19, net: 486.57, tax: 92.45, gross: 579.02 },
+      ],
+    });
+    const payload = buildUpdatePayload({ inv: withZeroLine, ...commonArgs });
+    expect(payload.voucherItems).toHaveLength(1);
+    expect(payload.voucherItems[0]!.taxRatePercent).toBe(19);
+    expect(payload.voucherItems[0]!.amount).toBeCloseTo(579.02, 2);
+    expect(payload.totalGrossAmount).toBeCloseTo(579.02, 2);
+    expect(payload.remark).toContain("0,00 €");
+  });
+
+  it("keeps a single 0,00 € voucherItem rather than booking an empty voucher", () => {
+    const allZero = baseInvoice({
+      totalGross: 0,
+      totalTax: 0,
+      taxItems: [{ rate: 19, net: 0, tax: 0, gross: 0 }],
+    });
+    const payload = buildUpdatePayload({ inv: allZero, ...commonArgs });
+    expect(payload.voucherItems).toHaveLength(1);
+  });
+
   it("adds a credit-note remark without changing the voucher type (PUT can't change type)", () => {
     const payload = buildUpdatePayload({ inv: baseInvoice(), ...commonArgs, isCreditNote: true });
     expect(payload.type).toBe("purchaseinvoice");
