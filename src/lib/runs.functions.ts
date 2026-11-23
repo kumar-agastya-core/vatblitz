@@ -14,6 +14,7 @@ import {
   listRunItems as listRunItemsRows,
   listRunLogs as listRunLogsRows,
   listRuns as listRunsRows,
+  reapStaleRuns,
   updateRunItemCategoryFields,
   upsertVoucherReset,
   requestRunCancellation,
@@ -35,6 +36,12 @@ export const listRuns = createServerFn({ method: "GET" })
   )
   .handler(async ({ data, context }): Promise<RunWithClient[]> => {
     const { supabase } = context;
+    // Self-heals a "running" row whose backing process is actually dead
+    // (platform-killed, never reached its own catch block) — this query
+    // runs on every page load and every 5s poll while a run looks active,
+    // so a zombie run gets flipped to 'failed'/'cancelled' here almost as
+    // soon as it goes stale, without waiting for the next cron tick.
+    await reapStaleRuns(supabase, { clientId: data.clientId }).catch(() => {});
     const [runsRes, clientsRes] = await Promise.all([
       listRunsRows(supabase, data),
       listClientsIdName(supabase),

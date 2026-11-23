@@ -3,7 +3,7 @@ import { createFileRoute } from "@tanstack/react-router";
 import { authenticateCronRequest } from "@/integrations/supabase/cron-auth";
 import { supabaseAdmin } from "@/integrations/supabase/client.server";
 import { listDueClients, updateClientNextRunAt } from "@/lib/data/clients";
-import { listRunningClientIds, insertRun } from "@/lib/data/runs";
+import { listRunningClientIds, insertRun, reapStaleRuns } from "@/lib/data/runs";
 import { runPipelineForClient } from "@/lib/pipeline-orchestrator.server";
 
 /** Next run time from an automation_schedule value, in the client's own
@@ -41,6 +41,10 @@ export const Route = createFileRoute("/api/cron/dispatch-runs")({
         if (unauthorized) return unauthorized;
 
         const nowIso = new Date().toISOString();
+        // Global sweep: flips any "running" row whose process is actually
+        // dead to 'failed'/'cancelled', for clients whose page nobody has
+        // open right now (listRuns's own reap only covers a visited page).
+        await reapStaleRuns(supabaseAdmin).catch(() => {});
         const [{ data: due, error: dueErr }, { data: running, error: runningErr }] =
           await Promise.all([
             listDueClients(supabaseAdmin, nowIso),

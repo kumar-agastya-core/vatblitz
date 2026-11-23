@@ -78,6 +78,74 @@ export async function listRunningClientIds(supabase: DB, staleAfterMinutes = 15)
     .gte("started_at", cutoff);
 }
 
+/** Watchdog for a "running" row whose backing process is actually dead —
+ * a platform-killed/crashed request never gets a chance to run its own
+ * catch block, so `status` just stays 'running' forever and the UI's
+ * "Taking unusually long" banner (client-side, derived purely from log
+ * timestamps) climbs indefinitely with nothing server-side ever
+ * resolving it. `listRunningClientIds`'s 15-min cutoff only stops a
+ * SECOND run from starting — it never touches the stuck row itself.
+ *
+ * Staleness is measured from the run's last LOG activity (not
+ * `started_at`), since a legitimate multi-batch run can genuinely take a
+ * while — logs land continuously throughout real processing, so no new
+ * log row for `staleAfterMinutes` is a reliable "nothing is actually
+ * happening anymore" signal. 20 minutes is comfortably above the Claude
+ * retry ladder's worst case (~11 min across 4 attempts, see
+ * CLAUDE_FETCH_TIMEOUT_MS in anthropic.server.ts) plus margin for a slow
+ * Lexware call, so it won't fire on a run that's merely in a long retry. */
+export async function reapStaleRuns(
+  supabase: DB,
+  opts: { clientId?: string | undefined; staleAfterMinutes?: number } = {},
+) {
+  const staleAfterMinutes = opts.staleAfterMinutes ?? 20;
+  let query = supabase
+    .from("pipeline_runs")
+    .select("id, client_id, started_at, cancel_requested")
+    .eq("status", "running");
+  if (opts.clientId) query = query.eq("client_id", opts.clientId);
+  const { data: runningRows, error } = await query;
+  if (error || !runningRows || runningRows.length === 0) return { reaped: 0 };
+
+  const cutoffMs = Date.now() - staleAfterMinutes * 60 * 1000;
+  let reaped = 0;
+  for (const run of runningRows) {
+    const { data: lastLog } = await supabase
+      .from("pipeline_run_logs")
+      .select("seq, created_at")
+      .eq("run_id", run.id)
+      .order("seq", { ascending: false })
+      .limit(1)
+      .maybeSingle();
+    const lastActivityIso = lastLog?.created_at ?? run.started_at;
+    if (new Date(lastActivityIso).getTime() > cutoffMs) continue; // still fresh
+
+    const finalStatus = run.cancel_requested ? "cancelled" : "failed";
+    const { error: updateErr } = await supabase
+      .from("pipeline_runs")
+      .update({ status: finalStatus, finished_at: new Date().toISOString() })
+      .eq("id", run.id)
+      .eq("status", "running"); // idempotency guard against a concurrent reap
+    if (updateErr) continue;
+
+    await supabase.from("pipeline_run_logs").insert({
+      run_id: run.id,
+      client_id: run.client_id,
+      seq: (lastLog?.seq ?? -1) + 1,
+      level: "error",
+      step: "system",
+      voucher_id: null,
+      message:
+        finalStatus === "cancelled"
+          ? `Lauf automatisch als "abgebrochen" markiert — seit über ${staleAfterMinutes} Minuten keine Aktivität (Stopp-Anfrage war gesetzt, aber der Prozess hat nie reagiert, vermutlich serverseitig beendet).`
+          : `Lauf automatisch als "fehlgeschlagen" markiert — seit über ${staleAfterMinutes} Minuten keine Aktivität (Prozess vermutlich serverseitig abgebrochen, ohne den Lauf-Status zu aktualisieren).`,
+      detail: null,
+    });
+    reaped += 1;
+  }
+  return { reaped };
+}
+
 /** The kill switch — sets a cooperative flag on a running row. Scoped to
  * status='running' so this can never resurrect an already-finished run.
  * Checked once per voucher inside runPipelineForClient's loop; it cannot
