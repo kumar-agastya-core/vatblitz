@@ -15,8 +15,20 @@ const ANTHROPIC_VERSION = "2023-06-01";
 // stall, provider never responding) froze the entire run forever — nothing
 // downstream (the 429/5xx retry loop below, the per-voucher loop, the cron
 // dispatcher) can recover from a fetch() that simply never resolves. This
-// converts silence past 90s into a normal, already-handled failure instead.
-const CLAUDE_FETCH_TIMEOUT_MS = 90_000;
+// converts silence past the timeout into a normal, already-handled failure
+// instead.
+//
+// Kept well under Cloudflare's ~100s edge-to-origin connection limit —
+// confirmed live that a 90s per-attempt timeout sits too close to that
+// ceiling: the platform can kill the whole request (isolate and all,
+// including any pending in-process setTimeout) before the app's own 90s
+// timer ever gets a chance to fire, so NOTHING gets logged, not even the
+// retry/error path that's supposed to make a hang visible. 20s/attempt with
+// a short backoff keeps the full 3-attempt ladder's worst case (see
+// `attempt < 3` below) comfortably under that ceiling, so a hang always
+// produces at least one logged retry before the platform could ever cut
+// the connection.
+const CLAUDE_FETCH_TIMEOUT_MS = 20_000;
 
 export const DEFAULT_CLAUDE_MODEL = "claude-haiku-4-5-20251001";
 
@@ -130,9 +142,15 @@ async function callClaudeMessages(opts: {
     | undefined;
 }): Promise<ClaudeExtractResult> {
   const model = opts.model ?? DEFAULT_CLAUDE_MODEL;
-  let wait = 60_000;
+  // Short initial backoff, same ceiling-margin reasoning as
+  // CLAUDE_FETCH_TIMEOUT_MS above — the old 60s start meant even a single
+  // retry's wait alone could exceed Cloudflare's ~100s connection limit.
+  let wait = 3_000;
 
-  for (let attempt = 0; attempt < 4; attempt++) {
+  // 3 attempts, not 4 — worst case is now 3×20s (timeouts) + 3s + 4.5s
+  // (backoffs) ≈ 67.5s, comfortably under the platform ceiling instead of
+  // flirting with it.
+  for (let attempt = 0; attempt < 3; attempt++) {
     await throttleClaude();
     const controller = new AbortController();
     let timeoutId: ReturnType<typeof setTimeout> | undefined;
@@ -179,9 +197,9 @@ async function callClaudeMessages(opts: {
       captureRateLimitHeaders(res.headers);
 
       if (res.status === 429 || res.status >= 500) {
-        if (attempt >= 3) {
+        if (attempt >= 2) {
           const body = await res.text().catch(() => "");
-          throw new Error(`Claude API-Fehler ${res.status} nach 4 Versuchen: ${body.slice(0, 200)}`);
+          throw new Error(`Claude API-Fehler ${res.status} nach 3 Versuchen: ${body.slice(0, 200)}`);
         }
         // Honor Retry-After when Anthropic sends one (same pattern already
         // used for Lexware's 429 handling) — only fall back to the fixed
@@ -236,10 +254,10 @@ async function callClaudeMessages(opts: {
       };
     } catch (e) {
       const timedOut = e instanceof Error && e.name === "AbortError";
-      if (attempt >= 3) {
+      if (attempt >= 2) {
         throw new Error(
           timedOut
-            ? `Claude-Anfrage nach ${CLAUDE_FETCH_TIMEOUT_MS / 1000}s ohne Antwort abgebrochen (4 Versuche)`
+            ? `Claude-Anfrage nach ${CLAUDE_FETCH_TIMEOUT_MS / 1000}s ohne Antwort abgebrochen (3 Versuche)`
             : e instanceof Error && e.message.startsWith("Claude API-Fehler")
               ? e.message
               : `Claude-Anfrage fehlgeschlagen: ${e instanceof Error ? e.message : String(e)}`,
