@@ -135,23 +135,43 @@ async function callClaudeMessages(opts: {
   for (let attempt = 0; attempt < 4; attempt++) {
     await throttleClaude();
     const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), CLAUDE_FETCH_TIMEOUT_MS);
+    let timeoutId: ReturnType<typeof setTimeout> | undefined;
+    // Racing an independent timer instead of relying solely on
+    // controller.abort() actually interrupting the fetch — confirmed live
+    // that it doesn't always: the same voucher's PDF-extraction call hung
+    // past 90s on every run with controller.signal wired in, no AbortError
+    // ever thrown, no retry logged (some runtimes don't reliably cancel a
+    // connection stalled before/during the handshake). This guarantees the
+    // attempt moves on after CLAUDE_FETCH_TIMEOUT_MS regardless of whether
+    // the underlying fetch implementation honors the abort signal; .abort()
+    // is still called too, as best-effort cleanup.
+    const timeoutPromise = new Promise<never>((_, reject) => {
+      timeoutId = setTimeout(() => {
+        controller.abort();
+        const err = new Error(`Claude-Anfrage ohne Antwort nach ${CLAUDE_FETCH_TIMEOUT_MS / 1000}s`);
+        err.name = "AbortError";
+        reject(err);
+      }, CLAUDE_FETCH_TIMEOUT_MS);
+    });
     try {
-      const res = await fetch(ANTHROPIC_API_BASE, {
-        method: "POST",
-        headers: {
-          "x-api-key": opts.apiKey,
-          "anthropic-version": ANTHROPIC_VERSION,
-          "content-type": "application/json",
-        },
-        body: JSON.stringify({
-          model,
-          max_tokens: opts.maxTokens ?? 1400,
-          system: opts.system,
-          messages: [{ role: "user", content: opts.content }],
+      const res = await Promise.race([
+        fetch(ANTHROPIC_API_BASE, {
+          method: "POST",
+          headers: {
+            "x-api-key": opts.apiKey,
+            "anthropic-version": ANTHROPIC_VERSION,
+            "content-type": "application/json",
+          },
+          body: JSON.stringify({
+            model,
+            max_tokens: opts.maxTokens ?? 1400,
+            system: opts.system,
+            messages: [{ role: "user", content: opts.content }],
+          }),
+          signal: controller.signal,
         }),
-        signal: controller.signal,
-      });
+        timeoutPromise,
+      ]);
 
       // Capture on every response, success or not — this is what makes the
       // NEXT call's throttleClaude() pacing decision reflect Anthropic's
@@ -188,13 +208,11 @@ async function callClaudeMessages(opts: {
         throw new Error(`Claude API-Fehler ${res.status}: ${body.slice(0, 300)}`);
       }
 
-      // res.json() still reads under the same AbortSignal/timeout window as
-      // the fetch itself — clearing the timer only after this resolves is
-      // what closes the gap below: fetch() resolves once HEADERS arrive, not
-      // once the body is fully read, so a response that stalls mid-body used
-      // to hang forever with the timer already cancelled and no AbortError
-      // ever thrown.
-      const data = (await res.json()) as {
+      // res.json() races the SAME timeoutPromise — fetch() resolves once
+      // HEADERS arrive, not once the body is fully read, so a response that
+      // stalls mid-body needs the same independent-timer protection as the
+      // fetch call itself.
+      const data = (await Promise.race([res.json(), timeoutPromise])) as {
         content?: Array<{ type: string; text?: string }>;
         usage?: {
           input_tokens?: number;
