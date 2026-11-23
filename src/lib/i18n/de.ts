@@ -1090,6 +1090,7 @@ export const de = {
       completed: "Abgeschlossen",
       completed_with_errors: "Abgeschlossen mit Fehlern",
       failed: "Fehlgeschlagen",
+      cancelled: "Abgebrochen",
     },
     outcome: {
       booked: "Gebucht",

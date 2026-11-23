@@ -1085,6 +1085,7 @@ export const en: Dictionary = {
       completed: "Completed",
       completed_with_errors: "Completed with errors",
       failed: "Failed",
+      cancelled: "Cancelled",
     },
     outcome: {
       booked: "Booked",
