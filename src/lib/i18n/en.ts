@@ -187,6 +187,8 @@ export const en: Dictionary = {
       "Scans every pending voucher for vendor identity only — no categorization, no booking, no duplicate check. New vendors land in Approvals; already-known ones are just skipped.",
     stopRun: "Stop run",
     runCancelling: "Stopping…",
+    backToClients: "All clients",
+    switchClient: "Switch client",
     pendingVouchers: {
       label: "Bills pending",
       unavailable: "Bills: unavailable",

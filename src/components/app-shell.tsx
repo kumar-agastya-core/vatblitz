@@ -1,22 +1,30 @@
-import { useQueryClient } from "@tanstack/react-query";
-import { Link, useNavigate } from "@tanstack/react-router";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { Link, useMatches, useNavigate, useSearch } from "@tanstack/react-router";
+import { useServerFn } from "@tanstack/react-start";
 import {
   AlertTriangle,
+  ArrowLeft,
   BarChart3,
   BookOpenCheck,
   Building2,
+  CheckSquare,
   ChevronsLeft,
   ChevronsRight,
+  ChevronsUpDown,
   History,
   KeyRound,
   LayoutDashboard,
   LogOut,
   Menu,
   PlayCircle,
+  Receipt,
   ScrollText,
   Search,
   Settings,
+  StickyNote,
   Tags,
+  Terminal,
+  Users,
 } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
 
@@ -33,9 +41,25 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { Sheet, SheetContent, SheetTrigger } from "@/components/ui/sheet";
 import { supabase } from "@/integrations/supabase/client";
+import { listClients } from "@/lib/clients.functions";
 import { APP_NAME } from "@/lib/constants";
 import { useT } from "@/lib/i18n/use-translation";
 import { cn } from "@/lib/utils";
+
+// Tabs on the client-detail page (clients.$id.tsx), reused here as a
+// client-scoped sidebar so a selected client behaves like a workspace
+// (Stripe/Linear/Vercel-style) instead of a single page with in-content
+// tabs — the sidebar IS the nav once a client is selected.
+const WORKSPACE_TABS = [
+  { tab: "settings", labelKey: "clientDetail.tabs.settings", icon: LayoutDashboard },
+  { tab: "runs", labelKey: "clientDetail.tabs.runs", icon: PlayCircle },
+  { tab: "review", labelKey: "clientDetail.tabs.review", icon: CheckSquare },
+  { tab: "debug", labelKey: "clientDetail.tabs.debug", icon: Terminal },
+  { tab: "contacts", labelKey: "clientDetail.tabs.contacts", icon: Users },
+  { tab: "categories", labelKey: "clientDetail.tabs.categories", icon: Tags },
+  { tab: "invoices", labelKey: "clientDetail.tabs.invoices", icon: Receipt },
+  { tab: "notes", labelKey: "clientDetail.tabs.notes", icon: StickyNote },
+] as const;
 
 // Grouped under small uppercase section labels (reference: Katalyst admin
 // template) instead of one flat list — reads faster once there are 10 items.
@@ -112,6 +136,117 @@ function NavLinks({
   );
 }
 
+function WorkspaceNavLinks({
+  clientId,
+  clientName,
+  onNavigate,
+  collapsed,
+}: {
+  clientId: string;
+  clientName: string;
+  onNavigate?: () => void;
+  collapsed?: boolean;
+}) {
+  const { t } = useT();
+  const search = useSearch({ strict: false }) as { tab?: string };
+  const activeTab = search.tab ?? "settings";
+
+  const fetchClients = useServerFn(listClients);
+  const { data: clients } = useQuery({
+    queryKey: ["clients"],
+    queryFn: () => fetchClients(),
+  });
+
+  return (
+    <nav className="flex flex-col gap-3 px-3">
+      <Link
+        to="/clients"
+        onClick={onNavigate}
+        className={cn(
+          "flex items-center gap-2 rounded-lg px-3 py-1.5 text-xs font-medium text-sidebar-foreground/60 transition-colors hover:bg-sidebar-accent/60 hover:text-sidebar-foreground",
+          collapsed && "justify-center px-0",
+        )}
+        title={collapsed ? t("clientDetail.backToClients") : undefined}
+      >
+        <ArrowLeft className="h-3.5 w-3.5 shrink-0" />
+        {!collapsed ? t("clientDetail.backToClients") : null}
+      </Link>
+
+      {/* Client switcher — the workspace-picker pattern (Stripe/Linear/
+       * Vercel): pick a different client without leaving the workspace
+       * context, instead of going back to the list each time. */}
+      <DropdownMenu>
+        <DropdownMenuTrigger asChild>
+          <button
+            type="button"
+            title={collapsed ? clientName : undefined}
+            className={cn(
+              "flex items-center gap-2 rounded-lg border border-sidebar-border bg-sidebar-accent/40 px-3 py-2 text-left text-sm font-semibold text-sidebar-foreground transition-colors hover:bg-sidebar-accent/70",
+              collapsed && "justify-center px-0",
+            )}
+          >
+            <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md bg-primary/15 text-[11px] font-bold text-primary">
+              {clientName.slice(0, 2).toUpperCase()}
+            </span>
+            {!collapsed ? (
+              <>
+                <span className="min-w-0 flex-1 truncate">{clientName}</span>
+                <ChevronsUpDown className="h-3.5 w-3.5 shrink-0 text-sidebar-foreground/40" />
+              </>
+            ) : null}
+          </button>
+        </DropdownMenuTrigger>
+        <DropdownMenuContent align="start" className="w-64">
+          <DropdownMenuLabel>{t("clientDetail.switchClient")}</DropdownMenuLabel>
+          <DropdownMenuSeparator />
+          {(clients ?? []).map((c) => (
+            <DropdownMenuItem key={c.id} asChild>
+              <Link
+                to="/clients/$id"
+                params={{ id: c.id }}
+                search={{ tab: activeTab }}
+                onClick={onNavigate}
+                className="flex items-center gap-2"
+              >
+                <span
+                  className={cn(
+                    "h-1.5 w-1.5 shrink-0 rounded-full",
+                    c.id === clientId ? "bg-primary" : "bg-transparent",
+                  )}
+                />
+                <span className="truncate">{c.name}</span>
+              </Link>
+            </DropdownMenuItem>
+          ))}
+        </DropdownMenuContent>
+      </DropdownMenu>
+
+      <div className="flex flex-col gap-0.5">
+        {WORKSPACE_TABS.map((item) => (
+          <Link
+            key={item.tab}
+            to="/clients/$id"
+            params={{ id: clientId }}
+            search={{ tab: item.tab }}
+            onClick={onNavigate}
+            title={collapsed ? t(item.labelKey) : undefined}
+            className={cn(
+              "flex items-center gap-3 rounded-lg px-3 py-2 text-sm transition-all duration-150 hover:translate-x-0.5 hover:bg-sidebar-accent/60",
+              activeTab === item.tab
+                ? "bg-sidebar-accent font-medium text-sidebar-accent-foreground"
+                : "text-sidebar-foreground/75",
+              collapsed && "justify-center px-0",
+            )}
+          >
+            <item.icon className="h-4 w-4 shrink-0" />
+            {!collapsed ? t(item.labelKey) : null}
+          </Link>
+        ))}
+      </div>
+    </nav>
+  );
+}
+
 function SidebarBrand({ collapsed }: { collapsed?: boolean }) {
   return (
     <Link
@@ -137,6 +272,26 @@ export function AppShell({ children }: { children: ReactNode }) {
   const [email, setEmail] = useState<string | null>(null);
   const [mobileOpen, setMobileOpen] = useState(false);
   const [collapsed, setCollapsed] = useState(false);
+
+  // Being under /clients/$id (or a nested child route of it, e.g. the
+  // Pipeline Lab) switches the whole sidebar into workspace mode — the
+  // selected client's own sections replace the global nav, the way
+  // Stripe/Linear/Vercel scope their sidebar to the active
+  // account/workspace instead of keeping one flat global menu everywhere.
+  const matches = useMatches();
+  const clientMatch = matches.find(
+    (m) => m.routeId.startsWith("/_authenticated/clients/$id") && "id" in m.params,
+  );
+  const activeClientId = (clientMatch?.params as { id?: string } | undefined)?.id;
+
+  const fetchClientsForShell = useServerFn(listClients);
+  const { data: shellClients } = useQuery({
+    queryKey: ["clients"],
+    queryFn: () => fetchClientsForShell(),
+    enabled: Boolean(activeClientId),
+  });
+  const activeClientName =
+    shellClients?.find((c) => c.id === activeClientId)?.name ?? "…";
 
   useEffect(() => {
     void supabase.auth.getUser().then(({ data }) => {
@@ -194,7 +349,15 @@ export function AppShell({ children }: { children: ReactNode }) {
           ) : null}
         </div>
         <div className="flex-1 overflow-y-auto py-2">
-          <NavLinks collapsed={collapsed} />
+          {activeClientId ? (
+            <WorkspaceNavLinks
+              clientId={activeClientId}
+              clientName={activeClientName}
+              collapsed={collapsed}
+            />
+          ) : (
+            <NavLinks collapsed={collapsed} />
+          )}
         </div>
         {collapsed ? (
           <div className="flex justify-center border-t border-sidebar-border py-2">
@@ -231,7 +394,15 @@ export function AppShell({ children }: { children: ReactNode }) {
             <SheetContent side="left" className="w-64 bg-sidebar p-0">
               <SidebarBrand />
               <div className="py-2">
-                <NavLinks onNavigate={() => setMobileOpen(false)} />
+                {activeClientId ? (
+                  <WorkspaceNavLinks
+                    clientId={activeClientId}
+                    clientName={activeClientName}
+                    onNavigate={() => setMobileOpen(false)}
+                  />
+                ) : (
+                  <NavLinks onNavigate={() => setMobileOpen(false)} />
+                )}
               </div>
             </SheetContent>
           </Sheet>

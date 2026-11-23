@@ -187,6 +187,8 @@ export const de = {
       "Prüft jeden offenen Beleg nur auf Lieferanten-Identität — keine Kategorisierung, keine Buchung, keine Duplikatsprüfung. Neue Lieferanten landen in Freigaben; bekannte werden einfach übersprungen.",
     stopRun: "Lauf stoppen",
     runCancelling: "Wird gestoppt…",
+    backToClients: "Alle Mandanten",
+    switchClient: "Mandant wechseln",
     pendingVouchers: {
       label: "Belege ausstehend",
       unavailable: "Belege: nicht verfügbar",

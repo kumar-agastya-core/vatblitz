@@ -13,6 +13,7 @@ import {
 } from "lucide-react";
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
+import { z } from "zod";
 
 import { EmptyState, PageHeader } from "@/components/page-header";
 import { RunDebugLog, RunLiveProgress } from "@/components/run-debug-log";
@@ -115,7 +116,15 @@ import { getPendingVoucherCount } from "@/lib/voucher-count.functions";
 import { listClaudeModels } from "@/lib/ai-models.functions";
 import { runHistoryBootstrapBatch } from "@/lib/history-bootstrap.functions";
 
+// The active tab lives in the URL (?tab=runs) instead of only in local
+// state — this is what lets the AppShell's workspace-scoped sidebar nav
+// (added for the Katalyst-style reorg) deep-link straight to a client's
+// Runs/Debug/Approvals/etc. section as a real, shareable/bookmarkable URL
+// instead of always landing on the default tab.
+const clientDetailSearchSchema = z.object({ tab: z.string().optional() });
+
 export const Route = createFileRoute("/_authenticated/clients/$id")({
+  validateSearch: clientDetailSearchSchema,
   head: () => ({
     meta: [
       { title: `Mandant — ${APP_NAME}` },
@@ -136,7 +145,11 @@ export const Route = createFileRoute("/_authenticated/clients/$id")({
 function ClientDetailPage() {
   const { t } = useT();
   const { id } = Route.useParams();
+  const search = Route.useSearch();
+  const activeTab = search.tab ?? "settings";
   const navigate = useNavigate();
+  const setActiveTab = (tab: string) =>
+    navigate({ to: "/clients/$id", params: { id }, search: { tab }, replace: true });
   const queryClient = useQueryClient();
   // clients.$id.lab.tsx nests under this route in the router tree (same
   // "clients.$id." filename prefix), so without this bailout its content
@@ -943,7 +956,7 @@ function ClientDetailPage() {
         </div>
       )}
 
-      <Tabs defaultValue="settings">
+      <Tabs value={activeTab} onValueChange={setActiveTab}>
         <TabsList>
           <TabsTrigger value="settings">{t("clientDetail.tabs.settings")}</TabsTrigger>
           <TabsTrigger value="categories">
