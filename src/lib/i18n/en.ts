@@ -45,6 +45,12 @@ export const en: Dictionary = {
     settings: "Settings",
     sidebarFooter: "Lexware bookkeeping automation",
     openMenu: "Open menu",
+    groupOverview: "Overview",
+    groupAutomation: "Automation",
+    groupAdmin: "Administration",
+    searchPlaceholder: "Search or type a command…",
+    collapseSidebar: "Collapse sidebar",
+    expandSidebar: "Expand sidebar",
   },
   appShell: {
     adminFallback: "Admin",
@@ -114,6 +120,8 @@ export const en: Dictionary = {
   dashboard: {
     title: "Dashboard",
     description: "Today's booking runs and open tasks",
+    heroGreeting: "Welcome back",
+    heroCta: "View clients",
     meta: {
       title: "Dashboard",
       description: "Overview of clients, booking runs, and exceptions.",

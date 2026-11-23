@@ -76,16 +76,16 @@ function KpiCard({
   tone: keyof typeof KPI_TONES;
 }) {
   return (
-    <Card>
+    <Card className="card-interactive">
       <CardContent className="flex items-center gap-5 p-6">
         <div
-          className={`flex h-[46px] w-[46px] shrink-0 items-center justify-center rounded-[10px] ${KPI_TONES[tone]}`}
+          className={`flex h-12 w-12 shrink-0 items-center justify-center rounded-xl ${KPI_TONES[tone]}`}
         >
           <Icon className="h-5 w-5" />
         </div>
         <div className="min-w-0">
           <p className="text-sm text-muted-foreground">{title}</p>
-          <p className="mt-1 text-xl font-bold">{value}</p>
+          <p className="mt-1 text-2xl font-bold tracking-tight">{value}</p>
           {sub ? <p className="mt-1 text-xs text-muted-foreground">{sub}</p> : null}
         </div>
       </CardContent>
@@ -127,6 +127,22 @@ function DashboardPage() {
     <div>
       <PageHeader title={t("dashboard.title")} description={t("dashboard.description")} />
 
+      <div className="mb-6 flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-border bg-gradient-to-br from-primary/10 via-accent/40 to-transparent p-6">
+        <div>
+          <p className="text-lg font-bold tracking-tight">{t("dashboard.heroGreeting")}</p>
+          <p className="mt-1 text-sm text-muted-foreground">
+            {APP_NAME} · {data.activeClients}/{data.totalClients} {t("dashboard.kpi.activeClientsSub")}
+          </p>
+        </div>
+        <Link
+          to="/clients"
+          className="inline-flex items-center gap-2 rounded-lg bg-primary px-4 py-2 text-sm font-medium text-primary-foreground transition-transform duration-150 hover:scale-[1.03] hover:shadow-md"
+        >
+          <Building2 className="h-4 w-4" />
+          {t("dashboard.heroCta")}
+        </Link>
+      </div>
+
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
         <KpiCard
           title={t("dashboard.kpi.activeClients")}
@@ -163,7 +179,7 @@ function DashboardPage() {
       </div>
 
       <div className="mt-6 grid gap-4 lg:grid-cols-2">
-        <Card>
+        <Card className="card-interactive">
           <CardHeader>
             <CardTitle className="text-base">{t("dashboard.trendChartTitle")}</CardTitle>
           </CardHeader>
@@ -198,7 +214,7 @@ function DashboardPage() {
           </CardContent>
         </Card>
 
-        <Card>
+        <Card className="card-interactive">
           <CardHeader>
             <CardTitle className="text-base">{t("dashboard.byClientChartTitle")}</CardTitle>
           </CardHeader>
@@ -254,7 +270,7 @@ function DashboardPage() {
             description={t("dashboard.overviewEmptyDescription")}
           />
         ) : (
-          <Card>
+          <Card className="card-interactive">
             <Table>
               <TableHeader>
                 <TableRow>
@@ -315,7 +331,7 @@ function DashboardPage() {
                 key={`${item.clientId}-${idx}`}
                 to="/clients/$id"
                 params={{ id: item.clientId }}
-                className="flex items-center gap-3 rounded-lg border border-border bg-card px-4 py-3 transition-colors hover:bg-accent"
+                className="flex items-center gap-3 rounded-lg border border-border bg-card px-4 py-3 transition-all duration-150 hover:translate-x-0.5 hover:bg-accent hover:shadow-sm"
               >
                 {item.kind === "failed_run" ? (
                   <PlayCircle className="h-4 w-4 text-red-500" />

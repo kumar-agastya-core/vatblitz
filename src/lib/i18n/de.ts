@@ -43,6 +43,12 @@ export const de = {
     settings: "Einstellungen",
     sidebarFooter: "Lexware Buchhaltungs-Automatisierung",
     openMenu: "Menü öffnen",
+    groupOverview: "Übersicht",
+    groupAutomation: "Automatisierung",
+    groupAdmin: "Verwaltung",
+    searchPlaceholder: "Suchen oder Befehl eingeben…",
+    collapseSidebar: "Seitenleiste einklappen",
+    expandSidebar: "Seitenleiste ausklappen",
   },
   appShell: {
     adminFallback: "Admin",
@@ -112,6 +118,8 @@ export const de = {
   dashboard: {
     title: "Dashboard",
     description: "Heutige Buchungsläufe und offene Aufgaben",
+    heroGreeting: "Willkommen zurück",
+    heroCta: "Mandanten ansehen",
     meta: {
       title: "Dashboard",
       description: "Überblick über Mandanten, Buchungsläufe und Ausnahmen.",

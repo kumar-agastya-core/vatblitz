@@ -65,6 +65,7 @@
   --color-orange: var(--orange);
   --font-sans: "Plus Jakarta Sans", ui-sans-serif, system-ui, sans-serif;
   --shadow-card: 0px 5px 20px rgba(0, 0, 0, 0.06);
+  --shadow-card-hover: 0px 12px 28px rgba(0, 0, 0, 0.1);
 }
 
 /*
@@ -170,5 +171,32 @@
 @layer utilities {
   .shadow-plain {
     box-shadow: var(--shadow-card);
+  }
+
+  /* Katalyst-reference motion: cards lift slightly and deepen their shadow
+   * on hover instead of sitting static — applied per-card, not globally, so
+   * non-interactive surfaces (e.g. a table wrapper) aren't affected. */
+  .card-interactive {
+    transition:
+      transform 180ms ease,
+      box-shadow 180ms ease,
+      border-color 180ms ease;
+  }
+  .card-interactive:hover {
+    transform: translateY(-2px);
+    box-shadow: var(--shadow-card-hover);
+  }
+
+  /* Small pill used for KPI trend deltas (↗ +12 / ↘ -3), success/destructive
+   * toned — mirrors the reference template's stat-card trend chip. */
+  .trend-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.25rem;
+    border-radius: 9999px;
+    padding: 0.125rem 0.5rem;
+    font-size: 0.6875rem;
+    font-weight: 600;
+    line-height: 1.4;
   }
 }
