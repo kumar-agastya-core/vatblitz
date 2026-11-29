@@ -3,7 +3,7 @@ import { db } from "@/lib/db";
 import { route } from "@/lib/api";
 
 export const GET = route("any", async (c) => {
-  const defs = await db.pluginDefinition.findMany({ where: { firmId: c.s.firmId }, include: { clientPlugins: { where: { client: { firmId: c.s.firmId } }, select: { installedVersion: true, clientId: true } } }, orderBy: { name: "asc" } });
+  const defs = await db.pluginDefinition.findMany({ include: { clientPlugins: { where: { client: { firmId: c.s.firmId } }, select: { installedVersion: true, clientId: true } } }, orderBy: { name: "asc" } });
   return defs.map(({ clientPlugins, ...d }) => ({ ...d, clientCount: clientPlugins.length, clientsOnOlderVersion: clientPlugins.filter((x) => x.installedVersion !== d.version).length }));
 });
 
@@ -14,7 +14,7 @@ export const POST = route(["admin"], async (c) => {
     status: z.enum(["active", "beta", "deprecated"]).default("beta"),
     requiredCredentials: z.array(z.string()), outputContractVersion: z.string(), defaultChannelScope: z.string().regex(/^[a-z0-9_]+$/).optional(),
   }).parse(await c.req.json());
-  const p = await db.pluginDefinition.create({ data: { ...b, firmId: c.s.firmId } });
+  const p = await db.pluginDefinition.create({ data: { ...b } });
   c.audit({ action: "plugin.registered", targetRef: `plugin/${p.id}`, after: b });
   return p;
 });

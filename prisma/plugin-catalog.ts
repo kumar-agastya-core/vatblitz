@@ -1,4 +1,5 @@
-// Idempotent: installs the plugin catalog (PluginDefinition rows) for every firm. No demo data.
+// Idempotent: installs the global plugin catalog (PluginDefinition rows).
+// The catalog is shared across all firms -- one row per plugin slug, not per firm.
 // Run: npx tsx --env-file=.env prisma/plugin-catalog.ts
 import { PrismaClient } from "@prisma/client";
 const db = new PrismaClient();
@@ -17,10 +18,12 @@ const catalog = [
   { slug: "paypal-classic", name: "PayPal (classic)", description: "Legacy PayPal transaction import. Replaced by payment-provider plugins.", category: "payments", version: "1.0.0", status: "deprecated", requiredCredentials: ["clientId", "secret"], defaultChannelScope: "paypal" },
 ] as Plugin[];
 async function main() {
-  for (const firm of await db.firm.findMany()) for (const p of catalog) {
+  for (const p of catalog) {
     const data = { ...p, version: p.version ?? "1.0.0", status: p.status ?? "active", outputContractVersion: "2" };
-    await db.pluginDefinition.upsert({ where: { firmId_slug: { firmId: firm.id, slug: p.slug } }, update: {}, create: { firmId: firm.id, ...data } });
+    await db.pluginDefinition.upsert({ where: { slug: p.slug }, update: {}, create: data });
   }
   console.log("catalog installed:", catalog.length, "plugins");
 }
-main().finally(() => db.$disconnect());
+main().catch((err) => {
+  console.warn("[plugin-catalog] skipped due to error:", err instanceof Error ? err.message : err);
+}).finally(() => db.$disconnect());

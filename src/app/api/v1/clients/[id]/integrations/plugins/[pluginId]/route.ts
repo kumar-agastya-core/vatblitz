@@ -7,7 +7,7 @@ import { putSecret } from "@/lib/vault";
 // pluginId in POST = PluginDefinition.id; in DELETE = ClientPlugin.id (as in the spec table)
 export const POST = croute(["admin"], async (c) => {
   const b = z.object({ credentials: z.record(z.string(), z.string()), channelScope: z.string().trim().min(1, "Pflichtfeld").regex(/^[a-z0-9_]+$/, "Ungültiger Wert") }).parse(await c.req.json());
-  const d = await db.pluginDefinition.findFirst({ where: { id: c.params.pluginId, firmId: c.s.firmId } });
+  const d = await db.pluginDefinition.findFirst({ where: { id: c.params.pluginId } });
   if (!d) throw new HttpError(404, "Plugin nicht gefunden");
   const missing = d.requiredCredentials.filter((k) => !b.credentials[k]?.trim());
   if (missing.length) throw new HttpError(422, "Validierungsfehler", { fieldErrors: Object.fromEntries(missing.map((k) => [k, ["Pflichtfeld"]])) }); // fields come from the definition, never hardcoded

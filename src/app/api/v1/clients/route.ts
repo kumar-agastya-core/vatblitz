@@ -66,7 +66,7 @@ export const POST = route(["admin", "bookkeeper"], async (c) => {
   if (testErr) throw new HttpError(422, "Validierungsfehler", { fieldErrors: { integration: [testErr] } });
   const assignee = c.s.role === "bookkeeper" ? c.s.userId : b.bookkeeperId;
   const connRef = await putSecret(c.s.firmId, b.integration.credentials);
-  const defs = await db.pluginDefinition.findMany({ where: { firmId: c.s.firmId, id: { in: b.plugins.map((p) => p.pluginId) } } });
+  const defs = await db.pluginDefinition.findMany({ where: { id: { in: b.plugins.map((p) => p.pluginId) } } });
   const pluginRows: { pluginId: string; installedVersion: string; credentialsRef: string; status: "connected"; channelScope: string }[] = [];
   for (const p of b.plugins) {
     const d = defs.find((x) => x.id === p.pluginId); if (!d) throw new HttpError(422, "Plugin unbekannt");

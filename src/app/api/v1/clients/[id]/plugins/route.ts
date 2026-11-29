@@ -12,7 +12,7 @@ export const GET = route("any", async (c) => {
 export const POST = route(["admin", "bookkeeper"], async (c) => {
   await assertClientAccess(c.s, c.params.id, { write: true });
   const b = z.object({ pluginId: z.string(), credentials: z.record(z.string(), z.string()), channelScope: z.string().trim().min(1, "Pflichtfeld").regex(/^[a-z0-9_]+$/, "Ungültiger Wert").optional() }).parse(await c.req.json());
-  const d = await db.pluginDefinition.findFirst({ where: { id: b.pluginId, firmId: c.s.firmId } });
+  const d = await db.pluginDefinition.findFirst({ where: { id: b.pluginId } });
   if (!d) throw new HttpError(404, "Plugin nicht gefunden");
   const missing = d.requiredCredentials.filter((k) => !b.credentials[k]);
   if (missing.length) throw new HttpError(422, "Validierungsfehler", { fieldErrors: Object.fromEntries(missing.map((k) => [k, ["Pflichtfeld"]])) });

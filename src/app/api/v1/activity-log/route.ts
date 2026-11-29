@@ -13,7 +13,7 @@ export const GET = route(["admin"], async (c) => {
     db.client.findMany({ where: { firmId: c.s.firmId, id: { in: ids("client") } }, select: { id: true, name: true } }),
     db.user.findMany({ where: { firmId: c.s.firmId, id: { in: ids("user") } }, select: { id: true, name: true } }),
     db.accountTemplate.findMany({ where: { firmId: c.s.firmId, id: { in: ids("account_template") } }, select: { id: true, accountNumber: true, accountNameDe: true } }),
-    db.pluginDefinition.findMany({ where: { firmId: c.s.firmId, id: { in: ids("plugin") } }, select: { id: true, name: true } }),
+    db.pluginDefinition.findMany({ where: { id: { in: ids("plugin") } }, select: { id: true, name: true } }),
     db.deadline.findMany({ where: { client: { firmId: c.s.firmId }, id: { in: ids("deadline") } }, select: { id: true, client: { select: { name: true } } } }),
     db.exception.findMany({ where: { client: { firmId: c.s.firmId }, id: { in: ids("exception") } }, select: { id: true, client: { select: { name: true } } } }),
     db.integrationConnection.findMany({ where: { client: { firmId: c.s.firmId }, id: { in: ids("integration") } }, select: { id: true, client: { select: { name: true } } } }),

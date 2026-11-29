@@ -396,8 +396,7 @@ model AccountTemplate {
 
 model PluginDefinition {
   id String @id @default(uuid())
-  firmId String
-  slug String
+  slug String @unique
   name String
   description String @default("")
   category PluginCategory
@@ -408,7 +407,6 @@ model PluginDefinition {
   defaultChannelScope String?
   changelog Json @default("[]")
   clientPlugins ClientPlugin[]
-  @@unique([firmId, slug])
 }
 
 model ClientPlugin {
