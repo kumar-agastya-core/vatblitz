@@ -14,3 +14,7 @@ templates/ui/
 # Lexware export-sync: persisted browser login profile (local only, never commit)
 .lexware-profile/
 scripts/lexware/.out/
+
+# local DB migration artifacts (contain real data / secrets, never commit)
+.env.*.local
+*.dump
