@@ -14,7 +14,7 @@
     "predev": "node scripts/check-directives.mjs && node scripts/check-i18n.mjs",
     "lexware:login": "tsx scripts/lexware-export-sync.ts --login",
     "lexware:sync": "tsx --env-file=.env scripts/lexware-export-sync.ts",
-    "vercel-build": "prisma generate && prisma db push --accept-data-loss && npm run check:directives && npm run check:i18n && next build"
+    "vercel-build": "prisma generate && prisma db push --accept-data-loss && node scripts/ensure-demo-user.mjs && npm run check:directives && npm run check:i18n && next build"
   },
   "dependencies": {
     "@prisma/client": "^6.19.3",
