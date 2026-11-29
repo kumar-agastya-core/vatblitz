@@ -1,33 +1,16 @@
-# Logs
-logs
-*.log
-npm-debug.log*
-yarn-debug.log*
-yarn-error.log*
-pnpm-debug.log*
-lerna-debug.log*
-
+.env
 node_modules
-dist
-dist-ssr
-.output
-.vinxi
-.tanstack/**
-.nitro
-*.local
+.next
+.data
 
-# Wrangler / Cloudflare
-.wrangler/
-.dev.vars
+# invoice automation: local per-client state and secrets (never commit)
+automation/.venv
+automation/clients
 
-# Editor directories and files
-.vscode/*
-!.vscode/extensions.json
-.idea
-.DS_Store
-*.suo
-*.ntvs*
-*.njsproj
-*.sln
-*.sw?
-.claude/worktrees/
+# nested unrelated projects / vendor templates (not part of this app)
+Admin Hub/
+templates/ui/
+
+# Lexware export-sync: persisted browser login profile (local only, never commit)
+.lexware-profile/
+scripts/lexware/.out/

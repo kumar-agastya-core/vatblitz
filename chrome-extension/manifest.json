@@ -1,0 +1,22 @@
+{
+  "manifest_version": 3,
+  "name": "VatBlitz Lexware Export",
+  "version": "1.0.0",
+  "description": "Fetches DATEV export CSVs from Lexware into VatBlitz using your own already-logged-in browser session.",
+  "permissions": ["tabs", "scripting"],
+  "host_permissions": [
+    "https://app.lexware.de/*",
+    "http://localhost:3000/*"
+  ],
+  "background": { "service_worker": "background.js" },
+  "content_scripts": [
+    {
+      "matches": ["https://app.lexware.de/dataexport/export/*"],
+      "js": ["content-script.js"],
+      "run_at": "document_idle"
+    }
+  ],
+  "externally_connectable": {
+    "matches": ["http://localhost:3000/*"]
+  }
+}

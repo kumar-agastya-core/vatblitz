@@ -1,1 +1,0 @@
-ALTER TYPE public.run_item_outcome ADD VALUE IF NOT EXISTS 'rejected';

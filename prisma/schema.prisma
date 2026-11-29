@@ -1,0 +1,989 @@
+generator client {
+  provider = "prisma-client-js"
+}
+datasource db {
+  provider = "postgresql"
+  url = env("DATABASE_URL")
+}
+
+enum Role {
+  admin
+  bookkeeper
+  reviewer
+  read_only
+}
+enum UserStatus {
+  active
+  invited
+  disabled
+}
+enum SkrVersion {
+  SKR03
+  SKR04
+}
+enum LegalForm {
+  einzelunternehmen
+  freiberufler
+  gbr
+  ohg
+  kg
+  gmbh
+  ug
+}
+enum AccountingMethod {
+  eur
+  bilanzierung
+}
+enum ClientStatus {
+  onboarding
+  active
+  inactive
+  needs_attention
+}
+enum VatFrequency {
+  monthly
+  quarterly
+  annual
+}
+enum BehavioralTag {
+  fixed
+  variable
+  semi_variable
+  one_off
+  owner_related
+  vat_passthrough
+}
+enum PluginCategory {
+  ecommerce
+  pos
+  payments
+  saas_billing
+  delivery // restaurant delivery marketplaces (Lieferando, Wolt, Uber Eats, ...) - file-upload ingestion, not API polling
+}
+enum PluginStatus {
+  active
+  beta
+  deprecated
+}
+enum ConnStatus {
+  connected
+  error
+  needs_reauth
+  not_connected
+}
+enum ClientPluginStatus {
+  connected
+  error
+  needs_reauth
+  disconnected
+}
+enum SourceSystem {
+  lexoffice
+  lexware_desktop
+}
+enum DeadlineType {
+  ust_voranmeldung
+  gewerbesteuer_vorauszahlung
+  annual_filing
+  loan_payment
+  period_close
+}
+enum DeadlineStatus {
+  upcoming
+  overdue
+  done
+}
+enum ExceptionType {
+  sync_error
+  unclassified_invoice
+  unmatched_bank_txn
+  low_confidence_classification
+  data_completeness
+  anomaly
+  vat_registration_gap
+}
+enum Severity {
+  low
+  medium
+  high
+}
+enum TemplateStatus {
+  active
+  draft
+}
+enum BenchMetric {
+  cogs_pct_revenue
+  personnel_pct_revenue
+  marketing_pct_revenue
+  net_margin_pct
+}
+enum RevenueCategory {
+  gross_sales
+  refund
+  marketplace_fee
+  processor_fee
+  shipping_income
+  adjustment
+  tip // pass-through gratuity: 100% to the restaurant/staff, zero commission, no VAT the same way gross_sales has (see cat-in-tips in lexware/categories.ts, deliberately left unmapped to an SKR account until the firm's advisor picks one)
+}
+enum VatRegistrationType {
+  domestic
+  oss_union
+  oss_import
+  local_fba
+}
+enum OssClassification {
+  domestic
+  oss_reportable
+  local_registration_required
+  marketplace_collected
+  b2b_excluded
+  unclassified
+}
+enum OssReportStatus {
+  draft
+  final
+}
+enum BatchStatus {
+  open
+  reconciled
+  mismatch
+}
+enum VoucherType {
+  salesinvoice
+  salescreditnote
+  purchaseinvoice
+  purchasecreditnote
+}
+enum VoucherStatus {
+  blank
+  unchecked
+  open
+  paid
+  paidoff
+  voided
+  transferred
+  sepadebit
+}
+enum VoucherOrigin {
+  lexware_native
+  plugin
+  manual_upload
+}
+enum PaymentStatus {
+  balanced
+  openRevenue
+  openExpense
+}
+enum Confidence {
+  auto
+  manual
+}
+enum MappingStatus {
+  pending
+  confirmed
+  failed
+}
+enum ReviewStatus {
+  pending_review
+  approved
+  rejected
+}
+enum BankStatus {
+  connected
+  error
+  reauth_required
+}
+enum MatchStatus {
+  matched
+  unmatched
+  ignored
+}
+enum LoanStatus {
+  active
+  paid_off
+}
+enum SchedStatus {
+  scheduled
+  paid
+}
+enum ResourceType {
+  voucher
+  contact
+  payment
+}
+enum QueueStatus {
+  queued
+  running
+  done
+  failed
+}
+enum JobStatus {
+  generating
+  ready
+  downloaded
+}
+
+model Firm {
+  id String @id @default(uuid())
+  name String
+  logoUrl String?
+  address String?
+  defaultSkrVersion SkrVersion @default(SKR03)
+  dataRetentionYears Int @default(10)
+  twoFactorRequired Boolean @default(false)
+  sessionTimeoutMinutes Int @default(30)
+  periodOverdueThresholdDays Int @default(45)
+  staleSyncThresholdHours Int @default(48)
+  notificationSettings Json @default("{}")
+  createdAt DateTime @default(now())
+  users User[]
+  clients Client[]
+}
+
+model User {
+  id String @id @default(uuid())
+  firmId String
+  firm Firm @relation(fields: [firmId], references: [id])
+  email String
+  name String
+  passwordHash String?
+  role Role
+  status UserStatus @default(active)
+  twoFactorEnabled Boolean @default(false)
+  lastLoginAt DateTime?
+  createdAt DateTime @default(now())
+  assignments ClientAssignment[]
+  @@unique([firmId, email])
+}
+
+model ClientAssignment {
+  id String @id @default(uuid())
+  firmId String
+  clientId String
+  client Client @relation(fields: [clientId], references: [id])
+  userId String
+  user User @relation(fields: [userId], references: [id])
+  assignedAt DateTime @default(now())
+  assignedByUserId String
+  @@unique([clientId, userId])
+  @@index([firmId])
+}
+
+model Client {
+  id String @id @default(uuid())
+  firmId String
+  firm Firm @relation(fields: [firmId], references: [id])
+  name String
+  legalForm LegalForm
+  accountingMethod AccountingMethod
+  fiscalYearStartMonth Int @default(1)
+  skrVersion SkrVersion
+  industryTag String
+  status ClientStatus @default(onboarding)
+  reportTemplateId String?
+  vatId String?
+  ibans String[]
+  zuPruefenOutgoId String?
+  anthropicKeyRef String? // vault ref (putSecret) holding this client's own Anthropic API key - every Claude-API call
+  // for this client (delivery-plugin PDF parsing, vendor-invoice extraction) uses this key, never the firm-level env var.
+  anthropicKeyId String? // the key's "apikey_..." id from the Anthropic Console (not secret) - needed to filter the
+  // org-wide Usage & Cost Analytics API (/v1/organizations/analytics/usage) down to just this client's usage.
+  completeness Int @default(0)
+  archived Boolean @default(false)
+  createdAt DateTime @default(now())
+  vatProfiles VatProfile[]
+  vatRegistrations VatRegistration[]
+  ossReports OssReport[]
+  assignments ClientAssignment[]
+  plugins ClientPlugin[]
+  integration IntegrationConnection?
+  deadlines Deadline[]
+  exceptions Exception[]
+  periodLocks PeriodLock[]
+  vouchers VoucherMirror[]
+  contacts ContactMirror[]
+  postingCategories PostingCategory[]
+  contactRequests ContactCreationRequest[]
+  contactEnrichments ContactEnrichmentSuggestion[]
+  portalUsers ClientPortalUser[]
+  stagedDocs StagedDocument[]
+  bankAccounts BankAccount[]
+  bankTxns BankTransaction[]
+  loans Loan[]
+  notes ClientNote[]
+  tasks ClientTask[]
+  watermarks SyncWatermark[]
+  webhooks WebhookSubscription[]
+  @@index([firmId])
+}
+
+model VatProfile {
+  id String @id @default(uuid())
+  clientId String
+  client Client @relation(fields: [clientId], references: [id])
+  filingFrequency VatFrequency
+  kleinunternehmer Boolean @default(false)
+  effectiveFrom DateTime @db.Date
+  effectiveTo DateTime? @db.Date
+  standardRate Decimal @db.Decimal(5,2) @default(19.00)
+  reducedRate Decimal @db.Decimal(5,2) @default(7.00)
+}
+
+/** One row per country the client holds a VAT-relevant registration in (domestic home, OSS Union, IOSS, or a local
+ *  registration triggered by FBA stock in that country). A Pan-EU seller has several `local_fba` rows plus one `oss_union` row.
+ *  `source` records whether this came from client/firm input or was inferred from Amazon's own FBA inventory reports,
+ *  so the two can be cross-checked against each other instead of blindly trusting either. */
+model VatRegistration {
+  id String @id @default(uuid())
+  clientId String
+  client Client @relation(fields: [clientId], references: [id])
+  country String // ISO 3166-1 alpha-2, e.g. "DE", "FR"
+  type VatRegistrationType
+  vatNumber String?
+  effectiveFrom DateTime @db.Date
+  effectiveTo DateTime? @db.Date
+  source String @default("declared") // declared | amazon_inventory_detected
+  createdAt DateTime @default(now())
+  @@index([clientId])
+  @@unique([clientId, country, type, effectiveFrom])
+}
+
+/** The reviewable/generatable OSS filing artifact. Created as `draft` once a period's lines are all classified (no
+ *  `unclassified` or low-confidence lines left unresolved); only moves to `final` when the user explicitly generates
+ *  the document from inside the plugin's review pages, per period + destination country + VAT rate. */
+model OssReport {
+  id String @id @default(uuid())
+  clientId String
+  client Client @relation(fields: [clientId], references: [id])
+  periodStart DateTime @db.Date
+  periodEnd DateTime @db.Date
+  status OssReportStatus @default(draft)
+  generatedAt DateTime?
+  generatedByUserId String?
+  createdAt DateTime @default(now())
+  lines OssReportLine[]
+  @@index([clientId])
+  @@unique([clientId, periodStart, periodEnd])
+}
+
+/** One row per destination country + VAT rate for a given OssReport — the actual filing line amounts. */
+model OssReportLine {
+  id String @id @default(uuid())
+  reportId String
+  report OssReport @relation(fields: [reportId], references: [id], onDelete: Cascade)
+  countryOfConsumption String
+  vatRate Decimal @db.Decimal(5,2)
+  netAmount Decimal @db.Decimal(14,2)
+  vatAmount Decimal @db.Decimal(14,2)
+  lineCount Int
+  @@index([reportId])
+}
+
+model AccountTemplate {
+  id String @id @default(uuid())
+  firmId String
+  skrVersion SkrVersion
+  accountNumber String
+  accountNameDe String
+  bwaCategory String
+  behavioralTag BehavioralTag?
+  notes String?
+  updatedByUserId String
+  updatedAt DateTime @updatedAt
+  @@unique([firmId, skrVersion, accountNumber])
+}
+
+model PluginDefinition {
+  id String @id @default(uuid())
+  firmId String
+  slug String
+  name String
+  description String @default("")
+  category PluginCategory
+  version String
+  status PluginStatus @default(active)
+  requiredCredentials String[]
+  outputContractVersion String
+  defaultChannelScope String?
+  changelog Json @default("[]")
+  clientPlugins ClientPlugin[]
+  @@unique([firmId, slug])
+}
+
+model ClientPlugin {
+  id String @id @default(uuid())
+  clientId String
+  client Client @relation(fields: [clientId], references: [id])
+  pluginId String
+  plugin PluginDefinition @relation(fields: [pluginId], references: [id])
+  installedVersion String
+  credentialsRef String
+  status ClientPluginStatus @default(disconnected)
+  installedAt DateTime @default(now())
+  channelScope String @default("")
+  mappings PluginTransactionMapping[]
+  batches PluginSettlementBatch[]
+  seenDescriptions PluginSeenDescription[]
+  lastFinancesSyncedAt DateTime? // postedAfter watermark for Finances API v2024-06-19 listTransactions polling (separate from Settlement Report ingestion)
+  @@unique([clientId, pluginId])
+}
+
+model IntegrationConnection {
+  id String @id @default(uuid())
+  clientId String @unique
+  client Client @relation(fields: [clientId], references: [id])
+  sourceSystem SourceSystem
+  status ConnStatus @default(not_connected)
+  lastSyncedAt DateTime?
+  lastError String?
+  credentialsRef String
+  syncLog Json @default("[]")
+  companyName String?
+  taxType String?
+  smallBusiness Boolean?
+  businessFeatures String[]
+  syncPhase String @default("idle")
+  syncTotal Int @default(0)
+  syncDone Int @default(0)
+  consecutive401 Int @default(0)
+  dashboardReady Boolean @default(false)
+  webhookSecret String?
+  nameMismatch Boolean @default(false)
+}
+
+model Deadline {
+  id String @id @default(uuid())
+  clientId String
+  client Client @relation(fields: [clientId], references: [id])
+  type DeadlineType
+  dueDate DateTime @db.Date
+  status DeadlineStatus @default(upcoming)
+  completedAt DateTime?
+  completedByUserId String?
+}
+
+model Exception {
+  id String @id @default(uuid())
+  clientId String
+  client Client @relation(fields: [clientId], references: [id])
+  type ExceptionType
+  severity Severity
+  description String
+  sourceRecordRef String
+  openedAt DateTime @default(now())
+  assignedUserId String?
+  resolvedAt DateTime?
+  resolutionNote String?
+  dismissed Boolean @default(false)
+  answerableByClient Boolean @default(false)
+  clientQuestion String?   // plain-language question, written once when the exception is created ("i18n:" form, rendered with trDesc)
+  clientAnswer Json?       // { text, answeredBy (ClientPortalUser id), answeredAt } - additive only; resolving stays a firm action
+}
+
+model ReportTemplate {
+  id String @id @default(uuid())
+  firmId String
+  name String
+  appliesTo String @default("all")
+  sections String[]
+  sectionOrder String[]
+  brandingLogoUrl String?
+  brandingColor String?
+  footerDisclaimer String?
+  isDefault Boolean @default(false)
+  status TemplateStatus @default(draft)
+  updatedAt DateTime @updatedAt
+}
+
+model PeriodLock {
+  id String @id @default(uuid())
+  clientId String
+  client Client @relation(fields: [clientId], references: [id])
+  periodYear Int
+  periodMonth Int
+  lockedAt DateTime?
+  lockedByUserId String?
+  @@unique([clientId, periodYear, periodMonth])
+}
+
+model ActivityLogEntry {
+  id String @id @default(uuid())
+  firmId String
+  userId String
+  action String
+  targetRef String
+  clientId String?
+  beforeValue Json?
+  afterValue Json?
+  createdAt DateTime @default(now())
+  @@index([firmId, createdAt])
+  @@index([clientId, createdAt])
+}
+
+model BenchmarkSnapshot {
+  id String @id @default(uuid())
+  industryTag String
+  sizeBand String
+  legalForm String
+  periodYear Int
+  periodMonth Int
+  cohortSize Int
+  metric BenchMetric
+  median Decimal @db.Decimal(8,2)
+  low Decimal @db.Decimal(8,2)
+  high Decimal @db.Decimal(8,2)
+}
+
+model ExportJob {
+  id String @id @default(uuid())
+  filePath String?
+  firmId String
+  clientId String
+  requestedByUserId String
+  dateFrom DateTime @db.Date
+  dateTo DateTime @db.Date
+  status JobStatus @default(generating)
+  createdAt DateTime @default(now())
+}
+
+model Secret {
+  ref String @id
+  firmId String
+  ciphertext String
+  createdAt DateTime @default(now())
+}
+
+model VoucherMirror {
+  id String @id @default(uuid())
+  clientId String
+  client Client @relation(fields: [clientId], references: [id])
+  lexwareVoucherId String
+  voucherType VoucherType
+  voucherStatus VoucherStatus
+  voucherNumber String?
+  voucherDate DateTime @db.Date
+  dueDate DateTime? @db.Date
+  contactId String?
+  contactName String?
+  totalAmount Decimal @db.Decimal(14,2)
+  openAmount Decimal @db.Decimal(14,2)
+  currency String @default("EUR")
+  lexwareCategoryId String
+  accountNumber String?
+  behavioralTagOverride BehavioralTag?
+  origin VoucherOrigin @default(lexware_native)
+  pluginMappingId String?
+  remark String?
+  archived Boolean @default(false)
+  lexwareUpdatedAt DateTime?
+  syncedAt DateTime @default(now())
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  payment PaymentMirror?
+  @@unique([clientId, lexwareVoucherId])
+  @@index([clientId, voucherDate])
+}
+
+model ContactMirror {
+  id String @id @default(uuid())
+  clientId String
+  client Client @relation(fields: [clientId], references: [id])
+  lexwareContactId String
+  displayName String
+  roles String[]
+  email String?
+  phone String?
+  vatId String?
+  taxNumber String?
+  iban String?
+  street String?
+  zip String?
+  city String?
+  countryCode String?
+  syncedAt DateTime @default(now())
+  @@unique([clientId, lexwareContactId])
+}
+
+// Lexware posting categories, mirrored read-only per client (name/type/group as Lexware has them).
+model PostingCategory {
+  id String @id @default(uuid())
+  clientId String
+  client Client @relation(fields: [clientId], references: [id])
+  lexwareId String
+  name String
+  type String
+  groupName String?
+  splitAllowed Boolean @default(false)
+  contactRequired Boolean @default(false)
+  syncedAt DateTime @default(now())
+  @@unique([clientId, lexwareId])
+}
+
+// New-vendor proposals: a PDF whose vendor has no Lexware contact. Approve = create the contact, then the tool books the voucher on its next run.
+model ContactCreationRequest {
+  id String @id @default(uuid())
+  clientId String
+  client Client @relation(fields: [clientId], references: [id])
+  status String @default("pending") // pending | approved | rejected
+  profile Json
+  dedupeKey String
+  files String[] @default([])
+  validation Json @default("{}")
+  createdAt DateTime @default(now())
+  decidedAt DateTime?
+  decidedBy String?
+  resultingContactId String?
+  @@index([clientId, status])
+}
+
+// Non-blocking suggestions to fill/correct fields of an existing Lexware contact, learned from booked invoices.
+model ContactEnrichmentSuggestion {
+  id String @id @default(uuid())
+  clientId String
+  client Client @relation(fields: [clientId], references: [id])
+  lexwareContactId String
+  contactName String
+  status String @default("pending") // pending | approved | rejected
+  diff Json
+  evidenceCount Int @default(1)
+  files String[] @default([])
+  valuesHash String
+  createdAt DateTime @default(now())
+  decidedAt DateTime?
+  @@index([clientId, status])
+}
+
+// One row per automation run: the tool's own numbers plus its raw output, for the run history / log view.
+model AutomationRun {
+  id String @id @default(uuid())
+  clientId String
+  trigger String
+  status String // ok | failed | skipped
+  reason String?
+  summary Json?
+  log String @default("")
+  startedAt DateTime @default(now())
+  durationMs Int @default(0)
+  @@index([clientId, startedAt])
+}
+
+model PaymentMirror {
+  id String @id @default(uuid())
+  clientId String
+  voucherMirrorId String @unique
+  voucher VoucherMirror @relation(fields: [voucherMirrorId], references: [id], onDelete: Cascade)
+  openAmount Decimal @db.Decimal(14,2)
+  paymentStatus PaymentStatus
+  paidDate DateTime? @db.Date
+  paymentItems Json @default("[]")
+  syncedAt DateTime @default(now())
+}
+
+model CategoryMapping {
+  id String @id @default(uuid())
+  firmId String
+  skrVersion SkrVersion
+  lexwareCategoryId String
+  lexwareCategoryName String
+  accountNumber String
+  confidence Confidence @default(auto)
+  updatedByUserId String
+  updatedAt DateTime @updatedAt
+  @@unique([firmId, skrVersion, lexwareCategoryId])
+}
+
+model PluginTransactionMapping {
+  id String @id @default(uuid())
+  clientId String
+  clientPluginId String
+  clientPlugin ClientPlugin @relation(fields: [clientPluginId], references: [id])
+  settlementBatchId String
+  batch PluginSettlementBatch @relation(fields: [settlementBatchId], references: [id])
+  revenueCategory RevenueCategory
+  pluginTransactionId String
+  status MappingStatus @default(pending)
+  lexwareVoucherId String?
+  amount Decimal @db.Decimal(14,2)
+  currency String @default("EUR")
+  createdAt DateTime @default(now())
+  confirmedAt DateTime?
+  failureReason String?
+  @@unique([clientPluginId, pluginTransactionId])
+}
+
+model PluginSettlementBatch {
+  id String @id @default(uuid())
+  clientId String
+  clientPluginId String
+  clientPlugin ClientPlugin @relation(fields: [clientPluginId], references: [id])
+  externalSettlementId String
+  periodStart DateTime @db.Date
+  periodEnd DateTime? @db.Date
+  depositDate DateTime? @db.Date
+  totalNetAmount Decimal @db.Decimal(14,2)
+  currency String @default("EUR")
+  status BatchStatus @default(open)
+  mismatchReason String?
+  bankTransactionId String?
+  createdAt DateTime @default(now())
+  lines PluginSettlementLine[]
+  mappings PluginTransactionMapping[]
+  attachments PluginSettlementAttachment[]
+  @@unique([clientPluginId, externalSettlementId])
+  @@index([clientId])
+}
+
+model PluginSettlementLine {
+  id String @id @default(uuid())
+  batchId String
+  batch PluginSettlementBatch @relation(fields: [batchId], references: [id], onDelete: Cascade)
+  revenueCategory RevenueCategory
+  amount Decimal @db.Decimal(14,2)
+  description String
+  sourceRef String?
+  rawType String?
+  // OSS/VAT enrichment (Finances API v2024-06-19 + GET_VAT_TRANSACTION_DATA). Null until a VAT-data pull has run for this line.
+  countryOfConsumption String?
+  warehouseCountry String?
+  vatRate Decimal? @db.Decimal(5,2)
+  vatAmount Decimal? @db.Decimal(14,2)
+  buyerVatNumber String?
+  ossClassification OssClassification?
+  classificationConfidence Confidence?
+  classificationNote String?
+}
+
+// Source PDF(s) the AI read to produce a settlement batch ("how did that number come about" - the user-facing
+// attachment link on each delivery-plugin settlement row). One upload can attach to several batches at once (a
+// Lieferando collective-voucher PDF that bundles 4 weekly invoices -> all 4 resulting batches point at the same
+// file); one batch can have several attachments (Wolt: up to 3 files for one period). Files live on disk under
+// .data/uploads/<clientId>/delivery/ (same convention as upload.ts's vendor-invoice uploads), never in the DB.
+model PluginSettlementAttachment {
+  id String @id @default(uuid())
+  batchId String
+  batch PluginSettlementBatch @relation(fields: [batchId], references: [id], onDelete: Cascade)
+  fileRef String
+  fileName String
+  mimeType String @default("application/pdf")
+  createdAt DateTime @default(now())
+  @@index([batchId])
+}
+
+model PluginSeenDescription {
+  id String @id @default(uuid())
+  clientPluginId String
+  clientPlugin ClientPlugin @relation(fields: [clientPluginId], references: [id])
+  key String
+  @@unique([clientPluginId, key])
+}
+
+model StagedDocument {
+  id String @id @default(uuid())
+  clientId String
+  client Client @relation(fields: [clientId], references: [id])
+  uploadedByUserId String
+  uploadedBy String @default("firm") // "firm" | "client" (portal upload) - the review queue flags client uploads as new
+  fileRef String
+  fileName String
+  lexwareVoucherId String
+  reviewStatus ReviewStatus @default(pending_review)
+  extractedVendorName String?
+  extractedAmount Decimal? @db.Decimal(14,2)
+  extractedDate DateTime? @db.Date
+  suggestedAccountNumber String?
+  suggestedBehavioralTag BehavioralTag?
+  reviewedByUserId String?
+  reviewedAt DateTime?
+  createdAt DateTime @default(now())
+}
+
+model BankAccount {
+  id String @id @default(uuid())
+  clientId String
+  client Client @relation(fields: [clientId], references: [id])
+  provider String
+  externalAccountId String
+  ibanMasked String
+  displayName String
+  currentBalance Decimal @db.Decimal(14,2)
+  currency String @default("EUR")
+  status BankStatus @default(connected)
+  lastSyncedAt DateTime?
+  transactions BankTransaction[]
+}
+
+model BankTransaction {
+  id String @id @default(uuid())
+  clientId String
+  client Client @relation(fields: [clientId], references: [id])
+  bankAccountId String
+  bankAccount BankAccount @relation(fields: [bankAccountId], references: [id])
+  externalTransactionId String
+  bookingDate DateTime @db.Date
+  amount Decimal @db.Decimal(14,2)
+  currency String @default("EUR")
+  description String
+  counterpartyName String?
+  matchStatus MatchStatus @default(unmatched)
+  matchedVoucherMirrorId String?
+  matchedSettlementBatchId String?
+  @@unique([bankAccountId, externalTransactionId])
+  @@index([clientId, bookingDate])
+}
+
+model Loan {
+  id String @id @default(uuid())
+  clientId String
+  client Client @relation(fields: [clientId], references: [id])
+  lenderName String
+  originalAmount Decimal @db.Decimal(14,2)
+  currentBalance Decimal @db.Decimal(14,2)
+  interestRate Decimal @db.Decimal(6,3)
+  startDate DateTime @db.Date
+  nextPaymentDate DateTime? @db.Date
+  termMonths Int @default(60)
+  status LoanStatus @default(active)
+  createdByUserId String
+  payments LoanPayment[]
+}
+
+model LoanPayment {
+  id String @id @default(uuid())
+  loanId String
+  loan Loan @relation(fields: [loanId], references: [id], onDelete: Cascade)
+  dueDate DateTime @db.Date
+  principalAmount Decimal @db.Decimal(14,2)
+  interestAmount Decimal @db.Decimal(14,2)
+  status SchedStatus @default(scheduled)
+  paidDate DateTime? @db.Date
+}
+
+model ClientNote {
+  id String @id @default(uuid())
+  clientId String
+  client Client @relation(fields: [clientId], references: [id])
+  authorUserId String
+  content String
+  pinned Boolean @default(false)
+  mentionedUserIds String[]
+  createdAt DateTime @default(now())
+}
+
+model ClientTask {
+  id String @id @default(uuid())
+  clientId String
+  client Client @relation(fields: [clientId], references: [id])
+  title String
+  done Boolean @default(false)
+  createdByUserId String
+  createdAt DateTime @default(now())
+}
+
+model SyncWatermark {
+  id String @id @default(uuid())
+  clientId String
+  client Client @relation(fields: [clientId], references: [id])
+  resourceType ResourceType
+  lastSyncedAt DateTime
+  lastCursor String?
+  @@unique([clientId, resourceType])
+}
+
+model WebhookSubscription {
+  id String @id @default(uuid())
+  clientId String
+  client Client @relation(fields: [clientId], references: [id])
+  eventType String
+  lexwareSubscriptionId String
+  callbackUrl String
+  status String @default("active")
+  createdAt DateTime @default(now())
+}
+
+model Job {
+  id String @id @default(uuid())
+  type String
+  clientId String?
+  payload Json @default("{}")
+  status QueueStatus @default(queued)
+  priority Int @default(5)
+  runAfter DateTime @default(now())
+  attempts Int @default(0)
+  lastError String?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  @@index([status, priority, runAfter])
+}
+
+// ---------- Client / owner portal (separate auth realm; every row is scoped to exactly one client) ----------
+enum PortalUserStatus {
+  invited
+  active
+  disabled
+}
+model ClientPortalUser {
+  id String @id @default(uuid())
+  clientId String
+  client Client @relation(fields: [clientId], references: [id])
+  email String @unique
+  name String
+  passwordHash String?
+  invitedByUserId String
+  invitedAt DateTime @default(now())
+  status PortalUserStatus @default(invited)
+  lastLoginAt DateTime?
+  tokenHash String?        // sha256 of the one-time invite / reset token (the token itself is only ever in the mail)
+  tokenKind String?        // "invite" | "reset"
+  tokenExpiresAt DateTime?
+  notifyEmail Boolean @default(true)
+  notifyPush Boolean @default(false)
+  @@index([clientId])
+}
+model PortalMessage {
+  id String @id @default(uuid())
+  clientId String
+  body String
+  authorType String        // "firm" | "client"
+  authorId String
+  authorName String
+  createdAt DateTime @default(now())
+  readAt DateTime?
+  attachmentRef String?
+  attachmentName String?
+  @@index([clientId, createdAt])
+}
+/** Structured, replayable history: rendered as sentences for the owner today, the agent's memory feed later. */
+model PortalEvent {
+  id String @id @default(uuid())
+  clientId String
+  type String              // document_uploaded | exception_answered | report_published | message_sent | bank_synced
+  payload Json @default("{}")
+  at DateTime @default(now())
+  @@index([clientId, at])
+}
+/** Config, not code: which exception types the portal (and later the AI) may ask the owner about. */
+model AnswerableExceptionType {
+  id String @id @default(uuid())
+  firmId String
+  exceptionType String     // "unclassified_invoice" | "plugin_new_description"
+  answerableByClient Boolean @default(true)
+  questionTemplate String  // German source key (i18n) with {placeholders}
+  @@unique([firmId, exceptionType])
+}
+/** One precomputed object every portal page reads (and later the AI): refreshed on sync / exception / portal write, never derived on page load. */
+model ClientContext {
+  clientId String @id
+  computedAt DateTime @default(now())
+  status String            // green | amber | red
+  statusLine String        // "i18n:" form
+  data Json
+}
+/** Mock outbox: no mail provider yet. Swap sendMail() for a real adapter later. */
+model OutboxEmail {
+  id String @id @default(uuid())
+  toEmail String
+  subject String
+  body String
+  createdAt DateTime @default(now())
+}

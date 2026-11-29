@@ -1,1 +1,0 @@
-revoke execute on function public.has_role(uuid, public.staff_role) from authenticated;

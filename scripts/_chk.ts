@@ -1,0 +1,2 @@
+import { PrismaClient } from "@prisma/client"; const db: any = new PrismaClient();
+(async () => { console.log({ clients: await db.client.count(), plugins: await db.clientPlugin.count(), lines: await db.pluginSettlementLine.count(), vatRegistrations: await db.vatRegistration?.count?.(), ossReports: await db.ossReport?.count?.(), amazonClients: (await db.client.findMany({ where: { plugins: { some: { plugin: { slug: { startsWith: "amazon" } } } } }, select: { name: true, id: true } })).map((c: any) => c.name) }); await db.$disconnect(); })();
